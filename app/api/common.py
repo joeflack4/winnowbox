@@ -215,20 +215,11 @@ def gmail_guard(request: Request) -> Iterator[None]:
         raise gmail_api_error(request, exc) from None
 
 
-async def idempotent(
-    request: Request,
-    conn: AsyncConnection[Any],
-    key: UUID | None,
-    handler: Callable[[], Awaitable[StoredResponse]],
-    *,
-    live: dict[str, Any] | None = None,
-) -> Response:
-    """Run ``handler`` at most once per Idempotency-Key and send its (first) answer.
-
-    ``live`` lets a handler store a body-free answer but send a richer one the first time: when it
-    holds ``body`` after the handler ran, that is sent instead (it is never stored).
-    """
-    result = await run_idempotent(
+async def idempotent_stored(
+    request: Request, conn: AsyncConnection[Any], key: UUID | None, handler: Callable[[], Awaitable[StoredResponse]]
+) -> StoredResponse:
+    """Run ``handler`` at most once per Idempotency-Key and return its (first) stored answer."""
+    return await run_idempotent(
         conn,
         key=key,
         route=f"{request.method} {request.url.path}",
@@ -236,8 +227,13 @@ async def idempotent(
         handler=handler,
         now=clock.now(),
     )
-    if live and "body" in live:
-        return JSONResponse(live["body"], status_code=result.status_code)
+
+
+async def idempotent(
+    request: Request, conn: AsyncConnection[Any], key: UUID | None, handler: Callable[[], Awaitable[StoredResponse]]
+) -> Response:
+    """Like ``idempotent_stored``, sent as the response."""
+    result = await idempotent_stored(request, conn, key, handler)
     if result.body is None:
         return Response(status_code=result.status_code)
     return JSONResponse(result.body, status_code=result.status_code)

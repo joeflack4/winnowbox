@@ -100,6 +100,7 @@ GmailOp = Literal[
     "delete_label",
     "list_inbox_thread_ids",
     "get_thread",
+    "get_message",
     "modify_thread",
     "trash_thread",
     "send",
@@ -433,6 +434,7 @@ class RunsStarted(Model):
     runs: list[Run]
     archived: list[ThreadResult]
     inbox_patch: InboxPatch
+    remaining: Annotated[int, Field(ge=0)]
 
 
 class SkillInfo(Model):

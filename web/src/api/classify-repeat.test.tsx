@@ -1,0 +1,104 @@
+import { renderHook, waitFor, act } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+import { Providers } from "@/app/providers";
+import { buildPatch } from "@/mocks/fixtures";
+import { mockDb } from "@/mocks/handlers";
+import { server } from "@/mocks/server";
+import { useClassifyAll, useRunAction } from "./mutations";
+
+const empty = () => buildPatch(mockDb, [], []);
+const run = (id: string, threadIds: string[]) => ({
+  id,
+  action_id: null,
+  kind: "skill",
+  status: "running",
+  thread_ids: threadIds,
+  session_url: null,
+  skill: "classify-emails",
+  question: null,
+  postings: null,
+  outcome: null,
+  error: null,
+  created_at: "2026-12-16T10:00:00Z",
+  updated_at: "2026-12-16T10:00:00Z",
+  finished_at: null,
+});
+
+describe("Classify repeats while the server says threads remain", () => {
+  it("classify all repeats with a new key each time until remaining is 0", async () => {
+    const keys: string[] = [];
+    const left = [250, 100, 0];
+    server.use(
+      http.post("/api/classify-all", ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key") ?? "");
+        const remaining = left[keys.length - 1] ?? 0;
+        return HttpResponse.json(
+          { runs: [run(`run_${keys.length}`, [`t${keys.length}`])], archived: [], inbox_patch: empty(), remaining },
+          { status: 202 },
+        );
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync();
+    });
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
+    expect(data?.remaining).toBe(0);
+    expect(data?.runs.map((r) => r.id)).toEqual(["run_1", "run_2", "run_3"]);
+  });
+
+  it("stops when a request makes no progress", async () => {
+    let calls = 0;
+    server.use(
+      http.post("/api/classify-all", () => {
+        calls += 1;
+        return HttpResponse.json({ runs: [], archived: [], inbox_patch: empty(), remaining: 40 }, { status: 202 });
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+    expect(calls).toBe(2); // the first answer, one repeat with no progress, then stop
+  });
+
+  it("stops on an error and keeps what was done", async () => {
+    let calls = 0;
+    server.use(
+      http.post("/api/classify-all", () => {
+        calls += 1;
+        if (calls === 2) return HttpResponse.json({ error: { code: "fire_limit", message: "Hourly limit." } }, { status: 429 });
+        return HttpResponse.json({ runs: [run("run_1", ["t1"])], archived: [], inbox_patch: empty(), remaining: 10 }, { status: 202 });
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(calls).toBe(2);
+  });
+
+  it("row and bulk classify send only the threads not yet handled", async () => {
+    const bodies: string[][] = [];
+    server.use(
+      http.post("/api/actions/:id/run", async ({ request }) => {
+        const body = (await request.json()) as { thread_ids: string[] };
+        bodies.push(body.thread_ids);
+        const first = bodies.length === 1;
+        return HttpResponse.json(
+          { runs: [run(`run_${bodies.length}`, body.thread_ids.slice(0, 2))], archived: [], inbox_patch: empty(), remaining: first ? 2 : 0 },
+          { status: 202 },
+        );
+      }),
+    );
+    const { result } = renderHook(() => useRunAction(), { wrapper: Providers });
+    await act(async () => {
+      await result.current.mutateAsync({ action_id: "a", thread_ids: ["t1", "t2", "t3", "t4"], section_key: "uncategorized" });
+    });
+    expect(bodies).toEqual([["t1", "t2", "t3", "t4"], ["t3", "t4"]]);
+  });
+});

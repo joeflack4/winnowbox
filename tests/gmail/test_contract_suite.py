@@ -140,6 +140,21 @@ async def test_get_thread_full_has_bodies_and_threading_headers(world: World) ->
     assert [m.date for m in t.messages] == sorted(m.date for m in t.messages)
 
 
+async def test_get_message_returns_one_message_with_its_body(world: World) -> None:
+    thread = await world.client.get_thread(THREAD_IDS["done"], full=False)
+    last = thread.last_message
+    got = await world.client.get_message(last.id)
+    assert got.id == last.id and got.thread_id == THREAD_IDS["done"]
+    assert got.sent_by_owner and SENT in got.label_ids  # the SENT proof is on this exact message
+    assert got.plain is not None and got.plain.strip() == "done"
+    assert got.rfc_message_id == last.rfc_message_id and got.date == last.date
+
+
+async def test_get_message_unknown_id_is_not_found(world: World) -> None:
+    with pytest.raises(GmailNotFound):
+        await world.client.get_message("no-such-message")
+
+
 async def test_html_only_message_has_html_and_no_plain(world: World) -> None:
     last = (await world.client.get_thread(THREAD_IDS["html_only"], full=True)).last_message
     assert last.plain is None and last.html and "<p>" in last.html

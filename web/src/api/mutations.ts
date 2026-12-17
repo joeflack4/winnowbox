@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
 import { ApiError, api, newIdempotencyKey } from "./client";
@@ -191,33 +192,91 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   addActiveRuns(client, data.runs);
 }
 
+/** Most repeats of one Classify (a safety net: 300 threads need two or three). */
+const MAX_CLASSIFY_REPEATS = 20;
+
+function handledIds(data: RunsStarted): string[] {
+  return [...data.runs.flatMap((run) => run.thread_ids), ...data.archived.map((item) => item.thread_id)];
+}
+
+/**
+ * Classify reads a bounded part of the mail per request and answers with `remaining`. Repeat it (a new
+ * key each time) until nothing remains. Stop on any error (it throws, and the earlier parts stay applied)
+ * or when a request makes no progress. `request` gets the threads handled so far (row and bulk classify
+ * send only the rest) and the key to use; it returns null when there is nothing left to send.
+ */
+async function repeatWhileRemaining(
+  client: QueryClient,
+  first: RunsStarted,
+  request: (handled: ReadonlySet<string>, key: string) => Promise<RunsStarted> | null,
+  onProgress?: (remaining: number) => void,
+): Promise<RunsStarted> {
+  const handled = new Set(handledIds(first));
+  let merged = first;
+  for (let i = 0; i < MAX_CLASSIFY_REPEATS && merged.remaining > 0; i += 1) {
+    onProgress?.(merged.remaining);
+    const pending = request(handled, newIdempotencyKey());
+    if (pending === null) break;
+    const seq = nextSeq();
+    const next = await pending;
+    applyRunsStarted(client, next, seq);
+    const before = handled.size;
+    handledIds(next).forEach((id) => handled.add(id));
+    const progressed = handled.size > before || next.remaining < merged.remaining;
+    merged = {
+      ...next,
+      runs: [...new Map([...merged.runs, ...next.runs].map((run) => [run.id, run])).values()],
+      archived: [...merged.archived, ...next.archived],
+    };
+    if (!progressed) break;
+  }
+  return merged;
+}
+
 /** Start a skill action on threads of one section. Optional `args` only for apply-to-jobs. */
 export function useRunAction() {
+  const client = useQueryClient();
   return useThreadMutation<{ action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs }, RunsStarted>({
     threadIds: (vars) => vars.thread_ids,
-    send: (vars, ctx) =>
-      api.post(
-        `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
-        { thread_ids: vars.thread_ids, section_key: vars.section_key, args: vars.args ?? null },
-        { idempotencyKey: ctx.key },
-      ),
+    send: async (vars, ctx) => {
+      const post = (threadIds: string[], key: string) =>
+        api.post<RunsStarted>(
+          `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
+          { thread_ids: threadIds, section_key: vars.section_key, args: vars.args ?? null },
+          { idempotencyKey: key },
+        );
+      const first = await post(vars.thread_ids, ctx.key);
+      if (first.remaining === 0) return first;
+      applyRunsStarted(client, first, nextSeq());
+      return repeatWhileRemaining(client, first, (handled, key) => {
+        const rest = vars.thread_ids.filter((id) => !handled.has(id));
+        return rest.length > 0 ? post(rest, key) : null;
+      });
+    },
     apply: applyRunsStarted,
     errorTitle: "Couldn't start the action",
   });
 }
 
-/** Classify every Uncategorized thread. */
+/** Classify every Uncategorized thread, in as many requests as it takes. `remaining` is the progress. */
 export function useClassifyAll() {
   const client = useQueryClient();
-  return useApiMutation<void, RunsStarted>({
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const mutation = useApiMutation<void, RunsStarted>({
     send: async (_vars, ctx) => {
-      const seq = nextSeq();
-      const data = await api.post<RunsStarted>("/api/classify-all", {}, { idempotencyKey: ctx.key });
-      applyRunsStarted(client, data, seq);
-      return data;
+      const post = (key: string) => api.post<RunsStarted>("/api/classify-all", {}, { idempotencyKey: key });
+      try {
+        const seq = nextSeq();
+        const first = await post(ctx.key);
+        applyRunsStarted(client, first, seq);
+        return await repeatWhileRemaining(client, first, (_handled, key) => post(key), setRemaining);
+      } finally {
+        setRemaining(null);
+      }
     },
     errorTitle: "Couldn't start classification",
   });
+  return Object.assign(mutation, { remaining });
 }
 
 interface SendVars {

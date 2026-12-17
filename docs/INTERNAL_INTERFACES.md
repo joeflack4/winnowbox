@@ -268,3 +268,5 @@ The router (`app/router.tsx`) already imports these names. WP6 defines the props
 - `run_idempotent`: an `ApiError` from the handler frees the key. Any other exception keeps it. A handler whose outside call has an unknown outcome returns its own `unknown` answer.
 - `intersect_actions` never offers apply-to-jobs. It does include Confirm when every row is in an AI section, so the bulk bar must not show Confirm twice.
 - `build_reply` and `build_forward` raise `ValueError` for bad recipients: call `validate_recipients` first.
+- `GmailClient.get_message(message_id)` reads one message in full (20 units). Classify uses it on each thread's last message instead of reading whole threads.
+- Request budgets: classify reads at most 150 threads in about 25 seconds and reports `remaining`; label, move, confirm, archive and trash stop starting Gmail calls after 35 seconds and report the rest as `failed`, not done.

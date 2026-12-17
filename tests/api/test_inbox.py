@@ -117,7 +117,7 @@ async def test_sync_repeat_with_the_same_key_syncs_once(make_wb: WbFactory) -> N
     again = await wb.post("/api/sync", {"full": True}, key="11111111-1111-4111-8111-111111111111")
     assert first.status_code == again.status_code == 200
     assert len(calls) == 1
-    assert "organize_text" not in again.text  # the stored answer never holds message text
+    assert again.json()["threads"].keys() == first.json()["threads"].keys()  # rebuilt from the cache on a replay
     assert first.json()["threads"][T["organized_copy"]]["organize_text"].startswith("- Budget")
 
 
@@ -163,3 +163,74 @@ async def test_active_runs_listed_in_the_inbox(wb: Wb) -> None:
     assert r.status_code == 202, r.text
     active = (await wb.inbox())["active_runs"]
     assert [a["thread_ids"] for a in active] == [[T["uncategorized_plain"]]]
+
+
+async def stored_answers(wb: Wb) -> str:
+    from psycopg import AsyncConnection
+
+    conn: AsyncConnection[Any] = await AsyncConnection.connect(wb.dsn)
+    try:
+        cur = await conn.execute("select coalesce(response::text, '') from idempotency_keys")
+        return " ".join(str(row[0]) for row in await cur.fetchall())
+    finally:
+        await conn.close()
+
+
+async def test_sync_stores_only_a_marker_and_old_keys_are_purged_by_normal_requests(make_wb: WbFactory) -> None:
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from psycopg import AsyncConnection
+
+    from app.core import clock
+
+    wb = await make_wb(gmail_mode="real", real_fake_gmail=True)
+    assert (await wb.post("/api/sync", {"full": True})).status_code == 200
+    stored = await stored_answers(wb)
+    assert "Weekly roundup" not in stored and "subject" not in stored and "synced" in stored
+    conn: AsyncConnection[Any] = await AsyncConnection.connect(wb.dsn)
+    try:
+        old = uuid4()
+        await conn.execute(
+            "insert into idempotency_keys (key, route, request_hash, status, response_code, created_at) "
+            "values (%s, 'POST /x', 'h', 'done', 200, %s)",
+            (old, clock.now() - timedelta(hours=49)),
+        )
+        await conn.commit()
+        assert (await wb.post("/api/sync")).status_code == 200
+        cur = await conn.execute("select count(*) from idempotency_keys where key = %s", (old,))
+        row = await cur.fetchone()
+        assert row is not None and row[0] == 0
+    finally:
+        await conn.close()
+
+
+async def test_sync_answers_202_with_progress_until_complete(make_wb: WbFactory) -> None:
+    from app.gmail import sync as sync_module
+
+    wb = await make_wb(gmail_mode="real", real_fake_gmail=True)
+    real_batch = sync_module.BATCH_SIZE
+    sync_module.BATCH_SIZE = 5
+    ticks = iter(range(0, 1_000_000, 100))
+    original = sync_module.sync_inbox
+
+    async def tight_budget(*args: Any, **kwargs: Any) -> Any:
+        return await original(*args, budget_seconds=150.0, monotonic=lambda: float(next(ticks)), **kwargs)
+
+    from app.api import inbox as inbox_module
+
+    patch(inbox_module, "sync_inbox", tight_budget)
+    try:
+        first = await wb.post("/api/sync", {"full": True})
+        assert first.status_code == 202, first.text
+        progress = first.json()["progress"]
+        assert progress["total"] > 0 and progress["done"] < progress["total"]
+        assert "subject" not in await stored_answers(wb)  # progress holds numbers only
+        for _ in range(60):
+            r = await wb.post("/api/sync")
+            if r.status_code == 200:
+                break
+            assert r.status_code == 202 and r.json()["progress"]["done"] >= progress["done"]
+        assert r.status_code == 200 and r.json()["complete"] is True and T["news"] in r.json()["threads"]
+    finally:
+        sync_module.BATCH_SIZE = real_batch

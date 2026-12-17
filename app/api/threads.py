@@ -25,12 +25,11 @@ from app.api.common import (
     session_router,
     stored,
 )
-from app.api.gmailops import Changes, Outcome, failure_text, run_limited, safe_modify
+from app.api.gmailops import NOT_DONE, Changes, Outcome, failure_text, run_budgeted, safe_modify
 from app.api.inboxdata import build_patch
 from app.api.labelcache import refresh_label_cache
 from app.api.send import send_message
 from app.api.views import posting_view, summary
-from app.core import clock
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_grouping_settings
@@ -42,7 +41,7 @@ from app.domain.models import GmailLabel, GroupingSettings, header_from_thread
 from app.domain.organize import organize_info
 from app.domain.text import message_text
 from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, LabelExists
-from app.gmail.sync import mailbox_address, refresh_threads
+from app.gmail.sync import mailbox_address
 
 logger = logging.getLogger("winnowbox.threads")
 
@@ -140,10 +139,9 @@ async def change_labels(
         if any(by_id[a].name.startswith(settings.ai_prefix) for a in add):
             raise ApiError(422, "label_reserved", "AI labels are added only by the classifier")
         order = _unique(body.thread_ids)
-        outcomes = await run_limited(order, lambda t: safe_modify(request, gmail, t, add, remove))
+        outcomes = await run_budgeted(order, lambda t: safe_modify(request, gmail, t, add, remove))
         changes = Changes(request, conn, config, gmail, labels, settings)
-        for outcome in outcomes:
-            await changes.settle(outcome)
+        await changes.settle_all(order, outcomes)
         return await _finish(request, conn, config, changes, order=order)
 
     return await idempotent(request, conn, key, handler)
@@ -175,10 +173,9 @@ async def move_threads(
             add, remove = move_labels(header, target.id, labels, settings)
             return await safe_modify(request, gmail, thread_id, add, remove)
 
-        outcomes = await run_limited(order, one)
+        outcomes = await run_budgeted(order, one)
         changes = Changes(request, conn, config, gmail, labels, settings)
-        for outcome in outcomes:
-            await changes.settle(outcome)
+        await changes.settle_all(order, outcomes)
         return await _finish(request, conn, config, changes, order=order)
 
     return await idempotent(request, conn, key, handler)
@@ -244,12 +241,11 @@ async def confirm(
                 return Outcome(thread_id, error=failure_text(request, exc))
             return await safe_modify(request, gmail, thread_id, add, list(plan.remove))
 
-        outcomes = await run_limited(pairs, one)
+        outcomes = await run_budgeted(pairs, one)
         if created:
             await refresh_label_cache(conn, gmail, config)
         changes = Changes(request, conn, config, gmail, state, settings)
-        for outcome in outcomes:
-            await changes.settle(outcome)
+        await changes.settle_all([p[0] for p in pairs], outcomes)
         # settle() adds exactly one result per outcome, so results are one per pair in request order.
         patch = await build_patch(request, conn, config, changed=changes.changed, removed=changes.removed)
         return stored(s.ThreadChanges(results=changes.results, inbox_patch=patch))
@@ -269,10 +265,9 @@ async def archive(
     async def handler() -> StoredResponse:
         labels, settings = await _context(conn, gmail, request)
         order = _unique(body.thread_ids)
-        outcomes = await run_limited(order, lambda t: safe_modify(request, gmail, t, [], [INBOX]))
+        outcomes = await run_budgeted(order, lambda t: safe_modify(request, gmail, t, [], [INBOX]))
         changes = Changes(request, conn, config, gmail, labels, settings)
-        for outcome in outcomes:
-            await changes.settle(outcome)
+        await changes.settle_all(order, outcomes)
         return await _finish(request, conn, config, changes, order=order)
 
     return await idempotent(request, conn, key, handler)
@@ -295,26 +290,21 @@ async def trash(
                 return Outcome(thread_id, error=failure_text(request, exc))
             return Outcome(thread_id)
 
-        outcomes = await run_limited(order, one)
+        outcomes = await run_budgeted(order, one)
         changes = Changes(request, conn, config, gmail, labels, settings)
-        trashed = [o.thread_id for o in outcomes if o.error is None]
-        still: set[str] = set()
-        if trashed:
-            try:
-                still = {
-                    h.id for h in await refresh_threads(conn, gmail, trashed, mode=config.gmail_mode, now=clock.now())
-                }
-            except GmailError as exc:  # trash_thread itself succeeded, so the thread is gone
-                logger.warning("refresh after trash failed: %s", type(exc).__name__)
-                await conn.rollback()
-        for outcome in outcomes:
-            if outcome.error is not None:
+        trashed: list[str] = []
+        for thread_id, outcome in zip(order, outcomes, strict=True):
+            if outcome is None:
+                changes.fail(thread_id, NOT_DONE)
+            elif outcome.error is not None:
                 changes.fail(outcome.thread_id, outcome.error)
-            elif outcome.thread_id in still:
-                changes.fail(outcome.thread_id, "Gmail did not move the thread to Trash")
-            else:
-                changes.removed.append(outcome.thread_id)
-                changes.skip(outcome.thread_id, "ok")
+            else:  # Gmail answered the trash call: that is the confirmation (no costly re-read per thread)
+                trashed.append(thread_id)
+                changes.removed.append(thread_id)
+                changes.skip(thread_id, "ok")
+        if trashed and config.gmail_mode == "real":
+            await conn.execute("delete from threads_cache where id = any(%s::text[])", (trashed,))
+            await conn.commit()
         return await _finish(request, conn, config, changes, order=order)
 
     return await idempotent(request, conn, key, handler)

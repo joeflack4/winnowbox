@@ -192,7 +192,8 @@ class GmailServer:
             for messages in b._threads.values():
                 for msg in messages:
                     if msg.id == m[1]:
-                        return httpx.Response(200, json=self.message_json(msg, history_id="0", body=False))
+                        full = params.get("format", ["metadata"])[0] == "full"
+                        return httpx.Response(200, json=self.message_json(msg, history_id="0", body=full))
             raise GmailNotFound("message")
         if path == "history":
             return await self._history(params)

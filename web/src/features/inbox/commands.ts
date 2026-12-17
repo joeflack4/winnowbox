@@ -23,13 +23,19 @@ export interface CommandHandlers {
 export function runStartedToast(label: string, data: RunsStarted): ToastOptions {
   const archived = data.archived.filter((item) => item.status === "ok").length;
   const archivedText = archived > 0 ? `Archived ${archived} marked done.` : undefined;
+  const leftText =
+    data.remaining > 0 ? `${data.remaining} ${data.remaining === 1 ? "email was" : "emails were"} not reached. Try again.` : undefined;
   if (data.runs.length === 0) {
-    return { title: archived > 0 ? "Nothing left to classify" : "Nothing to do", description: archivedText, tone: "info" };
+    return {
+      title: archived > 0 ? "Nothing left to classify" : "Nothing to do",
+      description: [archivedText, leftText].filter(Boolean).join(" ") || undefined,
+      tone: "info",
+    };
   }
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
   return {
     title: `${label} started`,
-    description: [`Claude is working on ${emails} ${emails === 1 ? "email" : "emails"}.`, archivedText].filter(Boolean).join(" "),
+    description: [`Claude is working on ${emails} ${emails === 1 ? "email" : "emails"}.`, archivedText, leftText].filter(Boolean).join(" "),
     tone: "info",
   };
 }

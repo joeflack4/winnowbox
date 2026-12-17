@@ -251,6 +251,14 @@ class FakeGmail:
         self._check("get_thread")
         return self._thread(thread_id, full=full)
 
+    async def get_message(self, message_id: str) -> GmailMessage:
+        self._check("get_message")
+        for messages in self._threads.values():
+            for message in messages:
+                if message.id == message_id:
+                    return _with_snippet(message)
+        raise GmailNotFound("message not found")
+
     async def modify_thread(self, thread_id: str, add: list[str], remove: list[str]) -> GmailThread:
         self._check("modify_thread")
         messages = self._threads.get(thread_id)

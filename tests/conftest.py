@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,6 +145,22 @@ async def wb(make_wb: WbFactory) -> Wb:
     return await make_wb()
 
 
+_PATCHED: list[tuple[Any, str, Any, bool]] = []
+
+
 def patch(obj: Any, name: str, value: Any) -> None:
-    """Replace a method on one instance (a fake or a runner) for the length of a test."""
+    """Replace an attribute (a method of a fake, a module's clock) until the test ends."""
+    had = name in getattr(obj, "__dict__", {})
+    _PATCHED.append((obj, name, getattr(obj, name, None), had))
     setattr(obj, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _undo_patches() -> Iterator[None]:
+    yield
+    while _PATCHED:
+        obj, name, old, had = _PATCHED.pop()
+        if had:
+            setattr(obj, name, old)
+        else:
+            delattr(obj, name)

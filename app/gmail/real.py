@@ -49,6 +49,7 @@ from app.gmail.ratelimit import (
     COST_HISTORY_LIST,
     COST_LABELS_LIST,
     COST_LABELS_WRITE,
+    COST_MESSAGES_GET_FULL,
     COST_MESSAGES_SEND,
     COST_PROFILE,
     COST_THREADS_GET_FULL,
@@ -340,6 +341,13 @@ class RealGmail:
         cost = COST_THREADS_GET_FULL if full else COST_THREADS_GET_METADATA
         data = await self._request("GET", f"threads/{thread_id}", cost=cost, params=params)
         return self._thread_from_json(data)
+
+    async def get_message(self, message_id: str) -> GmailMessage:
+        """``messages.get`` with ``format=full``: one message and its bodies (20 units)."""
+        data = await self._request(
+            "GET", f"messages/{message_id}", cost=COST_MESSAGES_GET_FULL, params={"format": "full"}
+        )
+        return self._message_from_json(data)
 
     async def modify_thread(self, thread_id: str, add: list[str], remove: list[str]) -> GmailThread:
         """One ``threads.modify`` call. Returns the thread as Gmail reports it afterwards.

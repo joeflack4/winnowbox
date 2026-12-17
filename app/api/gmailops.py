@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,6 +40,11 @@ from app.gmail.sync import refresh_threads, write_through
 logger = logging.getLogger("winnowbox.gmailops")
 
 WRITE_CONCURRENCY = 5
+#: A write route stops starting new Gmail calls after this many seconds (Cloud Run allows 60 a request).
+#: Threads it did not reach are reported ``failed`` ("not done") so the owner can try them again.
+WRITE_BUDGET_SECONDS = 35.0
+NOT_DONE = "Not done: the request ran out of time. Try these again."
+monotonic = time.monotonic  # a module attribute so tests can move time
 
 
 async def run_limited[T, R](
@@ -49,6 +55,26 @@ async def run_limited[T, R](
 
     async def one(item: T) -> R:
         async with sem:
+            return await fn(item)
+
+    return list(await asyncio.gather(*(one(i) for i in items)))
+
+
+async def run_budgeted[T, R](
+    items: Sequence[T],
+    fn: Callable[[T], Awaitable[R]],
+    *,
+    budget: float = WRITE_BUDGET_SECONDS,
+    limit: int = WRITE_CONCURRENCY,
+) -> list[R | None]:
+    """Like ``run_limited``, but an item that has not started when the budget is used up gives ``None``."""
+    deadline = monotonic() + budget
+    sem = asyncio.Semaphore(limit)
+
+    async def one(item: T) -> R | None:
+        async with sem:
+            if monotonic() >= deadline:
+                return None
             return await fn(item)
 
     return list(await asyncio.gather(*(one(i) for i in items)))
@@ -137,6 +163,14 @@ class Changes:
         if known:
             self.removed.append(outcome.thread_id)
         self.results.append(s.ThreadResult(thread_id=outcome.thread_id, status=outcome.status))
+
+    async def settle_all(self, thread_ids: Sequence[str], outcomes: Sequence[Outcome | None]) -> None:
+        """Settle outcomes in request order; an item the time budget never reached is a failure."""
+        for thread_id, outcome in zip(thread_ids, outcomes, strict=True):
+            if outcome is None:
+                self.fail(thread_id, NOT_DONE)
+            else:
+                await self.settle(outcome)
 
     async def refresh_ok(self, thread_id: str, status: s.ThreadResultStatus = "ok") -> None:
         """A thread whose state we want shown after Gmail answered without returning it (trash, no-ops)."""

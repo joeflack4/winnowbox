@@ -121,14 +121,14 @@ export const handlers: RequestHandler[] = [
     const body = (await request.json()) as ThreadIdsBody;
     const run = makeRun({ id: `run_${mockDb.runs.length + 1}`, action_id: String(params.id), thread_ids: body.thread_ids });
     mockDb.runs.push(run);
-    return HttpResponse.json({ runs: [run], archived: [], inbox_patch: buildPatch(mockDb, [], []) }, { status: 202 });
+    return HttpResponse.json({ runs: [run], archived: [], inbox_patch: buildPatch(mockDb, [], []), remaining: 0 }, { status: 202 });
   }),
   http.post("/api/classify-all", () => {
     const uncategorized = buildInbox(mockDb).sections[0]?.thread_ids ?? [];
-    if (uncategorized.length === 0) return HttpResponse.json({ runs: [], archived: [], inbox_patch: buildPatch(mockDb, [], []) }, { status: 202 });
+    if (uncategorized.length === 0) return HttpResponse.json({ runs: [], archived: [], inbox_patch: buildPatch(mockDb, [], []), remaining: 0 }, { status: 202 });
     const run = makeRun({ id: `run_${mockDb.runs.length + 1}`, thread_ids: uncategorized });
     mockDb.runs.push(run);
-    return HttpResponse.json({ runs: [run], archived: [], inbox_patch: buildPatch(mockDb, [], []) }, { status: 202 });
+    return HttpResponse.json({ runs: [run], archived: [], inbox_patch: buildPatch(mockDb, [], []), remaining: 0 }, { status: 202 });
   }),
   http.get("/api/runs", ({ request }) => {
     const activeOnly = new URL(request.url).searchParams.get("active") === "true";

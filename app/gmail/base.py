@@ -35,6 +35,7 @@ GmailOp = Literal[
     "delete_label",
     "list_inbox_thread_ids",
     "get_thread",
+    "get_message",
     "modify_thread",
     "trash_thread",
     "send",
@@ -206,6 +207,12 @@ class GmailClient(Protocol):
 
     async def get_thread(self, thread_id: str, *, full: bool) -> GmailThread:
         """``full=False`` reads headers only (``plain`` and ``html`` are ``None``). Raises ``GmailNotFound``."""
+        ...
+
+    async def get_message(self, message_id: str) -> GmailMessage:
+        """One message with its bodies (``messages.get`` format full, 20 units): Gmail's own message ID,
+        as found in ``ThreadHeader.last_message_id``. Raises ``GmailNotFound``. Classification reads only
+        the last message this way instead of a whole thread."""
         ...
 
     async def modify_thread(self, thread_id: str, add: list[str], remove: list[str]) -> GmailThread:

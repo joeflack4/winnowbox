@@ -164,7 +164,9 @@ function TopBar() {
               aria-label={classifyLabel}
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <WandSparkles aria-hidden className="size-4" />}
-              <span className="hidden sm:inline">{classifyLabel}</span>
+              <span className="hidden sm:inline">
+                {classifyAll.isPending && classifyAll.remaining ? `${classifyLabel}: ${classifyAll.remaining} left` : classifyLabel}
+              </span>
             </Button>
           </Tooltip>
           <IconButton icon={LogOut} label="Sign out" onClick={() => void signOut()} />

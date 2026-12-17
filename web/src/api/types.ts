@@ -1116,9 +1116,21 @@ export type components = {
         };
         RunsStarted: {
             runs: components["schemas"]["Run"][];
-            /** @description Threads the app archived itself under the `done` rule. Empty except for classify. */
+            /**
+             * @description Classify only: threads the app archived itself under the `done` rule (`ok`), threads it left alone
+             *     because a newer reply arrived (`not_applicable`) and threads Gmail could not read (`failed`).
+             */
             archived: components["schemas"]["ThreadResult"][];
             inbox_patch: components["schemas"]["InboxPatch"];
+            /**
+             * @description Classify only (0 for every other action). One request reads at most 150 threads' last messages and
+             *     stops after about 25 seconds, so it fits Cloud Run's 60-second limit. `remaining` counts the
+             *     threads it did not reach. The client repeats the request, with a new idempotency key (and, for a
+             *     row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
+             *     and stops on any error or when a request makes no progress. A thread already in an active
+             *     classify run is skipped, so repeating never classifies anything twice.
+             */
+            remaining: number;
         };
         /** @enum {string} */
         SkillSource: "seed" | "runner" | "typed";
@@ -1242,7 +1254,7 @@ export type components = {
             limits: components["schemas"]["JobLimits"];
         };
         /** @enum {string} */
-        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "get_thread" | "modify_thread" | "trash_thread" | "send" | "history_since";
+        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "get_thread" | "get_message" | "modify_thread" | "trash_thread" | "send" | "history_since";
         /**
          * @description Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).
          * @enum {string}
