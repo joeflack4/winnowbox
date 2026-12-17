@@ -131,6 +131,16 @@ export function InboxPage() {
       );
     });
 
+  // The select-all box of a section: threads still being changed can't be ticked, so they don't count.
+  const selectAllProps = (section: Section) => {
+    const ids = section.thread_ids.filter((id) => id in data.threads && !pending.has(id));
+    return {
+      selectable: ids.length,
+      selected: ids.filter((id) => selection.has(id)).length,
+      onSelectAll: (on: boolean) => selection.setMany(ids, section.key, on),
+    };
+  };
+
   return (
     <div className="space-y-4 pb-24">
       <h1 className="sr-only">Inbox</h1>
@@ -182,6 +192,7 @@ export function InboxPage() {
             collapsed={collapsed.has(section.key)}
             onToggle={() => toggle(section.key)}
             emptyText={totalThreads === 0 ? "Inbox is empty." : "Nothing to sort"}
+            {...selectAllProps(section)}
           >
             {renderRows(section)}
           </SectionView>

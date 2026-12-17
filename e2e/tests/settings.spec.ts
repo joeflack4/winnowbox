@@ -39,8 +39,14 @@ test("the order stays after a reload", async ({ page }) => {
 });
 
 test("a label that is a name on the non-group list is a tag, not a section", async ({ page }) => {
-  await prefixes(page).getByRole("textbox", { name: "New name" }).fill("finance");
-  await prefixes(page).getByRole("button", { name: "Add name" }).click();
+  // names are picked from the labels that exist: there is no free-text box
+  await expect(prefixes(page).getByRole("textbox", { name: "New name" })).toHaveCount(0);
+  await prefixes(page).getByRole("button", { name: "Choose names" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "finance", exact: true }).click();
+  await page.keyboard.press("Escape");
+  // only the first five chosen names show, until Show all
+  await expect(prefixes(page).getByRole("list", { name: "Names" }).getByRole("listitem")).toHaveCount(5);
+  await prefixes(page).getByRole("button", { name: /^Show all/ }).click();
   await expect(prefixes(page).getByRole("list", { name: "Names" })).toContainText("finance");
   await openPage(page, "Inbox");
   expect(await sectionTitles(page)).not.toContain("finance");
@@ -52,6 +58,7 @@ test("a label that is a name on the non-group list is a tag, not a section", asy
   await expect(row(section(page, "receipts"), "Invoice 77 and its receipt")).toBeVisible();
   // taking the name off the list brings the section back
   await openPage(page, "Settings");
+  await prefixes(page).getByRole("button", { name: /^Show all/ }).click();
   await prefixes(page).getByRole("button", { name: "Remove finance" }).click();
   await expect(prefixes(page).getByRole("list", { name: "Names" })).not.toContainText("finance");
   await openPage(page, "Inbox");
