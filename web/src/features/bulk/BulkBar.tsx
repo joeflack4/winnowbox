@@ -22,7 +22,7 @@ import { runStartedToast } from "@/features/inbox/commands";
 import { LabelPicker, LabelPopoverContent } from "@/features/inbox/LabelPicker";
 import { MoveItems } from "@/features/inbox/RowActions";
 import type { BulkBarProps } from "@/features/inbox/slots";
-import { allInAiSections, bulkActions, confirmItems } from "./selection-rules";
+import { allInAiSections, bulkActionItems, confirmItems } from "./selection-rules";
 
 const CLAUDE_OFF = "Claude is not connected";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -61,7 +61,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const ids = useMemo(() => [...new Set(items.map((item) => item.threadId))], [items]);
   const count = ids.length;
   const showConfirm = allInAiSections(items, sectionByKey);
-  const skillActions = useMemo(() => bulkActions(items, sectionByKey, actions), [items, sectionByKey, actions]);
+  const skillActions = useMemo(() => bulkActionItems(items, sectionByKey, actions), [items, sectionByKey, actions]);
 
   const subjectOf = (id: string) => threads[id]?.subject.trim() || "(no subject)";
 
@@ -216,17 +216,20 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
               </Button>
             </MenuTrigger>
             <MenuContent className="max-h-72 overflow-y-auto">
-              {skillActions.map((action) => (
-                <MenuItem
-                  key={action.id}
-                  icon={iconForAction(action)}
-                  disabled={!runnerReady}
-                  hint={runnerReady ? undefined : CLAUDE_OFF}
-                  onSelect={() => void doRun(action.id, action.label)}
-                >
-                  {action.label}
-                </MenuItem>
-              ))}
+              {skillActions.map(({ action, blockedReason }) => {
+                const reason = blockedReason ?? (action.kind === "skill" && !runnerReady ? CLAUDE_OFF : undefined);
+                return (
+                  <MenuItem
+                    key={action.id}
+                    icon={iconForAction(action)}
+                    disabled={Boolean(reason)}
+                    hint={reason}
+                    onSelect={() => void doRun(action.id, action.label)}
+                  >
+                    {action.label}
+                  </MenuItem>
+                );
+              })}
             </MenuContent>
           </Menu>
         ) : null}

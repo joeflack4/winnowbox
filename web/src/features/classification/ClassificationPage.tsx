@@ -50,6 +50,12 @@ export function ClassificationPage() {
 
 function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Classification; labelNames: string[]; labelsFailed: boolean; allLabelNames: string[] }) {
   const names = categoryNames(labelNames, data.categories);
+  // Saved categories for labels that are not active for classification (not groups, or gone) are kept, but tucked
+  // away below the active ones. If the labels could not be loaded, nothing is known to be hidden.
+  const hiddenNames = labelsFailed ? [] : names.filter((name) => !labelNames.includes(name));
+  const activeNames = names.filter((name) => !hiddenNames.includes(name));
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenId = useId();
   const [draft, setDraft] = useState<RulesDraft>(() => draftFrom(data));
   const [tried, setTried] = useState(false);
   const save = useSaveClassification();
@@ -107,21 +113,51 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
         ) : null}
         <LabelHelp
           names={names}
-          undescribed={names.filter((name) => !(draft.categories[name]?.description ?? "").trim())}
+          undescribed={activeNames.filter((name) => !(draft.categories[name]?.description ?? "").trim())}
           existing={allLabelNames}
         />
-        {names.length > 0 ? (
+        {activeNames.length > 0 ? (
           <ul aria-label="Categories" className="mt-3 space-y-3">
-            {names.map((name, index) => (
+            {activeNames.map((name) => (
               <CategoryEditor
                 key={name}
                 name={name}
-                descriptionId={descriptionId(index)}
+                descriptionId={descriptionId(names.indexOf(name))}
                 value={draft.categories[name] ?? EMPTY_CATEGORY}
                 onChange={(patch) => setCategory(name, patch)}
               />
             ))}
           </ul>
+        ) : null}
+        {hiddenNames.length > 0 ? (
+          <section aria-label="Hidden groups" className="mt-4 rounded-xl border border-border bg-surface-2/50 p-3">
+            <p className="text-sm text-muted">
+              {hiddenNames.length === 1 ? "1 group is" : `${hiddenNames.length} groups are`} hidden because{" "}
+              {hiddenNames.length === 1 ? "its label is" : "their labels are"} not active for classification.{" "}
+              <button
+                type="button"
+                aria-expanded={showHidden}
+                aria-controls={hiddenId}
+                onClick={() => setShowHidden(!showHidden)}
+                className="font-medium text-accent underline underline-offset-2 hover:text-accent-strong"
+              >
+                {showHidden ? "Hide the list" : "Click to see the full list"}
+              </button>
+            </p>
+            {showHidden ? (
+              <ul id={hiddenId} aria-label="Hidden categories" className="mt-3 space-y-3">
+                {hiddenNames.map((name) => (
+                  <CategoryEditor
+                    key={name}
+                    name={name}
+                    descriptionId={descriptionId(names.indexOf(name))}
+                    value={draft.categories[name] ?? EMPTY_CATEGORY}
+                    onChange={(patch) => setCategory(name, patch)}
+                  />
+                ))}
+              </ul>
+            ) : null}
+          </section>
         ) : null}
       </Card>
 

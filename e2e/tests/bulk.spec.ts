@@ -1,5 +1,5 @@
 import { expect, httpError, test } from "../helpers/app";
-import { checkbox, openInbox, row, section, toasts } from "../helpers/ui";
+import { checkbox, openInbox, row, rowButton, section, toasts } from "../helpers/ui";
 
 const LUNCH = "Lunch on Thursday?";
 const PARKING = "Parking permit";
@@ -168,4 +168,42 @@ test("a skill action on several emails starts one run for all of them", async ({
   const runs = await hooks.activeRuns(page.context().request);
   expect(runs).toHaveLength(1);
   expect([...runs[0]!.thread_ids].sort()).toEqual(["t08", "t11"]);
+});
+
+test("a group's header box selects or deselects all of its emails and leaves other groups alone", async ({ page }) => {
+  const uncategorized = section(page, "Uncategorized");
+  const all = uncategorized.getByRole("checkbox", { name: "All emails in Uncategorized" });
+  const rows = uncategorized.getByRole("checkbox", { name: /^Select / });
+  const total = await rows.count();
+  // one email ticked in another group first
+  const news = section(page, "news");
+  await news.getByRole("checkbox", { name: /^Select / }).first().check();
+  await all.check();
+  for (let i = 0; i < total; i++) await expect(rows.nth(i)).toBeChecked();
+  await expect(bar(page)).toContainText(`${total + 1} selected`);
+  // one row off: the box shows "some"
+  await rows.first().uncheck();
+  await expect(all).toHaveJSProperty("indeterminate", true);
+  // a click while only some are on selects the rest, a click while all are on clears them
+  await all.click();
+  await expect(all).toBeChecked();
+  await all.click();
+  for (let i = 0; i < total; i++) await expect(rows.nth(i)).not.toBeChecked();
+  await expect(bar(page)).toContainText("1 selected"); // the news email is still ticked
+});
+
+test("a row's ... menu and the bar's Actions menu list the same actions for the same email", async ({ page }) => {
+  const digest = row(section(page, "job-hunt"), "Your daily job matches");
+  const names = (menu: import("@playwright/test").Locator) =>
+    menu.getByRole("menuitem").evaluateAll((items) => items.map((item) => item.querySelector("span.flex-1")?.textContent ?? ""));
+  await rowButton(digest, "More actions").click();
+  const fromRow = (await names(page.getByRole("menu"))).filter((name) => !["Label…", "Archive", "Delete"].includes(name));
+  await page.keyboard.press("Escape");
+  await checkbox(digest).check();
+  await bar(page).getByRole("button", { name: /^Actions/ }).click();
+  const fromBar = await names(page.getByRole("menu"));
+  expect(fromRow).toContain("Apply to jobs");
+  expect(fromBar).toEqual(fromRow);
+  // what can't run on many emails is listed off, with the reason
+  await expect(page.getByRole("menuitem", { name: /Apply to jobs/ })).toHaveAttribute("data-disabled", "");
 });

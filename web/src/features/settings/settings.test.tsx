@@ -133,21 +133,19 @@ describe("labels that are not groups", () => {
     expect(screen.getByText(/No prefixes/)).toBeInTheDocument();
   });
 
-  it("adds a name, and refuses an empty or repeated one without asking the server", async () => {
+  it("picks names from the labels that exist (no free text) and saves the list", async () => {
     const user = userEvent.setup();
     renderWithApp(<SettingsPage />);
     await screen.findByRole("list", { name: "Prefixes" });
-    await user.click(screen.getByRole("button", { name: "Add name" }));
-    expect(await screen.findByText("Type a name first.")).toBeInTheDocument();
-    await user.type(screen.getByLabelText("New name"), "Starred");
-    await user.click(screen.getByRole("button", { name: "Add name" }));
-    const names = await screen.findByRole("list", { name: "Names" });
-    expect(within(names).getByText("Starred")).toBeInTheDocument();
-    expect(writes("PATCH", "/api/settings")[0]?.body).toEqual({ non_group_names: ["Starred"] });
-    await user.type(screen.getByLabelText("New name"), "starred");
-    await user.click(screen.getByRole("button", { name: "Add name" }));
-    expect(await screen.findByText("That name is already in the list.")).toBeInTheDocument();
-    expect(writes("PATCH", "/api/settings")).toHaveLength(1);
+    expect(screen.queryByLabelText("New name")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Choose names" }));
+    const options = await screen.findAllByRole("menuitemcheckbox");
+    expect(options.length).toBeGreaterThan(0);
+    await user.click(options[0]!);
+    const picked = (writes("PATCH", "/api/settings")[0]?.body as { non_group_names: string[] }).non_group_names;
+    expect(picked).toHaveLength(1);
+    const names = await screen.findByRole("list", { name: "Names", hidden: true });
+    expect(within(names).getByText(picked[0]!)).toBeInTheDocument();
   });
 
   it("keeps the typed text and shows the error when the save fails", async () => {

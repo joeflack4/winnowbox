@@ -13,6 +13,7 @@ import { LabelManager } from "./LabelManager";
 import { Card, Gate, PageHeader } from "./parts";
 import { mergeOrder } from "./reorder";
 import { SortableList } from "./SortableList";
+import { LabelNamePicker } from "./LabelNamePicker";
 import { StringListEditor } from "./StringListEditor";
 
 /** Settings: how sections are ordered, which labels are not groups, action order, labels and connections. */
@@ -147,11 +148,7 @@ function NonGroups() {
             values={saved.non_group_prefixes}
             save={async (next) => void (await update.mutateAsync({ non_group_prefixes: next }))}
           />
-          <StringListEditor
-            label="Names"
-            noun="name"
-            placeholder="Starred"
-            emptyText="No names."
+          <LabelNamePicker
             values={saved.non_group_names}
             save={async (next) => void (await update.mutateAsync({ non_group_names: next }))}
           />

@@ -1,16 +1,24 @@
 import type { Action, Label, Section } from "@/api/models";
 import type { BulkSelectionItem } from "@/features/inbox/slots";
 
-/** Handlers the bar offers as its own buttons, or that make no sense for many emails at once. */
-const NOT_IN_MENU = new Set<string>([
-  "confirm_classification",
-  "archive",
-  "trash",
-  "apply_to_jobs",
-  "classify_all",
-  "reply",
-  "forward",
-]);
+/** Handlers the bar offers as its own button: the menu lists them, off, and says which button to use. */
+const OWN_BUTTON: Record<string, string> = {
+  confirm_classification: "Use Confirm classification in this bar (it shows when every checked email is in an AI section).",
+  archive: "Use Archive in this bar.",
+  trash: "Use Delete in this bar.",
+};
+/** Handlers that make no sense for many emails at once. */
+const ONE_AT_A_TIME = new Set<string>(["apply_to_jobs", "reply", "forward"]);
+
+/** Why an action can't run on several emails at once, or null when it can. */
+export function bulkBlockReason(action: Action): string | null {
+  if (action.handler && OWN_BUTTON[action.handler]) return OWN_BUTTON[action.handler]!;
+  if (action.key === "apply-to-jobs" || (action.handler && ONE_AT_A_TIME.has(action.handler))) return "Works on one email at a time.";
+  if (action.handler === "classify_all" || action.visibility.type === "top_bar") return "Runs from the top bar.";
+  if (action.draft) return "Still a draft.";
+  if (action.kind !== "skill") return "Works on one email at a time.";
+  return null;
+}
 
 /** True when every checked thread was checked in an AI section, so Confirm applies to each (guide 9.4). */
 export function allInAiSections(items: readonly BulkSelectionItem[], sections: ReadonlyMap<string, Section>): boolean {
@@ -34,16 +42,22 @@ export function confirmItems(
   });
 }
 
+export interface BulkActionItem {
+  action: Action;
+  /** Set when the action can't run on several emails at once; it is listed, off, with this as its tooltip. */
+  blockedReason: string | null;
+}
+
 /**
- * The skill actions every checked row allows: the intersection of the sections' `action_ids`, in the
- * first section's order, without the actions that have their own button, forced Apply to jobs
- * (one email only), and top-bar actions.
+ * The actions the "Actions" menu lists: the same list a row's menu shows (the section's `action_ids`, in its
+ * order), kept to those every checked row's section has. Ones that can't run on many emails at once are still
+ * listed, off, with the reason, so the two menus always match.
  */
-export function bulkActions(
+export function bulkActionItems(
   items: readonly BulkSelectionItem[],
   sections: ReadonlyMap<string, Section>,
   actions: readonly Action[],
-): Action[] {
+): BulkActionItem[] {
   const keys = [...new Set(items.map((item) => item.sectionKey))];
   const lists = keys.map((key) => sections.get(key)?.action_ids ?? []);
   if (lists.length === 0) return [];
@@ -51,10 +65,7 @@ export function bulkActions(
   const byId = new Map(actions.map((action) => [action.id, action]));
   return common.flatMap((id) => {
     const action = byId.get(id);
-    if (!action || action.kind !== "skill" || action.draft) return [];
-    if (action.handler && NOT_IN_MENU.has(action.handler)) return [];
-    if (action.key === "apply-to-jobs" || action.visibility.type === "top_bar") return [];
-    return [action];
+    return action ? [{ action, blockedReason: bulkBlockReason(action) }] : [];
   });
 }
 

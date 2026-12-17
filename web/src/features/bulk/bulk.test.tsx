@@ -9,7 +9,7 @@ import { apiError, mockDb } from "@/mocks/handlers";
 import { server } from "@/mocks/server";
 import { installDomPolyfills, renderWithApp } from "@/mocks/test-utils";
 import { BulkBar } from "./BulkBar";
-import { aiPrefixOf, bulkActions, newLabelProblem } from "./selection-rules";
+import { aiPrefixOf, bulkActionItems, newLabelProblem } from "./selection-rules";
 
 beforeAll(installDomPolyfills);
 
@@ -54,7 +54,8 @@ function setup(items: BulkSelectionItem[], { runnerReady = true }: { runnerReady
 
 const bar = () => screen.getByRole("region", { name: "Bulk actions" });
 const button = (name: string | RegExp) => within(bar()).getByRole("button", { name });
-const menuItems = () => screen.getAllByRole("menuitem").map((entry) => entry.textContent);
+/** The menu items that can be used (the others are listed off, with a reason). */
+const usableItems = () => screen.getAllByRole("menuitem").filter((entry) => !entry.hasAttribute("data-disabled")).map((entry) => entry.textContent);
 
 async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
   await user.click(button(name));
@@ -199,8 +200,8 @@ describe("confirm classification", () => {
     const user = userEvent.setup();
     setup([item(THREAD.roundup, LABEL.aiNews)]);
     await openMenu(user, /^Actions/);
-    expect(menuItems()).toEqual(["Organize hierarchy"]);
-    expect(screen.queryByRole("menuitem", { name: /Confirm/ })).toBeNull();
+    expect(usableItems()).toEqual(["Organize hierarchy"]);
+    expect(screen.getByRole("menuitem", { name: /Confirm classification/ })).toHaveAttribute("data-disabled");
   });
 });
 
@@ -209,27 +210,25 @@ describe("actions", () => {
     const user = userEvent.setup();
     const { unmount } = setup([item(THREAD.invoice, U)]);
     await openMenu(user, /^Actions/);
-    expect(menuItems()).toEqual(["Classify", "Organize hierarchy"]);
+    expect(usableItems()).toEqual(["Classify", "Organize hierarchy"]);
     unmount();
 
     setup([item(THREAD.invoice, U), item(THREAD.digest, LABEL.news)]);
     await openMenu(user, /^Actions/);
-    expect(menuItems()).toEqual(["Organize hierarchy"]);
+    expect(usableItems()).toEqual(["Organize hierarchy"]);
   });
 
-  it("never offers Apply to jobs, Reply, Forward or top-bar actions, but does offer List job postings", async () => {
+  it("lists one-email-only actions too (Apply to jobs, Reply, Forward), off, but runs List job postings", async () => {
     const user = userEvent.setup();
     setup([item(THREAD.staff, LABEL.job)]);
     await openMenu(user, /^Actions/);
-    expect(menuItems()).toEqual(["List job postings", "Organize hierarchy"]);
-    expect(menuItems()).not.toContain("Apply to jobs");
-    expect(menuItems()).not.toContain("Reply");
-    expect(menuItems()).not.toContain("Classify all");
+    expect(usableItems()).toEqual(["List job postings", "Organize hierarchy"]);
+    expect(screen.getByRole("menuitem", { name: /Apply to jobs/ })).toHaveAttribute("data-disabled");
+    expect(screen.getByRole("menuitem", { name: /Reply/ })).toHaveAttribute("data-disabled");
   });
 
-  it("hides the Actions menu when no skill action is common", () => {
-    mockDb.actions = mockDb.actions.filter((action) => action.kind !== "skill");
-    setup([item(THREAD.invoice, U)]);
+  it("hides the Actions menu when no action is common to the checked rows", () => {
+    setup([item(THREAD.invoice, "gone")]);
     expect(within(bar()).queryByRole("button", { name: /^Actions/ })).toBeNull();
   });
 
@@ -391,13 +390,15 @@ describe("one click, one request", () => {
 });
 
 describe("rules and accessibility", () => {
-  it("intersects action lists over sections and skips what has its own button", () => {
+  it("intersects action lists over sections and keeps every action the row menu has", () => {
     const inbox = buildInbox(mockDb);
     const sections = new Map(inbox.sections.map((section) => [section.key, section]));
-    const keys = (items: BulkSelectionItem[]) => bulkActions(items, sections, mockDb.actions).map((action) => action.key);
-    expect(keys([item("a", U)])).toEqual(["classify", "organize-hierarchy"]);
-    expect(keys([item("a", U), item("b", LABEL.news)])).toEqual(["organize-hierarchy"]);
-    expect(keys([item("a", LABEL.job)])).toEqual(["list-job-postings", "organize-hierarchy"]);
+    const keys = (items: BulkSelectionItem[]) => bulkActionItems(items, sections, mockDb.actions).map(({ action }) => action.key);
+    const usable = (items: BulkSelectionItem[]) => bulkActionItems(items, sections, mockDb.actions).filter((entry) => !entry.blockedReason).map(({ action }) => action.key);
+    expect(usable([item("a", U)])).toEqual(["classify", "organize-hierarchy"]);
+    expect(usable([item("a", U), item("b", LABEL.news)])).toEqual(["organize-hierarchy"]);
+    expect(usable([item("a", LABEL.job)])).toEqual(["list-job-postings", "organize-hierarchy"]);
+    expect(keys([item("a", LABEL.job)])).toContain("apply-to-jobs");
     expect(keys([item("a", "gone")])).toEqual([]);
     expect(keys([])).toEqual([]);
   });
