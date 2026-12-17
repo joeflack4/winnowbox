@@ -17,6 +17,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.runner.base import MAX_POSTINGS
+
 # ---------------------------------------------------------------- shared base
 
 
@@ -236,6 +238,15 @@ class Posting(Model):
     title: Annotated[str, StringConstraints(max_length=300)]
     company: Annotated[str, StringConstraints(max_length=300)] | None = None
     url: Annotated[str, StringConstraints(max_length=2048)]
+
+
+class AgentPosting(Model):
+    """A posting as an agent reports it. Lenient: ``url`` may be missing, null or ``link in email``; extra keys are ignored."""
+
+    number: Annotated[int, Field(ge=1)] | None = None
+    title: Annotated[str, StringConstraints(max_length=1000)]
+    company: Annotated[str, StringConstraints(max_length=1000)] | None = None
+    url: Annotated[str, StringConstraints(max_length=4096)] | None = None
 
 
 class ThreadMessage(Model):
@@ -520,7 +531,7 @@ class OrganizeResult(StrictModel):
 
 
 class PostingsResult(StrictModel):
-    postings: Annotated[list[Posting], Field(max_length=50)]
+    postings: Annotated[list[AgentPosting], Field(max_length=MAX_POSTINGS)]
 
 
 class SkillsResultItem(StrictModel):
@@ -544,7 +555,7 @@ class AgentResultRequest(StrictModel):
     status: AgentStatus
     result: AgentResult | None = None
     question: Annotated[str, StringConstraints(max_length=2000)] | None = None
-    postings: Annotated[list[Posting], Field(max_length=50)] | None = None
+    postings: Annotated[list[AgentPosting], Field(max_length=MAX_POSTINGS)] | None = None
     message: Annotated[str, StringConstraints(max_length=500)] | None = None
 
 

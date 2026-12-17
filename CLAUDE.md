@@ -17,3 +17,10 @@ Tests protect the owner's real mail, so they matter. But Winnowbox has one user,
 - Ship each request on its own, as soon as it works, rather than stacking several into one big update.
 - Pushing to `main` deploys the live app after the checks pass. The live app shows real email: never record, screenshot or test against it. Use the local demo mode for that.
 - The repo is public: no personal addresses, project IDs, the live app's address or secrets in code, docs, commits or test data.
+
+## Pull requests with visual changes
+A PR that changes what the owner sees must include demo videos.
+- Record one short Playwright video per change, in demo mode with demo data only (never the live app).
+- Save an mp4 and a GIF under 5 MB in `docs/media/pr/<branch-name>/`.
+- In the PR body, embed each GIF with its `raw.githubusercontent.com` branch URL and link the mp4. Check that every URL returns 200.
+- Flag the owner for review: add the `review-requested` label, put a line at the top of the PR body, and send an email.

@@ -29,7 +29,10 @@ test("the Runs tab shows a run in progress, then succeeded with its results", as
 
   await hooks.completeRun(run.id); // the page refreshes by itself while a run is in progress
   await expect(item).toContainText("Succeeded", SLOW);
+  await expect(item).not.toContainText(run.id); // the ID shows only once the run is expanded
   await item.getByRole("button").first().click();
+  await expect(item.getByTestId("run-id")).toHaveText(run.id);
+  await expect(item.getByRole("button", { name: "Copy run ID" })).toBeVisible();
   await expect(item.getByRole("region", { name: "Results" })).toContainText("labelled");
   await expect(item).toContainText("Finished");
 });

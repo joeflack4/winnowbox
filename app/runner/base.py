@@ -25,7 +25,7 @@ MAX_THREADS_PER_RUN = 50
 #: Result caps (section 11.5).
 MAX_RESULT_ITEMS = 100
 MAX_RESULT_TEXT_CHARS = 20_000
-MAX_POSTINGS = 50
+MAX_POSTINGS = 200
 
 RunKind = Literal["skill", "list_skills", "propose_skill_update"]
 Delivery = Literal["callback", "connector"]

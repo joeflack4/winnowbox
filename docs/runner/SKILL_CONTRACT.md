@@ -121,8 +121,8 @@ Errors: an email with nothing to organize -> `failed` with the message "Nothing 
 
 Rules:
 
-- One posting per distinct job, in the order of the email. `url` must be a plain `http` or `https` link to the posting. A posting with no usable URL or title is dropped by the app.
-- `company` is optional (leave it out when unknown). At most 50 postings.
+- One posting per distinct job, in the order of the email. `url` must be a plain `http` or `https` link to the posting. For a posting with no clean link, leave `url` out, or send `null`, `""` or `"link in email"`: the app keeps it with an empty link and lists it as `link in email`. A posting with a bad link (not `http`/`https`) or no title is dropped by the app. Extra keys on a posting are ignored.
+- `company` is optional (leave it out when unknown). At most 200 postings. One run covers one email.
 - **The `Job postings:` reply format.** In `callback` delivery the app writes the reply. In `connector` delivery you write it yourself, in the thread, To the owner's own address only, exactly like this:
 
 <!-- postings-reply -->
@@ -252,4 +252,4 @@ Choosing from the list starts a **new run** with the owner's `jobs`. A report of
 {"nonce": "n0nce-example-value", "status": "failed", "message": "Could not read the thread"}
 ```
 
-The app's answers to a report: 204 accepted; 401 bad token or nonce; 404 unknown run; 409 the run is not waiting (a nonce works once); 422 `result_invalid` when the body does not fit the run's kind or breaks a cap (100 items, 20,000 characters, 50 postings, 2,000 characters of question).
+The app's answers to a report: 204 accepted; 401 bad token or nonce; 404 unknown run; 409 the run is not waiting (a nonce works once); 422 `result_invalid` when the body does not fit the run's kind or breaks a cap (100 items, 20,000 characters, 200 postings, 2,000 characters of question).

@@ -554,3 +554,11 @@ async def test_classify_with_no_usable_label_starts_no_run_and_says_what_to_do(w
     assert error_code(r) == (422, "validation_error")
     assert "Create a label first" in r.json()["error"]["message"]
     assert rec.jobs == []
+
+
+async def test_list_postings_on_several_emails_starts_one_run_per_email(wb: Wb) -> None:
+    recorder = install_recorder(wb)
+    ids = [T["job_digest"], T["job_with_postings_reply"]]
+    r = await run_action(wb, "list-job-postings", ids, wb.lid("job-hunt"))
+    assert r.status_code == 202
+    assert sorted(len(j.threads) for j in recorder.jobs) == [1, 1]

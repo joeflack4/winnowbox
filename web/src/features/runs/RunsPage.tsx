@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useActions, useRuns } from "@/api/hooks";
@@ -69,6 +69,14 @@ function RunList({ runs, actions }: { runs: Run[]; actions: Action[] | undefined
   );
 }
 
+async function copyRunId(id: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(id);
+  } catch {
+    // Clipboard blocked: the ID is selectable text beside the button.
+  }
+}
+
 function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) {
   const [open, setOpen] = useState(false);
   const simple = simpleStatus(run.status);
@@ -109,6 +117,21 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
             <dd className="text-text">{when(run.created_at)}</dd>
             <dt className="text-muted">Finished</dt>
             <dd className="text-text">{run.finished_at ? `${when(run.finished_at)}${took ? ` (${took})` : ""}` : "Not yet"}</dd>
+            <dt className="text-muted">Run ID</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <code data-testid="run-id" className="font-mono text-text select-all">
+                {run.id}
+              </code>
+              <button
+                type="button"
+                aria-label="Copy run ID"
+                onClick={() => void copyRunId(run.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-muted hover:text-text"
+              >
+                <Copy aria-hidden className="size-3" />
+                Copy
+              </button>
+            </dd>
             {run.skill ? (
               <>
                 <dt className="text-muted">Skill</dt>
