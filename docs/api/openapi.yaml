@@ -1,0 +1,1828 @@
+openapi: 3.0.3
+info:
+  title: Winnowbox API
+  version: 1.0.0
+  description: |
+    The frozen API contract of Winnowbox (guide section 13). `app/api/schemas.py` and
+    `web/src/api/types.ts` are kept equal to this file; `tests/test_contract.py` and
+    `npm run gen:api:check` fail when they drift. A change needs the lead's sign-off.
+
+    Conventions
+    - JSON in and out. Times are ISO 8601 in UTC (`2026-12-16T20:15:00Z`).
+    - Errors are `{"error": {"code": "snake_case", "message": "short text"}}`. FastAPI's own
+      validation answer is replaced, so every 422 has this shape too (`validation_error`).
+    - Session routes need the cookie. State-changing session routes (POST, PUT, PATCH,
+      DELETE) also need `X-CSRF-Token` and `Idempotency-Key`, and pass the `Origin` check.
+      Exceptions: `POST /api/login` (Origin check only), `POST /api/logout` (CSRF token and
+      Origin, no idempotency key). Agent routes use the bearer token. Test hooks need nothing.
+    - A repeat with the same `Idempotency-Key` and body returns the first answer (same status
+      code, same body). Stored answers never contain message text.
+    - No answer, stored or live, ever contains the text of a message except
+      `GET /api/threads/{id}` and `organize_text` in the inbox. Both are read from Gmail on
+      demand and never stored.
+servers:
+  - url: /
+tags:
+  - {name: session}
+  - {name: inbox}
+  - {name: threads}
+  - {name: labels}
+  - {name: actions}
+  - {name: runs}
+  - {name: settings}
+  - {name: classification}
+  - {name: agent}
+  - {name: test hooks}
+
+paths:
+  /api/health:
+    get:
+      tags: [session]
+      operationId: getHealth
+      summary: Liveness check. No session. Touches nothing.
+      security: []
+      responses:
+        '200':
+          description: The process is up.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+
+  /api/login:
+    post:
+      tags: [session]
+      operationId: login
+      summary: Sign in with the one password.
+      description: Origin check only. Failed tries are counted per address and overall (5 per 15 minutes per address, 30 overall).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '204':
+          description: Signed in. Sets the `__Host-winnowbox_session` cookie (HttpOnly, Secure, SameSite=Strict, 14 days).
+          headers:
+            Set-Cookie: {schema: {type: string}}
+        '401': {$ref: '#/components/responses/InvalidCredentials'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/logout:
+    post:
+      tags: [session]
+      operationId: logout
+      summary: Sign out and clear the cookie.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '204': {description: 'Signed out.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/session:
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: The current session. 401 when signed out, which is how the app knows to show the login page.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionInfo'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/status:
+    get:
+      tags: [session]
+      operationId: getStatus
+      summary: Connection status for Gmail, the runner and sync.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Current status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Status'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/inbox:
+    get:
+      tags: [inbox]
+      operationId: getInbox
+      summary: The inbox as last synced. Reads only the cache; never calls Gmail except for `organize_text` of copy-stage threads.
+      description: |
+        When Gmail is `not_connected` or `disconnected` this still answers 200 with an empty
+        inbox (`synced_at` null, `complete` false, no labels, sections or threads). The
+        client reads `GET /api/status` for the reason and never shows fake data.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The inbox.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Inbox'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/sync:
+    post:
+      tags: [inbox]
+      operationId: syncInbox
+      summary: Sync with Gmail in a bounded chunk (about 20 seconds of work at most).
+      description: |
+        Answers 200 with the inbox when the sync is complete, or 202 with the progress when more
+        chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
+        Answers 502 `gmail_unavailable` when Gmail is not connected.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SyncRequest'}
+      responses:
+        '200':
+          description: Sync complete.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Inbox'}
+        '202':
+          description: Sync in progress. Ask again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyncProgress'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/{id}:
+    get:
+      tags: [threads]
+      operationId: getThread
+      summary: Open a thread. Message text is read from Gmail now and not stored.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/ThreadId'}]
+      responses:
+        '200':
+          description: The thread with its messages, oldest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ThreadDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/labels:
+    post:
+      tags: [threads]
+      operationId: changeThreadLabels
+      summary: Add and remove labels on threads (label IDs).
+      description: |
+        Per thread, one Gmail modify call. `add` and `remove` are Gmail label IDs. The AI prefix is
+        reserved: a request that adds or removes an AI label is refused with 422 `label_reserved`
+        (only classify and Confirm change AI labels).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangeLabelsRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ThreadChanges'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/move:
+    post:
+      tags: [threads]
+      operationId: moveThreads
+      summary: Replace the groupable labels of threads with one label.
+      description: |
+        Removes every groupable label (base and AI) the thread has, then adds `label_id`, in one
+        modify call per thread. `label_id` must be a groupable base label.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MoveRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ThreadChanges'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/confirm:
+    post:
+      tags: [threads]
+      operationId: confirmClassification
+      summary: Confirm classification (remove `?x`, add `x`) in one Gmail call per thread.
+      description: |
+        Result status per item: `ok`, `already_confirmed`, `not_applicable` (the AI label was
+        already gone and the base label absent), or `failed`.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ThreadChanges'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/archive:
+    post:
+      tags: [threads]
+      operationId: archiveThreads
+      summary: Archive threads (remove INBOX). Archived threads come back in `inbox_patch.removed_thread_ids`.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ThreadIdsRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ThreadChanges'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/trash:
+    post:
+      tags: [threads]
+      operationId: trashThreads
+      summary: Move threads to Gmail's trash. Never a permanent delete.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ThreadIdsRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ThreadChanges'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/{id}/reply:
+    post:
+      tags: [threads]
+      operationId: replyToThread
+      summary: Send a plain-text reply in the thread.
+      description: |
+        Gmail's answer to the send decides the result. If it was lost and the app cannot find the
+        sent message in the thread, the answer is 200 with `status: unknown` and nothing is resent.
+        The same thread, recipients and text within 60 seconds is refused with 409 `duplicate_send`.
+        The answer holds IDs and status only; the client reloads the thread to see the new message.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ThreadId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReplyRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/SendResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/threads/{id}/forward:
+    post:
+      tags: [threads]
+      operationId: forwardThread
+      summary: Forward one message of the thread as plain text. Attachments are not carried over.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ThreadId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ForwardRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/SendResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/labels:
+    get:
+      tags: [labels]
+      operationId: listLabels
+      summary: Gmail user labels.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: All user labels, sorted by name ignoring case.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Label'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+    post:
+      tags: [labels]
+      operationId: createLabel
+      summary: Create a label.
+      description: The name is trimmed, 1 to 100 characters, unique ignoring case, and may not start with the AI prefix (422 `label_reserved`).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LabelNameRequest'}
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Label'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/labels/{id}:
+    patch:
+      tags: [labels]
+      operationId: renameLabel
+      summary: Rename a label. AI labels cannot be renamed by hand (422 `label_reserved`).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/LabelId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LabelNameRequest'}
+      responses:
+        '200':
+          description: Renamed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Label'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+    delete:
+      tags: [labels]
+      operationId: deleteLabel
+      summary: Delete a label. Gmail removes it from every email.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/LabelId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '204': {description: 'Deleted.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/actions:
+    get:
+      tags: [actions]
+      operationId: listActions
+      summary: Every action that is not deleted, drafts and forced ones included.
+      description: Order is the forced actions in their fixed order, then the owner's order (`position`).
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Actions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [actions]
+      operationId: createAction
+      summary: Create a skill action. It is added at the end of the owner's order.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ActionInput'}
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/actions/order:
+    put:
+      tags: [actions]
+      operationId: reorderActions
+      summary: Set the owner's order.
+      description: |
+        `ids` must be exactly the IDs of all actions that are not forced and not deleted (drafts
+        and locked ones included), in the new order. Anything else is 422 `validation_error`.
+        The answer is the full action list in the same order as `GET /api/actions`.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ActionOrderRequest'}
+      responses:
+        '200':
+          description: The new order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/actions/{id}:
+    patch:
+      tags: [actions]
+      operationId: updateAction
+      summary: Edit an action. 403 `action_locked` for locked ones.
+      description: 'A draft with no skill cannot be published (`draft: false`): 422 `validation_error`.'
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ActionId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ActionPatch'}
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [actions]
+      operationId: deleteAction
+      summary: Delete an action (soft delete). 403 `action_locked` for locked ones.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ActionId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '204': {description: 'Deleted.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/actions/{id}/run:
+    post:
+      tags: [actions]
+      operationId: runAction
+      summary: Run an action on threads from one section.
+      description: |
+        Checks the action is allowed for every thread in `section_key` (`resolve_actions`), else 422
+        `action_not_allowed_here`. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
+        else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
+        and action that already has an active run returns that run instead of starting another.
+        Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
+        502 `runner_unavailable` when the runner is disabled or the fire request fails.
+        Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
+        refused here with 422 `action_not_allowed_here`.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ActionId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunActionRequest'}
+      responses:
+        '202':
+          description: Runs started or returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunsStarted'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/classify-all:
+    post:
+      tags: [actions]
+      operationId: classifyAll
+      summary: Classify every Uncategorized inbox thread.
+      description: |
+        Threads that match the `done` rule are archived by the app first and returned in `archived`.
+        The rest go into runs of at most 50 threads. With nothing to classify, `runs` is empty.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '202':
+          description: Runs started.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunsStarted'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: Recent runs, newest first (at most 50). Time-outs are worked out when read.
+      security: [{sessionCookie: []}]
+      parameters:
+        - name: active
+          in: query
+          required: false
+          description: When true, only runs that are queued, firing, running, applying or needs_input.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/runs/{id}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: One run.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/RunId'}]
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/runs/{id}/cancel:
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      summary: Stop waiting for a run. It cannot stop the Claude session. A finished run is returned unchanged.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/RunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: The run after the call.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/skills:
+    get:
+      tags: [runs]
+      operationId: listSkills
+      summary: Skill names for the new-action combo box (seeded, refreshed from Claude, or typed).
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Cached skills.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/skills/refresh:
+    post:
+      tags: [runs]
+      operationId: refreshSkills
+      summary: Start a `list_skills` run.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '202':
+          description: Run started.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/pipeline-steps:
+    get:
+      tags: [runs]
+      operationId: listPipelineSteps
+      summary: The job pipeline steps in order (read only). The panel adds its own `fit_analysis` choice above step 1.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Steps.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PipelineStep'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: Settings.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    patch:
+      tags: [settings]
+      operationId: updateSettings
+      summary: Change any of the editable settings. Lists are replaced whole.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingsPatch'}
+      responses:
+        '200':
+          description: Settings after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/classification:
+    get:
+      tags: [classification]
+      operationId: getClassification
+      summary: Classification rules, their sync status and the text sent with each run.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Rules.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Classification'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      tags: [classification]
+      operationId: updateClassification
+      summary: Replace the editable rules. `version` rises by one when anything changed.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClassificationInput'}
+      responses:
+        '200':
+          description: Rules after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Classification'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/classification/send-to-claude:
+    post:
+      tags: [classification]
+      operationId: sendClassificationToClaude
+      summary: Start a `propose_skill_update` run. The session emails the owner the proposed skill text.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '202':
+          description: Run started.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/classification/mark-synced:
+    post:
+      tags: [classification]
+      operationId: markClassificationSynced
+      summary: Record that the account skill now matches `version`.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Rules after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Classification'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/agent/runs/{id}/result:
+    post:
+      tags: [agent]
+      operationId: postRunResult
+      summary: The Claude session (or local runner) reports on a run.
+      description: |
+        `Authorization: Bearer AGENT_TOKEN` plus the run's one-time `nonce`. No cookie, no CSRF,
+        no idempotency key. The app validates the payload, makes any Gmail change, and only then
+        sets the run to `completed` (or `failed`). Status `needs_input` needs `question` and may
+        carry `postings`. Caps: 100 items, 20,000 characters of text, 50 postings. A nonce works
+        once. 401 for a bad token or nonce, 409 `run_not_active` when the run is not active,
+        422 `result_invalid` when the payload does not fit the run's kind or breaks a cap.
+      security: [{agentBearer: []}]
+      parameters: [{$ref: '#/components/parameters/RunId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentResultRequest'}
+      responses:
+        '204': {description: 'Accepted.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/agent/jobs/next:
+    get:
+      tags: [agent]
+      operationId: getNextJob
+      summary: The next queued job spec for the local runner. Marks that run `running`.
+      security: [{agentBearer: []}]
+      responses:
+        '200':
+          description: A job.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobSpec'}
+        '204': {description: 'Nothing queued.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/test/reset:
+    post:
+      tags: [test hooks]
+      operationId: testReset
+      summary: Reset the fake mailbox, fake runner, clock, injected failures, and clear runs, idempotency keys, throttle counters; reseed settings and actions.
+      description: Test hooks exist only when `TEST_HOOKS=1`. They need no session, CSRF token or idempotency key.
+      security: []
+      responses:
+        '204': {description: 'Reset.'}
+
+  /api/test/gmail/fail-next:
+    post:
+      tags: [test hooks]
+      operationId: testGmailFailNext
+      summary: Make the next call of one Gmail operation raise an error, once.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FailNextRequest'}
+      responses:
+        '204': {description: 'Armed.'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/test/gmail/add-message:
+    post:
+      tags: [test hooks]
+      operationId: testGmailAddMessage
+      summary: Add a message to a fake thread. Creates the thread (in the inbox) when `thread_id` is unknown.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddMessageRequest'}
+      responses:
+        '200':
+          description: Added.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AddMessageResult'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/test/runner/complete:
+    post:
+      tags: [test hooks]
+      operationId: testRunnerComplete
+      summary: Deliver a result for a run as if the Claude session had posted it (same code path as the agent route).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerCompleteRequest'}
+      responses:
+        '200':
+          description: The run after the result was applied.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/test/clock:
+    post:
+      tags: [test hooks]
+      operationId: testClock
+      summary: Set the app's clock (for run time-outs and demo-runner delays). `now` null restores real time.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClockRequest'}
+      responses:
+        '204': {description: 'Clock set.'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-winnowbox_session
+    agentBearer:
+      type: http
+      scheme: bearer
+      description: AGENT_TOKEN, compared in constant time against a stored hash.
+
+  parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: The `csrf_token` from `GET /api/session`.
+      schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A UUID the browser makes once per click.
+      schema: {type: string, format: uuid}
+    ThreadId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 128}
+    LabelId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 128}
+    ActionId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    RunId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^run_[0-9A-Z]{26}$'}
+
+  responses:
+    Unauthorized:
+      description: No session, or a bad agent token or nonce. Code `unauthorized`.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    InvalidCredentials:
+      description: Wrong password. Code `invalid_credentials`.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Forbidden:
+      description: CSRF token or Origin check failed (`csrf_failed`, `origin_not_allowed`), or the thing is locked (`action_locked`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    NotFound:
+      description: Unknown thread, label, action or run (`not_found`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Conflict:
+      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), or a run that is not active (`run_not_active`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Unprocessable:
+      description: Invalid input (`validation_error` and the specific codes), a missing `Idempotency-Key` (`idempotency_key_missing`), or the same key with a different body (`idempotency_key_reused`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    TooManyRequests:
+      description: Rate limited (`rate_limited`, `fire_limit`).
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: {type: integer, minimum: 0}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    BadGateway:
+      description: Gmail or the runner is unreachable (`gmail_unavailable`, `runner_unavailable`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ThreadChanges:
+      description: One result per requested thread, in request order, and the patch for the client's inbox. A partial failure is still 200.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ThreadChanges'}
+    SendResult:
+      description: Gmail accepted the message (`sent`), or its answer was lost and the sent message was not found (`unknown`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SendResult'}
+
+  schemas:
+    ErrorCode:
+      type: string
+      description: The closed list of error codes. Adding one needs the lead's sign-off.
+      enum:
+        - unauthorized
+        - invalid_credentials
+        - csrf_failed
+        - origin_not_allowed
+        - not_found
+        - validation_error
+        - idempotency_key_missing
+        - idempotency_key_reused
+        - idempotency_in_flight
+        - rate_limited
+        - fire_limit
+        - label_exists
+        - label_reserved
+        - action_locked
+        - action_not_allowed_here
+        - job_request_invalid
+        - duplicate_send
+        - run_not_active
+        - result_invalid
+        - gmail_unavailable
+        - runner_unavailable
+        - internal_error
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {$ref: '#/components/schemas/ErrorCode'}
+            message: {type: string}
+    Health:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean, enum: [true]}
+    LoginRequest:
+      type: object
+      required: [password]
+      additionalProperties: false
+      properties:
+        password: {type: string, minLength: 1, maxLength: 256}
+    GmailMode:
+      type: string
+      enum: [demo, real]
+    RunnerMode:
+      type: string
+      enum: [demo, disabled, routine, local]
+    SessionInfo:
+      type: object
+      required: [csrf_token, mode, app_version]
+      properties:
+        csrf_token: {type: string}
+        mode:
+          type: object
+          required: [gmail, runner]
+          properties:
+            gmail: {$ref: '#/components/schemas/GmailMode'}
+            runner: {$ref: '#/components/schemas/RunnerMode'}
+        app_version: {type: string}
+    GmailState:
+      type: string
+      enum: [connected, demo, not_connected, disconnected]
+    RunnerState:
+      type: string
+      description: '`connected` (routine or local, configured), `demo`, `disabled`, `not_connected` (routine or local without its secret).'
+      enum: [connected, demo, disabled, not_connected]
+    Delivery:
+      type: string
+      enum: [callback, connector]
+    Status:
+      type: object
+      required: [gmail, runner, sync]
+      properties:
+        gmail:
+          type: object
+          required: [state]
+          properties:
+            state: {$ref: '#/components/schemas/GmailState'}
+        runner:
+          type: object
+          required: [state, delivery]
+          properties:
+            state: {$ref: '#/components/schemas/RunnerState'}
+            delivery: {$ref: '#/components/schemas/Delivery'}
+        sync:
+          type: object
+          required: [synced_at, complete]
+          properties:
+            synced_at: {type: string, format: date-time, nullable: true}
+            complete: {type: boolean}
+
+    Label:
+      type: object
+      required: [id, name, is_ai, base_name, groupable]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        is_ai: {type: boolean, description: 'Starts with the AI prefix.'}
+        base_name: {type: string, description: 'The name without the AI prefix; equals `name` for a base label.'}
+        groupable: {type: boolean, description: 'False for labels excluded by the non-group prefixes and names.'}
+    SectionKind:
+      type: string
+      enum: [uncategorized, base, ai]
+    Section:
+      type: object
+      required: [key, kind, label_id, title, thread_ids, action_ids]
+      properties:
+        key: {type: string, description: '`uncategorized` or the label ID.'}
+        kind: {$ref: '#/components/schemas/SectionKind'}
+        label_id: {type: string, nullable: true}
+        title: {type: string}
+        thread_ids:
+          type: array
+          items: {type: string}
+          description: Newest thread first.
+        action_ids:
+          type: array
+          items: {type: string, format: uuid}
+          description: Resolved order for rows in this section. The first 5 are buttons.
+    OrganizeStage:
+      type: string
+      enum: [run, copy]
+    ThreadSummary:
+      type: object
+      required: [id, subject, sender, last_date, label_ids, chips, organize_stage]
+      properties:
+        id: {type: string}
+        subject: {type: string, description: 'May be empty; the UI shows "(no subject)".'}
+        sender: {type: string, description: 'The `From` of the newest message, as a display name or address.'}
+        last_date: {type: string, format: date-time}
+        label_ids: {type: array, items: {type: string}}
+        chips:
+          type: array
+          items: {type: string}
+          description: Names of the thread's non-group labels, such as priorities.
+        organize_stage: {$ref: '#/components/schemas/OrganizeStage'}
+        organize_text:
+          type: string
+          description: Present only in the copy stage. The text after the marker line, read from Gmail, never stored.
+    Inbox:
+      type: object
+      required: [synced_at, complete, labels, sections, threads, active_runs]
+      properties:
+        synced_at: {type: string, format: date-time, nullable: true}
+        complete: {type: boolean}
+        labels: {type: array, items: {$ref: '#/components/schemas/Label'}}
+        sections:
+          type: array
+          items: {$ref: '#/components/schemas/Section'}
+          description: In display order, already filtered. Uncategorized is always first (even when empty) whenever Gmail is connected.
+        threads:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/ThreadSummary'}
+        active_runs: {type: array, items: {$ref: '#/components/schemas/RunSummary'}}
+    InboxPatch:
+      type: object
+      required: [labels, sections, threads, removed_thread_ids]
+      description: |
+        Apply in this order: replace `labels` and `sections` whole, upsert `threads`, drop
+        `removed_thread_ids` from the thread map.
+      properties:
+        labels: {type: array, items: {$ref: '#/components/schemas/Label'}}
+        sections: {type: array, items: {$ref: '#/components/schemas/Section'}}
+        threads:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/ThreadSummary'}
+        removed_thread_ids: {type: array, items: {type: string}}
+    SyncRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        full: {type: boolean, default: false}
+    SyncProgress:
+      type: object
+      required: [progress]
+      properties:
+        progress:
+          type: object
+          required: [done, total]
+          properties:
+            done: {type: integer, minimum: 0}
+            total: {type: integer, minimum: 0}
+    Posting:
+      type: object
+      required: [number, title, url]
+      properties:
+        number: {type: integer, minimum: 1}
+        title: {type: string, maxLength: 300}
+        company: {type: string, nullable: true, maxLength: 300}
+        url: {type: string, maxLength: 2048}
+    ThreadMessage:
+      type: object
+      required: [id, from, to, cc, date, from_owner, text, quoted_text]
+      properties:
+        id: {type: string}
+        from: {type: string}
+        to: {type: array, items: {type: string}}
+        cc: {type: array, items: {type: string}}
+        date: {type: string, format: date-time}
+        from_owner: {type: boolean, description: 'The message has Gmail''s SENT label.'}
+        text: {type: string, description: 'Plain text with quoted history and signature separated out.'}
+        quoted_text: {type: string}
+    ReplyDefaults:
+      type: object
+      required: [to, cc, subject]
+      properties:
+        to: {type: array, items: {type: string}}
+        cc: {type: array, items: {type: string}}
+        subject: {type: string}
+    ThreadDetail:
+      allOf:
+        - $ref: '#/components/schemas/ThreadSummary'
+        - type: object
+          required: [messages, reply_defaults, known_postings]
+          properties:
+            messages: {type: array, items: {$ref: '#/components/schemas/ThreadMessage'}}
+            reply_defaults: {$ref: '#/components/schemas/ReplyDefaults'}
+            known_postings:
+              type: array
+              nullable: true
+              items: {$ref: '#/components/schemas/Posting'}
+              description: From the newest `Job postings:` reply in the thread; null when there is none.
+
+    ThreadIdsRequest:
+      type: object
+      required: [thread_ids]
+      additionalProperties: false
+      properties:
+        thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
+    ChangeLabelsRequest:
+      type: object
+      required: [thread_ids, add, remove]
+      additionalProperties: false
+      properties:
+        thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
+        add: {type: array, maxItems: 20, items: {type: string}}
+        remove: {type: array, maxItems: 20, items: {type: string}}
+    MoveRequest:
+      type: object
+      required: [thread_ids, label_id]
+      additionalProperties: false
+      properties:
+        thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
+        label_id: {type: string, minLength: 1, maxLength: 128}
+    ConfirmItem:
+      type: object
+      required: [thread_id, ai_label_id]
+      additionalProperties: false
+      properties:
+        thread_id: {type: string, minLength: 1, maxLength: 128}
+        ai_label_id: {type: string, minLength: 1, maxLength: 128}
+    ConfirmRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: {type: array, minItems: 1, maxItems: 300, items: {$ref: '#/components/schemas/ConfirmItem'}}
+    ThreadResultStatus:
+      type: string
+      enum: [ok, failed, already_confirmed, not_applicable]
+    ThreadResult:
+      type: object
+      required: [thread_id, status]
+      properties:
+        thread_id: {type: string}
+        status: {$ref: '#/components/schemas/ThreadResultStatus'}
+        error: {type: string, description: 'Short text, set when status is failed.'}
+        thread: {$ref: '#/components/schemas/ThreadSummary'}
+    ThreadChanges:
+      type: object
+      required: [results, inbox_patch]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/ThreadResult'}}
+        inbox_patch: {$ref: '#/components/schemas/InboxPatch'}
+    ReplyRequest:
+      type: object
+      required: [to, cc, text, in_reply_to_message_id]
+      additionalProperties: false
+      properties:
+        to: {type: array, minItems: 1, maxItems: 20, items: {type: string, minLength: 3, maxLength: 320}}
+        cc: {type: array, maxItems: 20, items: {type: string, minLength: 3, maxLength: 320}}
+        text: {type: string, minLength: 1, maxLength: 100000}
+        in_reply_to_message_id: {type: string, minLength: 1, maxLength: 128}
+    ForwardRequest:
+      type: object
+      required: [to, cc, text, message_id]
+      additionalProperties: false
+      properties:
+        to: {type: array, minItems: 1, maxItems: 20, items: {type: string, minLength: 3, maxLength: 320}}
+        cc: {type: array, maxItems: 20, items: {type: string, minLength: 3, maxLength: 320}}
+        text: {type: string, maxLength: 100000, description: 'The owner''s own words; may be empty.'}
+        message_id: {type: string, minLength: 1, maxLength: 128}
+    SendStatus:
+      type: string
+      enum: [sent, unknown]
+    SendResult:
+      type: object
+      required: [status, message_id, thread]
+      properties:
+        status: {$ref: '#/components/schemas/SendStatus'}
+        message_id: {type: string, nullable: true, description: 'Gmail''s ID of the sent message; null when status is unknown.'}
+        thread: {allOf: [{$ref: '#/components/schemas/ThreadSummary'}], nullable: true}
+
+    LabelNameRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+
+    ActionKind:
+      type: string
+      enum: [builtin, skill]
+    ActionHandler:
+      type: string
+      description: |
+        What the server and UI do for a locked or built-in action. Null for actions the owner made
+        and for plain skill actions such as `list-job-postings`.
+      enum:
+        - confirm_classification
+        - classify
+        - classify_all
+        - apply_to_jobs
+        - organize_hierarchy
+        - archive
+        - trash
+        - reply
+        - forward
+    InputMode:
+      type: string
+      enum: [ref, last_message, full_thread]
+    Visibility:
+      oneOf:
+        - $ref: '#/components/schemas/VisibilityAll'
+        - $ref: '#/components/schemas/VisibilityUncategorized'
+        - $ref: '#/components/schemas/VisibilityLabelPrefix'
+        - $ref: '#/components/schemas/VisibilityAi'
+        - $ref: '#/components/schemas/VisibilityTopBar'
+      discriminator:
+        propertyName: type
+        mapping:
+          all: '#/components/schemas/VisibilityAll'
+          uncategorized: '#/components/schemas/VisibilityUncategorized'
+          label_prefix: '#/components/schemas/VisibilityLabelPrefix'
+          ai: '#/components/schemas/VisibilityAi'
+          top_bar: '#/components/schemas/VisibilityTopBar'
+    VisibilityAll:
+      type: object
+      description: Every section, Uncategorized included.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [all]}
+    VisibilityUncategorized:
+      type: object
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [uncategorized]}
+    VisibilityLabelPrefix:
+      type: object
+      description: Base and AI sections whose base label starts with `prefix`, ignoring case. Never Uncategorized.
+      required: [type, prefix]
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [label_prefix]}
+        prefix: {type: string, minLength: 1, maxLength: 100}
+    VisibilityAi:
+      type: object
+      description: AI sections only.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [ai]}
+    VisibilityTopBar:
+      type: object
+      description: Not a row action. Shown at the top of the app.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [top_bar]}
+    Action:
+      type: object
+      required: [id, key, label, icon, kind, handler, skill, extra_prompt, input_mode, visibility, locked, draft, forced, position]
+      properties:
+        id: {type: string, format: uuid}
+        key: {type: string, nullable: true, description: 'The seed key; null for actions the owner made.'}
+        label: {type: string}
+        icon: {type: string, description: 'A lucide icon name in kebab case.'}
+        kind: {$ref: '#/components/schemas/ActionKind'}
+        handler: {allOf: [{$ref: '#/components/schemas/ActionHandler'}], nullable: true}
+        skill: {type: string, nullable: true}
+        extra_prompt: {type: string}
+        input_mode: {$ref: '#/components/schemas/InputMode'}
+        visibility: {$ref: '#/components/schemas/Visibility'}
+        locked: {type: boolean}
+        draft: {type: boolean}
+        forced: {type: boolean, description: 'Its place is fixed by code and it is not in the owner''s order.'}
+        position: {type: integer, description: 'Place in the owner''s order; for forced actions, their fixed order.'}
+    ActionInput:
+      type: object
+      required: [label, icon, skill, extra_prompt, input_mode, visibility, draft]
+      additionalProperties: false
+      description: Owner-made actions are always skill actions. Visibility may be `all`, `uncategorized` or `label_prefix` only.
+      properties:
+        label: {type: string, minLength: 1, maxLength: 60}
+        icon: {type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', maxLength: 60}
+        skill: {type: string, nullable: true, maxLength: 200, description: 'Required unless `draft` is true.'}
+        extra_prompt: {type: string, maxLength: 4000}
+        input_mode: {$ref: '#/components/schemas/InputMode'}
+        visibility: {$ref: '#/components/schemas/Visibility'}
+        draft: {type: boolean}
+    ActionPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        label: {type: string, minLength: 1, maxLength: 60}
+        icon: {type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', maxLength: 60}
+        skill: {type: string, nullable: true, maxLength: 200}
+        extra_prompt: {type: string, maxLength: 4000}
+        input_mode: {$ref: '#/components/schemas/InputMode'}
+        visibility: {$ref: '#/components/schemas/Visibility'}
+        draft: {type: boolean}
+    ActionOrderRequest:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
+    JobMode:
+      type: string
+      enum: [full, step]
+    JobArgs:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode: {$ref: '#/components/schemas/JobMode'}
+        step: {type: string, maxLength: 100, description: 'A pipeline step `key`, or `fit_analysis`. Required when mode is step.'}
+        jobs: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 300}, description: 'Names or numbers as the owner typed them. More than 10 is refused by validate_job_request.'}
+        threshold: {type: integer, minimum: 1, maximum: 10}
+    RunActionRequest:
+      type: object
+      required: [thread_ids, section_key]
+      additionalProperties: false
+      properties:
+        thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
+        section_key: {type: string, minLength: 1, maxLength: 128}
+        args: {allOf: [{$ref: '#/components/schemas/JobArgs'}], nullable: true, description: 'Only for apply-to-jobs; one thread only.'}
+    RunKind:
+      type: string
+      enum: [skill, list_skills, propose_skill_update]
+    RunStatus:
+      type: string
+      enum: [queued, firing, running, needs_input, applying, completed, failed, unknown, cancelled]
+    RunError:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, description: 'For example `skill_not_found`, `runner_unavailable`, `timeout`, `result_invalid`, `gmail_unavailable`.'}
+        message: {type: string}
+    RunOutcome:
+      type: object
+      description: Counts only. Never message text.
+      required: [applied, failed, skipped]
+      properties:
+        applied: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
+    RunSummary:
+      type: object
+      required: [id, action_id, kind, status, thread_ids, session_url]
+      properties:
+        id: {type: string}
+        action_id: {type: string, format: uuid, nullable: true}
+        kind: {$ref: '#/components/schemas/RunKind'}
+        status: {$ref: '#/components/schemas/RunStatus'}
+        thread_ids: {type: array, items: {type: string}}
+        session_url: {type: string, nullable: true}
+    Run:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [skill, question, postings, outcome, error, created_at, updated_at, finished_at]
+          properties:
+            skill: {type: string, nullable: true}
+            question: {type: string, nullable: true, description: 'Set when status is needs_input.'}
+            postings:
+              type: array
+              nullable: true
+              items: {$ref: '#/components/schemas/Posting'}
+              description: Set by list-postings results and by needs_input.
+            outcome: {allOf: [{$ref: '#/components/schemas/RunOutcome'}], nullable: true}
+            error: {allOf: [{$ref: '#/components/schemas/RunError'}], nullable: true}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            finished_at: {type: string, format: date-time, nullable: true}
+    RunsStarted:
+      type: object
+      required: [runs, archived, inbox_patch]
+      properties:
+        runs: {type: array, items: {$ref: '#/components/schemas/Run'}}
+        archived:
+          type: array
+          items: {$ref: '#/components/schemas/ThreadResult'}
+          description: Threads the app archived itself under the `done` rule. Empty except for classify.
+        inbox_patch: {$ref: '#/components/schemas/InboxPatch'}
+    SkillSource:
+      type: string
+      enum: [seed, runner, typed]
+    SkillInfo:
+      type: object
+      required: [name, description, source]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        source: {$ref: '#/components/schemas/SkillSource'}
+    SkillList:
+      type: object
+      required: [skills, refreshed_at]
+      properties:
+        skills: {type: array, items: {$ref: '#/components/schemas/SkillInfo'}}
+        refreshed_at: {type: string, format: date-time, nullable: true}
+    PipelineStep:
+      type: object
+      required: [position, key, label, skill]
+      properties:
+        position: {type: integer}
+        key: {type: string}
+        label: {type: string}
+        skill: {type: string, nullable: true}
+
+    Settings:
+      type: object
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix]
+      properties:
+        label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
+        non_group_prefixes: {type: array, items: {type: string}}
+        non_group_names: {type: array, items: {type: string}}
+        ai_prefix: {type: string}
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        label_order: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 100}}
+        non_group_prefixes: {type: array, maxItems: 100, items: {type: string, minLength: 1, maxLength: 100}}
+        non_group_names: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 100}}
+    Category:
+      type: object
+      required: [label, description, keywords, examples]
+      additionalProperties: false
+      properties:
+        label: {type: string, minLength: 1, maxLength: 100, description: 'A base label name, no AI prefix.'}
+        description: {type: string, maxLength: 1000}
+        keywords: {type: array, maxItems: 50, items: {type: string, maxLength: 100}}
+        examples: {type: array, maxItems: 20, items: {type: string, maxLength: 500}}
+    ClassificationInput:
+      type: object
+      required: [general, categories, archive_done, allow_new_labels]
+      additionalProperties: false
+      properties:
+        general: {type: string, maxLength: 8000}
+        categories: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Category'}}
+        archive_done: {type: boolean}
+        allow_new_labels: {type: boolean}
+    Classification:
+      allOf:
+        - $ref: '#/components/schemas/ClassificationInput'
+        - type: object
+          required: [version, skill_synced_version, preview]
+          properties:
+            version: {type: integer, minimum: 1}
+            skill_synced_version: {type: integer, minimum: 0}
+            preview: {type: string, description: 'The rules text sent with each run.'}
+
+    ClassifyItem:
+      type: object
+      required: [thread_id, label, reason]
+      additionalProperties: false
+      properties:
+        thread_id: {type: string, minLength: 1, maxLength: 128}
+        label: {type: string, minLength: 1, maxLength: 100, description: 'A base label name, no AI prefix.'}
+        reason: {type: string, maxLength: 500}
+    ClassifyResult:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ClassifyItem'}}
+    OrganizeResult:
+      type: object
+      required: [output_text]
+      additionalProperties: false
+      properties:
+        output_text: {type: string, maxLength: 20000, description: 'Used once to send the reply, then dropped. Never stored.'}
+    PostingsResult:
+      type: object
+      required: [postings]
+      additionalProperties: false
+      properties:
+        postings: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/Posting'}}
+    SkillsResultItem:
+      type: object
+      required: [name, description]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 1000}
+    SkillsResult:
+      type: object
+      required: [skills]
+      additionalProperties: false
+      properties:
+        skills: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/SkillsResultItem'}}
+    ProposalResult:
+      type: object
+      description: Result of `propose_skill_update`, once the session has emailed the proposed skill text.
+      required: [emailed]
+      additionalProperties: false
+      properties:
+        emailed: {type: boolean}
+    AgentStatus:
+      type: string
+      enum: [completed, failed, needs_input, skill_not_found]
+    AgentResultRequest:
+      type: object
+      required: [nonce, status]
+      additionalProperties: false
+      properties:
+        nonce: {type: string, minLength: 1, maxLength: 200}
+        status: {$ref: '#/components/schemas/AgentStatus'}
+        result:
+          nullable: true
+          description: By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none.
+          oneOf:
+            - $ref: '#/components/schemas/ClassifyResult'
+            - $ref: '#/components/schemas/OrganizeResult'
+            - $ref: '#/components/schemas/PostingsResult'
+            - $ref: '#/components/schemas/SkillsResult'
+            - $ref: '#/components/schemas/ProposalResult'
+        question: {type: string, maxLength: 2000, nullable: true}
+        postings: {type: array, maxItems: 50, nullable: true, items: {$ref: '#/components/schemas/Posting'}}
+        message: {type: string, maxLength: 500, nullable: true, description: 'A short reason for `failed`. Never email text.'}
+
+    JobThread:
+      type: object
+      required: [id, subject, last_message_from_owner]
+      properties:
+        id: {type: string}
+        subject: {type: string}
+        last_message_from_owner: {type: boolean}
+        text: {type: string, description: 'Email content, as the action''s input mode says. Omitted when too long; the session then reads the thread through the Gmail connector.'}
+    JobRules:
+      type: object
+      required: [version, text]
+      properties:
+        version: {type: integer}
+        text: {type: string}
+    JobLimits:
+      type: object
+      required: [max_jobs]
+      properties:
+        max_jobs: {type: integer}
+    JobSpec:
+      type: object
+      description: The JSON sent as the fire text, at most 48,000 characters.
+      required: [winnowbox_job, run_id, nonce, kind, skill, extra_prompt, args, threads, rules, delivery, callback_url, limits]
+      properties:
+        winnowbox_job: {type: integer, enum: [1]}
+        run_id: {type: string}
+        nonce: {type: string}
+        kind: {$ref: '#/components/schemas/RunKind'}
+        skill: {type: string, nullable: true}
+        extra_prompt: {type: string}
+        args: {type: object, additionalProperties: true, description: 'A `JobArgs` for apply-to-jobs, `{}` otherwise.'}
+        threads: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/JobThread'}}
+        rules: {allOf: [{$ref: '#/components/schemas/JobRules'}], nullable: true}
+        delivery: {$ref: '#/components/schemas/Delivery'}
+        callback_url: {type: string}
+        limits: {$ref: '#/components/schemas/JobLimits'}
+
+    GmailOp:
+      type: string
+      enum: [profile, list_labels, create_label, rename_label, delete_label, list_inbox_thread_ids, get_thread, modify_thread, trash_thread, send, history_since]
+    GmailFailure:
+      type: string
+      description: Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).
+      enum: [auth, rate_limited, not_found, unavailable, label_exists, history_expired]
+    FailNextRequest:
+      type: object
+      required: [op, error]
+      additionalProperties: false
+      properties:
+        op: {$ref: '#/components/schemas/GmailOp'}
+        error: {$ref: '#/components/schemas/GmailFailure'}
+    AddMessageRequest:
+      type: object
+      required: [thread_id, from_owner, text]
+      additionalProperties: false
+      properties:
+        thread_id: {type: string, minLength: 1, maxLength: 128}
+        from_owner: {type: boolean}
+        text: {type: string, maxLength: 100000}
+        subject: {type: string, maxLength: 300, description: 'Used only when the thread is created.'}
+        label_names: {type: array, items: {type: string}, description: 'Used only when the thread is created. Unknown names are created as user labels.'}
+    AddMessageResult:
+      type: object
+      required: [thread_id, message_id]
+      properties:
+        thread_id: {type: string}
+        message_id: {type: string}
+    RunnerCompleteRequest:
+      type: object
+      required: [run_id]
+      additionalProperties: false
+      properties:
+        run_id: {type: string}
+        status: {allOf: [{$ref: '#/components/schemas/AgentStatus'}], default: completed}
+        result:
+          nullable: true
+          oneOf:
+            - $ref: '#/components/schemas/ClassifyResult'
+            - $ref: '#/components/schemas/OrganizeResult'
+            - $ref: '#/components/schemas/PostingsResult'
+            - $ref: '#/components/schemas/SkillsResult'
+            - $ref: '#/components/schemas/ProposalResult'
+        question: {type: string, nullable: true}
+        postings: {type: array, nullable: true, items: {$ref: '#/components/schemas/Posting'}}
+    ClockRequest:
+      type: object
+      required: [now]
+      additionalProperties: false
+      properties:
+        now: {type: string, format: date-time, nullable: true}

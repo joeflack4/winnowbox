@@ -1,0 +1,603 @@
+"""Pydantic models of the wire contract in ``docs/api/openapi.yaml``.
+
+The YAML is the source of truth. Every model here has the same name, the same
+properties and the same required set as the schema of that name in the YAML;
+``tests/test_contract.py`` fails when they drift. Route modules import these
+models for request bodies and ``response_model``. Domain code does not.
+
+Field constraints (lengths, ranges) mirror the YAML and are enforced on input.
+Nullable-but-required fields have no default, so a response always lists them.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+# ---------------------------------------------------------------- shared base
+
+
+class Model(BaseModel):
+    """Base for response models. Extra input is ignored; output is by field name."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class StrictModel(BaseModel):
+    """Base for request bodies. Unknown properties are refused (``additionalProperties: false``)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+ThreadIdStr = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+ThreadIdList = Annotated[list[ThreadIdStr], Field(min_length=1, max_length=300)]
+IconStr = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=60)]
+RecipientStr = Annotated[str, StringConstraints(min_length=3, max_length=320)]
+
+# ---------------------------------------------------------------- enums
+
+ErrorCode = Literal[
+    "unauthorized",
+    "invalid_credentials",
+    "csrf_failed",
+    "origin_not_allowed",
+    "not_found",
+    "validation_error",
+    "idempotency_key_missing",
+    "idempotency_key_reused",
+    "idempotency_in_flight",
+    "rate_limited",
+    "fire_limit",
+    "label_exists",
+    "label_reserved",
+    "action_locked",
+    "action_not_allowed_here",
+    "job_request_invalid",
+    "duplicate_send",
+    "run_not_active",
+    "result_invalid",
+    "gmail_unavailable",
+    "runner_unavailable",
+    "internal_error",
+]
+GmailMode = Literal["demo", "real"]
+RunnerMode = Literal["demo", "disabled", "routine", "local"]
+GmailState = Literal["connected", "demo", "not_connected", "disconnected"]
+RunnerState = Literal["connected", "demo", "disabled", "not_connected"]
+Delivery = Literal["callback", "connector"]
+SectionKind = Literal["uncategorized", "base", "ai"]
+OrganizeStage = Literal["run", "copy"]
+ThreadResultStatus = Literal["ok", "failed", "already_confirmed", "not_applicable"]
+SendStatus = Literal["sent", "unknown"]
+ActionKind = Literal["builtin", "skill"]
+ActionHandler = Literal[
+    "confirm_classification",
+    "classify",
+    "classify_all",
+    "apply_to_jobs",
+    "organize_hierarchy",
+    "archive",
+    "trash",
+    "reply",
+    "forward",
+]
+InputMode = Literal["ref", "last_message", "full_thread"]
+JobMode = Literal["full", "step"]
+RunKind = Literal["skill", "list_skills", "propose_skill_update"]
+RunStatus = Literal[
+    "queued", "firing", "running", "needs_input", "applying", "completed", "failed", "unknown", "cancelled"
+]
+SkillSource = Literal["seed", "runner", "typed"]
+AgentStatus = Literal["completed", "failed", "needs_input", "skill_not_found"]
+GmailOp = Literal[
+    "profile",
+    "list_labels",
+    "create_label",
+    "rename_label",
+    "delete_label",
+    "list_inbox_thread_ids",
+    "get_thread",
+    "modify_thread",
+    "trash_thread",
+    "send",
+    "history_since",
+]
+GmailFailure = Literal["auth", "rate_limited", "not_found", "unavailable", "label_exists", "history_expired"]
+
+# ---------------------------------------------------------------- errors, health, session
+
+
+class ErrorBody(Model):
+    code: ErrorCode
+    message: str
+
+
+class ErrorResponse(Model):
+    error: ErrorBody
+
+
+class Health(Model):
+    ok: Literal[True]
+
+
+class LoginRequest(StrictModel):
+    password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+class SessionMode(Model):
+    gmail: GmailMode
+    runner: RunnerMode
+
+
+class SessionInfo(Model):
+    csrf_token: str
+    mode: SessionMode
+    app_version: str
+
+
+class GmailStatus(Model):
+    state: GmailState
+
+
+class RunnerStatusBody(Model):
+    state: RunnerState
+    delivery: Delivery
+
+
+class SyncStatus(Model):
+    synced_at: datetime | None
+    complete: bool
+
+
+class Status(Model):
+    gmail: GmailStatus
+    runner: RunnerStatusBody
+    sync: SyncStatus
+
+
+# ---------------------------------------------------------------- inbox
+
+
+class Label(Model):
+    id: str
+    name: str
+    is_ai: bool
+    base_name: str
+    groupable: bool
+
+
+class Section(Model):
+    key: str
+    kind: SectionKind
+    label_id: str | None
+    title: str
+    thread_ids: list[str]
+    action_ids: list[UUID]
+
+
+class ThreadSummary(Model):
+    id: str
+    subject: str
+    sender: str
+    last_date: datetime
+    label_ids: list[str]
+    chips: list[str]
+    organize_stage: OrganizeStage
+    organize_text: str | None = None  # omitted unless the stage is copy
+
+
+class RunSummary(Model):
+    id: str
+    action_id: UUID | None
+    kind: RunKind
+    status: RunStatus
+    thread_ids: list[str]
+    session_url: str | None
+
+
+class Inbox(Model):
+    synced_at: datetime | None
+    complete: bool
+    labels: list[Label]
+    sections: list[Section]
+    threads: dict[str, ThreadSummary]
+    active_runs: list[RunSummary]
+
+
+class InboxPatch(Model):
+    labels: list[Label]
+    sections: list[Section]
+    threads: dict[str, ThreadSummary]
+    removed_thread_ids: list[str]
+
+
+class SyncRequest(StrictModel):
+    full: bool = False
+
+
+class Progress(Model):
+    done: Annotated[int, Field(ge=0)]
+    total: Annotated[int, Field(ge=0)]
+
+
+class SyncProgress(Model):
+    progress: Progress
+
+
+class Posting(Model):
+    number: Annotated[int, Field(ge=1)]
+    title: Annotated[str, StringConstraints(max_length=300)]
+    company: Annotated[str, StringConstraints(max_length=300)] | None = None
+    url: Annotated[str, StringConstraints(max_length=2048)]
+
+
+class ThreadMessage(Model):
+    id: str
+    from_: str = Field(alias="from")
+    to: list[str]
+    cc: list[str]
+    date: datetime
+    from_owner: bool
+    text: str
+    quoted_text: str
+
+
+class ReplyDefaults(Model):
+    to: list[str]
+    cc: list[str]
+    subject: str
+
+
+class ThreadDetail(ThreadSummary):
+    messages: list[ThreadMessage]
+    reply_defaults: ReplyDefaults
+    known_postings: list[Posting] | None
+
+
+# ---------------------------------------------------------------- thread changes
+
+
+class ThreadIdsRequest(StrictModel):
+    thread_ids: ThreadIdList
+
+
+class ChangeLabelsRequest(StrictModel):
+    thread_ids: ThreadIdList
+    add: Annotated[list[str], Field(max_length=20)]
+    remove: Annotated[list[str], Field(max_length=20)]
+
+
+class MoveRequest(StrictModel):
+    thread_ids: ThreadIdList
+    label_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+class ConfirmItem(StrictModel):
+    thread_id: ThreadIdStr
+    ai_label_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+class ConfirmRequest(StrictModel):
+    items: Annotated[list[ConfirmItem], Field(min_length=1, max_length=300)]
+
+
+class ThreadResult(Model):
+    thread_id: str
+    status: ThreadResultStatus
+    error: str | None = None
+    thread: ThreadSummary | None = None
+
+
+class ThreadChanges(Model):
+    results: list[ThreadResult]
+    inbox_patch: InboxPatch
+
+
+class ReplyRequest(StrictModel):
+    to: Annotated[list[RecipientStr], Field(min_length=1, max_length=20)]
+    cc: Annotated[list[RecipientStr], Field(max_length=20)]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=100000)]
+    in_reply_to_message_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+class ForwardRequest(StrictModel):
+    to: Annotated[list[RecipientStr], Field(min_length=1, max_length=20)]
+    cc: Annotated[list[RecipientStr], Field(max_length=20)]
+    text: Annotated[str, StringConstraints(max_length=100000)]
+    message_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+class SendResult(Model):
+    status: SendStatus
+    message_id: str | None
+    thread: ThreadSummary | None
+
+
+class LabelNameRequest(StrictModel):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+# ---------------------------------------------------------------- actions and runs
+
+
+class VisibilityAll(StrictModel):
+    type: Literal["all"]
+
+
+class VisibilityUncategorized(StrictModel):
+    type: Literal["uncategorized"]
+
+
+class VisibilityLabelPrefix(StrictModel):
+    type: Literal["label_prefix"]
+    prefix: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+class VisibilityAi(StrictModel):
+    type: Literal["ai"]
+
+
+class VisibilityTopBar(StrictModel):
+    type: Literal["top_bar"]
+
+
+Visibility = Annotated[
+    VisibilityAll | VisibilityUncategorized | VisibilityLabelPrefix | VisibilityAi | VisibilityTopBar,
+    Field(discriminator="type"),
+]
+
+
+class Action(Model):
+    id: UUID
+    key: str | None
+    label: str
+    icon: str
+    kind: ActionKind
+    handler: ActionHandler | None
+    skill: str | None
+    extra_prompt: str
+    input_mode: InputMode
+    visibility: Visibility
+    locked: bool
+    draft: bool
+    forced: bool
+    position: int
+
+
+class ActionInput(StrictModel):
+    label: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    icon: IconStr
+    skill: Annotated[str, StringConstraints(max_length=200)] | None
+    extra_prompt: Annotated[str, StringConstraints(max_length=4000)]
+    input_mode: InputMode
+    visibility: Visibility
+    draft: bool
+
+
+class ActionPatch(StrictModel):
+    label: Annotated[str, StringConstraints(min_length=1, max_length=60)] | None = None
+    icon: IconStr | None = None
+    skill: Annotated[str, StringConstraints(max_length=200)] | None = None
+    extra_prompt: Annotated[str, StringConstraints(max_length=4000)] | None = None
+    input_mode: InputMode | None = None
+    visibility: Visibility | None = None
+    draft: bool | None = None
+    # Use ``model_fields_set`` to tell "omitted" from an explicit null (``skill`` may be cleared).
+
+
+class ActionOrderRequest(StrictModel):
+    ids: list[UUID]
+
+
+class JobArgs(StrictModel):
+    mode: JobMode
+    step: Annotated[str, StringConstraints(max_length=100)] | None = None
+    jobs: (
+        Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=300)]], Field(max_length=50)] | None
+    ) = None
+    threshold: Annotated[int, Field(ge=1, le=10)] | None = None
+
+
+class RunActionRequest(StrictModel):
+    thread_ids: ThreadIdList
+    section_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    args: JobArgs | None = None
+
+
+class RunError(Model):
+    code: str
+    message: str
+
+
+class RunOutcome(Model):
+    applied: Annotated[int, Field(ge=0)]
+    failed: Annotated[int, Field(ge=0)]
+    skipped: Annotated[int, Field(ge=0)]
+
+
+class Run(RunSummary):
+    skill: str | None
+    question: str | None
+    postings: list[Posting] | None
+    outcome: RunOutcome | None
+    error: RunError | None
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None
+
+
+class RunsStarted(Model):
+    runs: list[Run]
+    archived: list[ThreadResult]
+    inbox_patch: InboxPatch
+
+
+class SkillInfo(Model):
+    name: str
+    description: str
+    source: SkillSource
+
+
+class SkillList(Model):
+    skills: list[SkillInfo]
+    refreshed_at: datetime | None
+
+
+class PipelineStep(Model):
+    position: int
+    key: str
+    label: str
+    skill: str | None
+
+
+# ---------------------------------------------------------------- settings and classification
+
+
+class Settings(Model):
+    label_order: list[str]
+    non_group_prefixes: list[str]
+    non_group_names: list[str]
+    ai_prefix: str
+
+
+_Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+class SettingsPatch(StrictModel):
+    label_order: Annotated[list[_Name100], Field(max_length=500)] | None = None
+    non_group_prefixes: Annotated[list[_Name100], Field(max_length=100)] | None = None
+    non_group_names: Annotated[list[_Name100], Field(max_length=500)] | None = None
+
+
+class Category(StrictModel):
+    label: _Name100
+    description: Annotated[str, StringConstraints(max_length=1000)]
+    keywords: Annotated[list[Annotated[str, StringConstraints(max_length=100)]], Field(max_length=50)]
+    examples: Annotated[list[Annotated[str, StringConstraints(max_length=500)]], Field(max_length=20)]
+
+
+class ClassificationInput(StrictModel):
+    general: Annotated[str, StringConstraints(max_length=8000)]
+    categories: Annotated[list[Category], Field(max_length=100)]
+    archive_done: bool
+    allow_new_labels: bool
+
+
+class Classification(ClassificationInput):
+    # Served as a response only, so extra input never reaches it; inherits the editable fields.
+    version: Annotated[int, Field(ge=1)]
+    skill_synced_version: Annotated[int, Field(ge=0)]
+    preview: str
+
+
+# ---------------------------------------------------------------- agent API
+
+
+class ClassifyItem(StrictModel):
+    thread_id: ThreadIdStr
+    label: _Name100
+    reason: Annotated[str, StringConstraints(max_length=500)]
+
+
+class ClassifyResult(StrictModel):
+    items: Annotated[list[ClassifyItem], Field(max_length=100)]
+
+
+class OrganizeResult(StrictModel):
+    output_text: Annotated[str, StringConstraints(max_length=20000)]
+
+
+class PostingsResult(StrictModel):
+    postings: Annotated[list[Posting], Field(max_length=50)]
+
+
+class SkillsResultItem(StrictModel):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    description: Annotated[str, StringConstraints(max_length=1000)]
+
+
+class SkillsResult(StrictModel):
+    skills: Annotated[list[SkillsResultItem], Field(max_length=200)]
+
+
+class ProposalResult(StrictModel):
+    emailed: bool
+
+
+AgentResult = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult
+
+
+class AgentResultRequest(StrictModel):
+    nonce: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    status: AgentStatus
+    result: AgentResult | None = None
+    question: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    postings: Annotated[list[Posting], Field(max_length=50)] | None = None
+    message: Annotated[str, StringConstraints(max_length=500)] | None = None
+
+
+class JobThread(Model):
+    id: str
+    subject: str
+    last_message_from_owner: bool
+    text: str | None = None  # omitted when too long
+
+
+class JobRules(Model):
+    version: int
+    text: str
+
+
+class JobLimits(Model):
+    max_jobs: int
+
+
+class JobSpec(Model):
+    winnowbox_job: Literal[1]
+    run_id: str
+    nonce: str
+    kind: RunKind
+    skill: str | None
+    extra_prompt: str
+    args: dict[str, Any]
+    threads: Annotated[list[JobThread], Field(max_length=50)]
+    rules: JobRules | None
+    delivery: Delivery
+    callback_url: str
+    limits: JobLimits
+
+
+# ---------------------------------------------------------------- test hooks
+
+
+class FailNextRequest(StrictModel):
+    op: GmailOp
+    error: GmailFailure
+
+
+class AddMessageRequest(StrictModel):
+    thread_id: ThreadIdStr
+    from_owner: bool
+    text: Annotated[str, StringConstraints(max_length=100000)]
+    subject: Annotated[str, StringConstraints(max_length=300)] | None = None
+    label_names: list[str] | None = None
+
+
+class AddMessageResult(Model):
+    thread_id: str
+    message_id: str
+
+
+class RunnerCompleteRequest(StrictModel):
+    run_id: str
+    status: AgentStatus = "completed"
+    result: AgentResult | None = None
+    question: str | None = None
+    postings: list[Posting] | None = None
+
+
+class ClockRequest(StrictModel):
+    now: datetime | None

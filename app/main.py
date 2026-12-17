@@ -1,0 +1,176 @@
+"""Application factory: wiring, health, static files and security headers.
+
+WP0 owns this file and later packages do not edit it:
+
+- Every router module in ``app/api`` is already included (all under ``/api``). A package adds
+  routes by filling in its own module's ``router``.
+- Start-up and shutdown work (config, database pool, adapters) goes in an optional module
+  ``app/core/lifecycle.py`` (WP1) with ``async def startup(app) -> None`` and
+  ``async def shutdown(app) -> None``. The lifespan below calls them when the module exists.
+  They put what routes need on ``app.state``.
+- ``GET /api/health`` is defined here and touches nothing.
+
+Run with ``uvicorn app.main:create_app --factory`` (see the Dockerfile).
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, FastAPI
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+
+from app import __version__
+from app.api import actions, agent, classification, inbox, labels, runs, session, settings, testhooks, threads
+from app.api.schemas import Health
+
+Scope = MutableMapping[str, Any]
+Message = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+
+#: Routers included in this order. ``testhooks`` is added only when ``TEST_HOOKS=1``.
+ROUTERS: tuple[APIRouter, ...] = (
+    session.router,
+    inbox.router,
+    threads.router,
+    labels.router,
+    actions.router,
+    runs.router,
+    settings.router,
+    classification.router,
+    agent.router,
+)
+
+DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+# 'unsafe-inline' is allowed for styles only: Radix and React set style attributes. Scripts stay strict.
+
+SECURITY_HEADERS: dict[bytes, bytes] = {
+    b"content-security-policy": CSP.encode(),
+    b"x-content-type-options": b"nosniff",
+    b"referrer-policy": b"same-origin",
+    b"strict-transport-security": b"max-age=31536000; includeSubDomains",
+    b"x-frame-options": b"DENY",
+}
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware: adds the section 11.2 headers to every HTTP response."""
+
+    def __init__(self, app: Callable[[Scope, Receive, Send], Awaitable[None]]) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                present = {k.lower() for k, _ in message["headers"]}
+                message["headers"] = [
+                    *message["headers"],
+                    *((k, v) for k, v in SECURITY_HEADERS.items() if k not in present),
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def _lifecycle() -> Any | None:
+    if importlib.util.find_spec("app.core.lifecycle") is None:
+        return None
+    return importlib.import_module("app.core.lifecycle")
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    hooks = _lifecycle()
+    if hooks is not None:
+        await hooks.startup(app)
+    try:
+        yield
+    finally:
+        if hooks is not None:
+            await hooks.shutdown(app)
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+
+
+def _add_static(app: FastAPI, dist: Path) -> None:
+    dist = dist.resolve()
+
+    @app.get("/robots.txt", include_in_schema=False)
+    async def robots() -> PlainTextResponse:
+        return PlainTextResponse("User-agent: *\nDisallow: /\n")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            return _error(404, "not_found", "No such route")
+        index = dist / "index.html"
+        if not index.is_file():
+            return PlainTextResponse("The web app is not built. Run `npm run build` in web/.", status_code=503)
+        if path:
+            candidate = (dist / path).resolve()
+            if candidate.is_file() and candidate.is_relative_to(dist):
+                headers = {"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else {}
+                return FileResponse(candidate, headers=headers)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+
+def create_app(*, web_dist: Path | None = None) -> FastAPI:
+    """Build the app. ``web_dist`` overrides the built web app folder (env ``WEB_DIST`` also does)."""
+    test_hooks = os.environ.get("TEST_HOOKS") == "1"
+    if test_hooks and os.environ.get("GMAIL_MODE", "demo") == "real":
+        raise RuntimeError("TEST_HOOKS=1 is refused when GMAIL_MODE=real")
+
+    app = FastAPI(
+        title="Winnowbox",
+        version=__version__,
+        lifespan=_lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,  # the contract is docs/api/openapi.yaml; tests read app.openapi()
+    )
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    health = APIRouter()
+
+    @health.get(
+        "/health",
+        response_model=Health,
+        responses={},
+        operation_id="getHealth",
+        tags=["session"],
+        summary="Liveness check. No session. Touches nothing.",
+    )
+    async def get_health() -> Health:
+        return Health(ok=True)
+
+    app.include_router(health, prefix="/api")
+    for router in ROUTERS:
+        app.include_router(router, prefix="/api")
+    if test_hooks:
+        app.include_router(testhooks.router, prefix="/api")
+
+    dist = web_dist or Path(os.environ.get("WEB_DIST", DEFAULT_WEB_DIST))
+    _add_static(app, dist)
+    return app
+
+
+__all__ = ["CSP", "ROUTERS", "SecurityHeadersMiddleware", "create_app"]

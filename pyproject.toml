@@ -1,0 +1,50 @@
+[project]
+name = "winnowbox"
+version = "0.1.0"
+description = "A private, dark-mode inbox manager for one Gmail account."
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "MIT" }
+# Dependencies are pinned in requirements.txt and requirements-dev.txt.
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = ["web", "e2e", "terraform"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF", "S", "PT"]
+ignore = [
+  "S101",  # assert is fine in tests
+  "RUF012",
+  "E501",  # ruff format wraps code; long strings and docs are fine
+  "PT018",  # composite asserts are fine
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S311", "S603", "S607", "S108"]
+"scripts/**" = ["S603", "S607"]
+"app/gmail/fixtures.py" = ["S311"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["app", "tests", "conftest.py"]
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+exclude = ["^web/", "^e2e/"]
+
+[[tool.mypy.overrides]]
+module = ["google.*", "google_auth_oauthlib.*", "ulid.*", "nh3.*", "itsdangerous.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
+markers = ["db: needs a Postgres database (uses the pg_dsn or fresh_db fixture)"]

@@ -1,0 +1,44 @@
+# secrets and private files
+.env
+.env.*
+!.env.example
+*.tfstate
+*.tfstate.*
+*.tfvars
+!example.tfvars
+.terraform/
+*.tfplan
+client_secret*.json
+*.private.md
+*.pem
+*.key
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# node and web
+node_modules/
+dist/
+web/dist/
+web/coverage/
+web/.vite/
+*.tsbuildinfo
+
+# test output
+test-results/
+playwright-report/
+blob-report/
+e2e/.auth/
+coverage/
+
+# os and editors
+.DS_Store
+.idea/
+.vscode/

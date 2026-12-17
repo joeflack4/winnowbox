@@ -1,0 +1,2632 @@
+/**
+ * GENERATED from docs/api/openapi.yaml by `npm run gen:api`. Do not edit by hand.
+ * Change the YAML (with the lead's sign-off) and regenerate.
+ */
+
+export type paths = {
+    "/api/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Liveness check. No session. Touches nothing. */
+        get: operations["getHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with the one password.
+         * @description Origin check only. Failed tries are counted per address and overall (5 per 15 minutes per address, 30 overall).
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign out and clear the cookie. */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current session. 401 when signed out, which is how the app knows to show the login page. */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connection status for Gmail, the runner and sync. */
+        get: operations["getStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inbox as last synced. Reads only the cache; never calls Gmail except for `organize_text` of copy-stage threads.
+         * @description When Gmail is `not_connected` or `disconnected` this still answers 200 with an empty
+         *     inbox (`synced_at` null, `complete` false, no labels, sections or threads). The
+         *     client reads `GET /api/status` for the reason and never shows fake data.
+         */
+        get: operations["getInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync with Gmail in a bounded chunk (about 20 seconds of work at most).
+         * @description Answers 200 with the inbox when the sync is complete, or 202 with the progress when more
+         *     chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
+         *     Answers 502 `gmail_unavailable` when Gmail is not connected.
+         */
+        post: operations["syncInbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open a thread. Message text is read from Gmail now and not stored. */
+        get: operations["getThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add and remove labels on threads (label IDs).
+         * @description Per thread, one Gmail modify call. `add` and `remove` are Gmail label IDs. The AI prefix is
+         *     reserved: a request that adds or removes an AI label is refused with 422 `label_reserved`
+         *     (only classify and Confirm change AI labels).
+         */
+        post: operations["changeThreadLabels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the groupable labels of threads with one label.
+         * @description Removes every groupable label (base and AI) the thread has, then adds `label_id`, in one
+         *     modify call per thread. `label_id` must be a groupable base label.
+         */
+        post: operations["moveThreads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm classification (remove `?x`, add `x`) in one Gmail call per thread.
+         * @description Result status per item: `ok`, `already_confirmed`, `not_applicable` (the AI label was
+         *     already gone and the base label absent), or `failed`.
+         */
+        post: operations["confirmClassification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive threads (remove INBOX). Archived threads come back in `inbox_patch.removed_thread_ids`. */
+        post: operations["archiveThreads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move threads to Gmail's trash. Never a permanent delete. */
+        post: operations["trashThreads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a plain-text reply in the thread.
+         * @description Gmail's answer to the send decides the result. If it was lost and the app cannot find the
+         *     sent message in the thread, the answer is 200 with `status: unknown` and nothing is resent.
+         *     The same thread, recipients and text within 60 seconds is refused with 409 `duplicate_send`.
+         *     The answer holds IDs and status only; the client reloads the thread to see the new message.
+         */
+        post: operations["replyToThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forward one message of the thread as plain text. Attachments are not carried over. */
+        post: operations["forwardThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gmail user labels. */
+        get: operations["listLabels"];
+        put?: never;
+        /**
+         * Create a label.
+         * @description The name is trimmed, 1 to 100 characters, unique ignoring case, and may not start with the AI prefix (422 `label_reserved`).
+         */
+        post: operations["createLabel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/labels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a label. Gmail removes it from every email. */
+        delete: operations["deleteLabel"];
+        options?: never;
+        head?: never;
+        /** Rename a label. AI labels cannot be renamed by hand (422 `label_reserved`). */
+        patch: operations["renameLabel"];
+        trace?: never;
+    };
+    "/api/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every action that is not deleted, drafts and forced ones included.
+         * @description Order is the forced actions in their fixed order, then the owner's order (`position`).
+         */
+        get: operations["listActions"];
+        put?: never;
+        /** Create a skill action. It is added at the end of the owner's order. */
+        post: operations["createAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the owner's order.
+         * @description `ids` must be exactly the IDs of all actions that are not forced and not deleted (drafts
+         *     and locked ones included), in the new order. Anything else is 422 `validation_error`.
+         *     The answer is the full action list in the same order as `GET /api/actions`.
+         */
+        put: operations["reorderActions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an action (soft delete). 403 `action_locked` for locked ones. */
+        delete: operations["deleteAction"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit an action. 403 `action_locked` for locked ones.
+         * @description A draft with no skill cannot be published (`draft: false`): 422 `validation_error`.
+         */
+        patch: operations["updateAction"];
+        trace?: never;
+    };
+    "/api/actions/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run an action on threads from one section.
+         * @description Checks the action is allowed for every thread in `section_key` (`resolve_actions`), else 422
+         *     `action_not_allowed_here`. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
+         *     else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
+         *     and action that already has an active run returns that run instead of starting another.
+         *     Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
+         *     502 `runner_unavailable` when the runner is disabled or the fire request fails.
+         *     Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
+         *     refused here with 422 `action_not_allowed_here`.
+         */
+        post: operations["runAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classify-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify every Uncategorized inbox thread.
+         * @description Threads that match the `done` rule are archived by the app first and returned in `archived`.
+         *     The rest go into runs of at most 50 threads. With nothing to classify, `runs` is empty.
+         */
+        post: operations["classifyAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent runs, newest first (at most 50). Time-outs are worked out when read. */
+        get: operations["listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run. */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop waiting for a run. It cannot stop the Claude session. A finished run is returned unchanged. */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Skill names for the new-action combo box (seeded, refreshed from Claude, or typed). */
+        get: operations["listSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a `list_skills` run. */
+        post: operations["refreshSkills"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pipeline-steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The job pipeline steps in order (read only). The panel adds its own `fit_analysis` choice above step 1. */
+        get: operations["listPipelineSteps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settings. */
+        get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change any of the editable settings. Lists are replaced whole. */
+        patch: operations["updateSettings"];
+        trace?: never;
+    };
+    "/api/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Classification rules, their sync status and the text sent with each run. */
+        get: operations["getClassification"];
+        /** Replace the editable rules. `version` rises by one when anything changed. */
+        put: operations["updateClassification"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classification/send-to-claude": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a `propose_skill_update` run. The session emails the owner the proposed skill text. */
+        post: operations["sendClassificationToClaude"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classification/mark-synced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that the account skill now matches `version`. */
+        post: operations["markClassificationSynced"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/runs/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The Claude session (or local runner) reports on a run.
+         * @description `Authorization: Bearer AGENT_TOKEN` plus the run's one-time `nonce`. No cookie, no CSRF,
+         *     no idempotency key. The app validates the payload, makes any Gmail change, and only then
+         *     sets the run to `completed` (or `failed`). Status `needs_input` needs `question` and may
+         *     carry `postings`. Caps: 100 items, 20,000 characters of text, 50 postings. A nonce works
+         *     once. 401 for a bad token or nonce, 409 `run_not_active` when the run is not active,
+         *     422 `result_invalid` when the payload does not fit the run's kind or breaks a cap.
+         */
+        post: operations["postRunResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/jobs/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The next queued job spec for the local runner. Marks that run `running`. */
+        get: operations["getNextJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset the fake mailbox, fake runner, clock, injected failures, and clear runs, idempotency keys, throttle counters; reseed settings and actions.
+         * @description Test hooks exist only when `TEST_HOOKS=1`. They need no session, CSRF token or idempotency key.
+         */
+        post: operations["testReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/gmail/fail-next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make the next call of one Gmail operation raise an error, once. */
+        post: operations["testGmailFailNext"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/gmail/add-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a message to a fake thread. Creates the thread (in the inbox) when `thread_id` is unknown. */
+        post: operations["testGmailAddMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/runner/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deliver a result for a run as if the Claude session had posted it (same code path as the agent route). */
+        post: operations["testRunnerComplete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/clock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the app's clock (for run time-outs and demo-runner delays). `now` null restores real time. */
+        post: operations["testClock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+};
+export type webhooks = Record<string, never>;
+export type components = {
+    schemas: {
+        /**
+         * @description The closed list of error codes. Adding one needs the lead's sign-off.
+         * @enum {string}
+         */
+        ErrorCode: "unauthorized" | "invalid_credentials" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorResponse: {
+            error: {
+                code: components["schemas"]["ErrorCode"];
+                message: string;
+            };
+        };
+        Health: {
+            /** @enum {boolean} */
+            ok: true;
+        };
+        LoginRequest: {
+            password: string;
+        };
+        /** @enum {string} */
+        GmailMode: "demo" | "real";
+        /** @enum {string} */
+        RunnerMode: "demo" | "disabled" | "routine" | "local";
+        SessionInfo: {
+            csrf_token: string;
+            mode: {
+                gmail: components["schemas"]["GmailMode"];
+                runner: components["schemas"]["RunnerMode"];
+            };
+            app_version: string;
+        };
+        /** @enum {string} */
+        GmailState: "connected" | "demo" | "not_connected" | "disconnected";
+        /**
+         * @description `connected` (routine or local, configured), `demo`, `disabled`, `not_connected` (routine or local without its secret).
+         * @enum {string}
+         */
+        RunnerState: "connected" | "demo" | "disabled" | "not_connected";
+        /** @enum {string} */
+        Delivery: "callback" | "connector";
+        Status: {
+            gmail: {
+                state: components["schemas"]["GmailState"];
+            };
+            runner: {
+                state: components["schemas"]["RunnerState"];
+                delivery: components["schemas"]["Delivery"];
+            };
+            sync: {
+                /** Format: date-time */
+                synced_at: string | null;
+                complete: boolean;
+            };
+        };
+        Label: {
+            id: string;
+            name: string;
+            /** @description Starts with the AI prefix. */
+            is_ai: boolean;
+            /** @description The name without the AI prefix; equals `name` for a base label. */
+            base_name: string;
+            /** @description False for labels excluded by the non-group prefixes and names. */
+            groupable: boolean;
+        };
+        /** @enum {string} */
+        SectionKind: "uncategorized" | "base" | "ai";
+        Section: {
+            /** @description `uncategorized` or the label ID. */
+            key: string;
+            kind: components["schemas"]["SectionKind"];
+            label_id: string | null;
+            title: string;
+            /** @description Newest thread first. */
+            thread_ids: string[];
+            /** @description Resolved order for rows in this section. The first 5 are buttons. */
+            action_ids: string[];
+        };
+        /** @enum {string} */
+        OrganizeStage: "run" | "copy";
+        ThreadSummary: {
+            id: string;
+            /** @description May be empty; the UI shows "(no subject)". */
+            subject: string;
+            /** @description The `From` of the newest message, as a display name or address. */
+            sender: string;
+            /** Format: date-time */
+            last_date: string;
+            label_ids: string[];
+            /** @description Names of the thread's non-group labels, such as priorities. */
+            chips: string[];
+            organize_stage: components["schemas"]["OrganizeStage"];
+            /** @description Present only in the copy stage. The text after the marker line, read from Gmail, never stored. */
+            organize_text?: string;
+        };
+        Inbox: {
+            /** Format: date-time */
+            synced_at: string | null;
+            complete: boolean;
+            labels: components["schemas"]["Label"][];
+            /** @description In display order, already filtered. Uncategorized is always first (even when empty) whenever Gmail is connected. */
+            sections: components["schemas"]["Section"][];
+            threads: {
+                [key: string]: components["schemas"]["ThreadSummary"];
+            };
+            active_runs: components["schemas"]["RunSummary"][];
+        };
+        /**
+         * @description Apply in this order: replace `labels` and `sections` whole, upsert `threads`, drop
+         *     `removed_thread_ids` from the thread map.
+         */
+        InboxPatch: {
+            labels: components["schemas"]["Label"][];
+            sections: components["schemas"]["Section"][];
+            threads: {
+                [key: string]: components["schemas"]["ThreadSummary"];
+            };
+            removed_thread_ids: string[];
+        };
+        SyncRequest: {
+            /** @default false */
+            full: boolean;
+        };
+        SyncProgress: {
+            progress: {
+                done: number;
+                total: number;
+            };
+        };
+        Posting: {
+            number: number;
+            title: string;
+            company?: string | null;
+            url: string;
+        };
+        ThreadMessage: {
+            id: string;
+            from: string;
+            to: string[];
+            cc: string[];
+            /** Format: date-time */
+            date: string;
+            /** @description The message has Gmail's SENT label. */
+            from_owner: boolean;
+            /** @description Plain text with quoted history and signature separated out. */
+            text: string;
+            quoted_text: string;
+        };
+        ReplyDefaults: {
+            to: string[];
+            cc: string[];
+            subject: string;
+        };
+        ThreadDetail: components["schemas"]["ThreadSummary"] & {
+            messages: components["schemas"]["ThreadMessage"][];
+            reply_defaults: components["schemas"]["ReplyDefaults"];
+            /** @description From the newest `Job postings:` reply in the thread; null when there is none. */
+            known_postings: components["schemas"]["Posting"][] | null;
+        };
+        ThreadIdsRequest: {
+            thread_ids: string[];
+        };
+        ChangeLabelsRequest: {
+            thread_ids: string[];
+            add: string[];
+            remove: string[];
+        };
+        MoveRequest: {
+            thread_ids: string[];
+            label_id: string;
+        };
+        ConfirmItem: {
+            thread_id: string;
+            ai_label_id: string;
+        };
+        ConfirmRequest: {
+            items: components["schemas"]["ConfirmItem"][];
+        };
+        /** @enum {string} */
+        ThreadResultStatus: "ok" | "failed" | "already_confirmed" | "not_applicable";
+        ThreadResult: {
+            thread_id: string;
+            status: components["schemas"]["ThreadResultStatus"];
+            /** @description Short text, set when status is failed. */
+            error?: string;
+            thread?: components["schemas"]["ThreadSummary"];
+        };
+        ThreadChanges: {
+            results: components["schemas"]["ThreadResult"][];
+            inbox_patch: components["schemas"]["InboxPatch"];
+        };
+        ReplyRequest: {
+            to: string[];
+            cc: string[];
+            text: string;
+            in_reply_to_message_id: string;
+        };
+        ForwardRequest: {
+            to: string[];
+            cc: string[];
+            /** @description The owner's own words; may be empty. */
+            text: string;
+            message_id: string;
+        };
+        /** @enum {string} */
+        SendStatus: "sent" | "unknown";
+        SendResult: {
+            status: components["schemas"]["SendStatus"];
+            /** @description Gmail's ID of the sent message; null when status is unknown. */
+            message_id: string | null;
+            thread: components["schemas"]["ThreadSummary"] | null;
+        };
+        LabelNameRequest: {
+            name: string;
+        };
+        /** @enum {string} */
+        ActionKind: "builtin" | "skill";
+        /**
+         * @description What the server and UI do for a locked or built-in action. Null for actions the owner made
+         *     and for plain skill actions such as `list-job-postings`.
+         * @enum {string}
+         */
+        ActionHandler: "confirm_classification" | "classify" | "classify_all" | "apply_to_jobs" | "organize_hierarchy" | "archive" | "trash" | "reply" | "forward";
+        /** @enum {string} */
+        InputMode: "ref" | "last_message" | "full_thread";
+        Visibility: components["schemas"]["VisibilityAll"] | components["schemas"]["VisibilityUncategorized"] | components["schemas"]["VisibilityLabelPrefix"] | components["schemas"]["VisibilityAi"] | components["schemas"]["VisibilityTopBar"];
+        /** @description Every section, Uncategorized included. */
+        VisibilityAll: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "all";
+        };
+        VisibilityUncategorized: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "uncategorized";
+        };
+        /** @description Base and AI sections whose base label starts with `prefix`, ignoring case. Never Uncategorized. */
+        VisibilityLabelPrefix: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "label_prefix";
+            prefix: string;
+        };
+        /** @description AI sections only. */
+        VisibilityAi: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ai";
+        };
+        /** @description Not a row action. Shown at the top of the app. */
+        VisibilityTopBar: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "top_bar";
+        };
+        Action: {
+            /** Format: uuid */
+            id: string;
+            /** @description The seed key; null for actions the owner made. */
+            key: string | null;
+            label: string;
+            /** @description A lucide icon name in kebab case. */
+            icon: string;
+            kind: components["schemas"]["ActionKind"];
+            handler: components["schemas"]["ActionHandler"] | null;
+            skill: string | null;
+            extra_prompt: string;
+            input_mode: components["schemas"]["InputMode"];
+            visibility: components["schemas"]["Visibility"];
+            locked: boolean;
+            draft: boolean;
+            /** @description Its place is fixed by code and it is not in the owner's order. */
+            forced: boolean;
+            /** @description Place in the owner's order; for forced actions, their fixed order. */
+            position: number;
+        };
+        /** @description Owner-made actions are always skill actions. Visibility may be `all`, `uncategorized` or `label_prefix` only. */
+        ActionInput: {
+            label: string;
+            icon: string;
+            /** @description Required unless `draft` is true. */
+            skill: string | null;
+            extra_prompt: string;
+            input_mode: components["schemas"]["InputMode"];
+            visibility: components["schemas"]["Visibility"];
+            draft: boolean;
+        };
+        ActionPatch: {
+            label?: string;
+            icon?: string;
+            skill?: string | null;
+            extra_prompt?: string;
+            input_mode?: components["schemas"]["InputMode"];
+            visibility?: components["schemas"]["Visibility"];
+            draft?: boolean;
+        };
+        ActionOrderRequest: {
+            ids: string[];
+        };
+        /** @enum {string} */
+        JobMode: "full" | "step";
+        JobArgs: {
+            mode: components["schemas"]["JobMode"];
+            /** @description A pipeline step `key`, or `fit_analysis`. Required when mode is step. */
+            step?: string;
+            /** @description Names or numbers as the owner typed them. More than 10 is refused by validate_job_request. */
+            jobs?: string[];
+            threshold?: number;
+        };
+        RunActionRequest: {
+            thread_ids: string[];
+            section_key: string;
+            /** @description Only for apply-to-jobs; one thread only. */
+            args?: components["schemas"]["JobArgs"] | null;
+        };
+        /** @enum {string} */
+        RunKind: "skill" | "list_skills" | "propose_skill_update";
+        /** @enum {string} */
+        RunStatus: "queued" | "firing" | "running" | "needs_input" | "applying" | "completed" | "failed" | "unknown" | "cancelled";
+        RunError: {
+            /** @description For example `skill_not_found`, `runner_unavailable`, `timeout`, `result_invalid`, `gmail_unavailable`. */
+            code: string;
+            message: string;
+        };
+        /** @description Counts only. Never message text. */
+        RunOutcome: {
+            applied: number;
+            failed: number;
+            skipped: number;
+        };
+        RunSummary: {
+            id: string;
+            /** Format: uuid */
+            action_id: string | null;
+            kind: components["schemas"]["RunKind"];
+            status: components["schemas"]["RunStatus"];
+            thread_ids: string[];
+            session_url: string | null;
+        };
+        Run: components["schemas"]["RunSummary"] & {
+            skill: string | null;
+            /** @description Set when status is needs_input. */
+            question: string | null;
+            /** @description Set by list-postings results and by needs_input. */
+            postings: components["schemas"]["Posting"][] | null;
+            outcome: components["schemas"]["RunOutcome"] | null;
+            error: components["schemas"]["RunError"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        RunsStarted: {
+            runs: components["schemas"]["Run"][];
+            /** @description Threads the app archived itself under the `done` rule. Empty except for classify. */
+            archived: components["schemas"]["ThreadResult"][];
+            inbox_patch: components["schemas"]["InboxPatch"];
+        };
+        /** @enum {string} */
+        SkillSource: "seed" | "runner" | "typed";
+        SkillInfo: {
+            name: string;
+            description: string;
+            source: components["schemas"]["SkillSource"];
+        };
+        SkillList: {
+            skills: components["schemas"]["SkillInfo"][];
+            /** Format: date-time */
+            refreshed_at: string | null;
+        };
+        PipelineStep: {
+            position: number;
+            key: string;
+            label: string;
+            skill: string | null;
+        };
+        Settings: {
+            /** @description Base label names, in order. */
+            label_order: string[];
+            non_group_prefixes: string[];
+            non_group_names: string[];
+            ai_prefix: string;
+        };
+        SettingsPatch: {
+            label_order?: string[];
+            non_group_prefixes?: string[];
+            non_group_names?: string[];
+        };
+        Category: {
+            /** @description A base label name, no AI prefix. */
+            label: string;
+            description: string;
+            keywords: string[];
+            examples: string[];
+        };
+        ClassificationInput: {
+            general: string;
+            categories: components["schemas"]["Category"][];
+            archive_done: boolean;
+            allow_new_labels: boolean;
+        };
+        Classification: components["schemas"]["ClassificationInput"] & {
+            version: number;
+            skill_synced_version: number;
+            /** @description The rules text sent with each run. */
+            preview: string;
+        };
+        ClassifyItem: {
+            thread_id: string;
+            /** @description A base label name, no AI prefix. */
+            label: string;
+            reason: string;
+        };
+        ClassifyResult: {
+            items: components["schemas"]["ClassifyItem"][];
+        };
+        OrganizeResult: {
+            /** @description Used once to send the reply, then dropped. Never stored. */
+            output_text: string;
+        };
+        PostingsResult: {
+            postings: components["schemas"]["Posting"][];
+        };
+        SkillsResultItem: {
+            name: string;
+            description: string;
+        };
+        SkillsResult: {
+            skills: components["schemas"]["SkillsResultItem"][];
+        };
+        /** @description Result of `propose_skill_update`, once the session has emailed the proposed skill text. */
+        ProposalResult: {
+            emailed: boolean;
+        };
+        /** @enum {string} */
+        AgentStatus: "completed" | "failed" | "needs_input" | "skill_not_found";
+        AgentResultRequest: {
+            nonce: string;
+            status: components["schemas"]["AgentStatus"];
+            /** @description By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none. */
+            result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"]) | null;
+            question?: string | null;
+            postings?: components["schemas"]["Posting"][] | null;
+            /** @description A short reason for `failed`. Never email text. */
+            message?: string | null;
+        };
+        JobThread: {
+            id: string;
+            subject: string;
+            last_message_from_owner: boolean;
+            /** @description Email content, as the action's input mode says. Omitted when too long; the session then reads the thread through the Gmail connector. */
+            text?: string;
+        };
+        JobRules: {
+            version: number;
+            text: string;
+        };
+        JobLimits: {
+            max_jobs: number;
+        };
+        /** @description The JSON sent as the fire text, at most 48,000 characters. */
+        JobSpec: {
+            /** @enum {integer} */
+            winnowbox_job: 1;
+            run_id: string;
+            nonce: string;
+            kind: components["schemas"]["RunKind"];
+            skill: string | null;
+            extra_prompt: string;
+            /** @description A `JobArgs` for apply-to-jobs, `{}` otherwise. */
+            args: {
+                [key: string]: unknown;
+            };
+            threads: components["schemas"]["JobThread"][];
+            rules: components["schemas"]["JobRules"] | null;
+            delivery: components["schemas"]["Delivery"];
+            callback_url: string;
+            limits: components["schemas"]["JobLimits"];
+        };
+        /** @enum {string} */
+        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "get_thread" | "modify_thread" | "trash_thread" | "send" | "history_since";
+        /**
+         * @description Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).
+         * @enum {string}
+         */
+        GmailFailure: "auth" | "rate_limited" | "not_found" | "unavailable" | "label_exists" | "history_expired";
+        FailNextRequest: {
+            op: components["schemas"]["GmailOp"];
+            error: components["schemas"]["GmailFailure"];
+        };
+        AddMessageRequest: {
+            thread_id: string;
+            from_owner: boolean;
+            text: string;
+            /** @description Used only when the thread is created. */
+            subject?: string;
+            /** @description Used only when the thread is created. Unknown names are created as user labels. */
+            label_names?: string[];
+        };
+        AddMessageResult: {
+            thread_id: string;
+            message_id: string;
+        };
+        RunnerCompleteRequest: {
+            run_id: string;
+            /** @default completed */
+            status: components["schemas"]["AgentStatus"];
+            result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"]) | null;
+            question?: string | null;
+            postings?: components["schemas"]["Posting"][] | null;
+        };
+        ClockRequest: {
+            /** Format: date-time */
+            now: string | null;
+        };
+    };
+    responses: {
+        /** @description No session, or a bad agent token or nonce. Code `unauthorized`. */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Wrong password. Code `invalid_credentials`. */
+        InvalidCredentials: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description CSRF token or Origin check failed (`csrf_failed`, `origin_not_allowed`), or the thing is locked (`action_locked`). */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Unknown thread, label, action or run (`not_found`). */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), or a run that is not active (`run_not_active`). */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Invalid input (`validation_error` and the specific codes), a missing `Idempotency-Key` (`idempotency_key_missing`), or the same key with a different body (`idempotency_key_reused`). */
+        Unprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Rate limited (`rate_limited`, `fire_limit`). */
+        TooManyRequests: {
+            headers: {
+                /** @description Seconds to wait. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Gmail or the runner is unreachable (`gmail_unavailable`, `runner_unavailable`). */
+        BadGateway: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description One result per requested thread, in request order, and the patch for the client's inbox. A partial failure is still 200. */
+        ThreadChanges: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ThreadChanges"];
+            };
+        };
+        /** @description Gmail accepted the message (`sent`), or its answer was lost and the sent message was not found (`unknown`). */
+        SendResult: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["SendResult"];
+            };
+        };
+    };
+    parameters: {
+        /** @description The `csrf_token` from `GET /api/session`. */
+        CsrfToken: string;
+        /** @description A UUID the browser makes once per click. */
+        IdempotencyKey: string;
+        ThreadId: string;
+        LabelId: string;
+        ActionId: string;
+        RunId: string;
+    };
+    requestBodies: never;
+    headers: never;
+    pathItems: never;
+};
+export type $defs = Record<string, never>;
+export interface operations {
+    getHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The process is up. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in. Sets the `__Host-winnowbox_session` cookie (HttpOnly, Secure, SameSite=Strict, 14 days). */
+            204: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["InvalidCredentials"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Status"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getInbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The inbox. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    syncInbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Sync complete. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
+                };
+            };
+            /** @description Sync in progress. Ask again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncProgress"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    getThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread with its messages, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    changeThreadLabels: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeLabelsRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ThreadChanges"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    moveThreads: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ThreadChanges"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    confirmClassification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ThreadChanges"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    archiveThreads: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadIdsRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ThreadChanges"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    trashThreads: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadIdsRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ThreadChanges"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    replyToThread: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["SendResult"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    forwardThread: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForwardRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["SendResult"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All user labels, sorted by name ignoring case. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Label"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    createLabel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelNameRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Label"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    deleteLabel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["LabelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    renameLabel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["LabelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelNameRequest"];
+            };
+        };
+        responses: {
+            /** @description Renamed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Label"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionInput"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    reorderActions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description The new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    deleteAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    updateAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    runAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Runs started or returned. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsStarted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    classifyAll: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Runs started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsStarted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                /** @description When true, only runs that are queued, firing, running, applying or needs_input. */
+                active?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cached skills. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    refreshSkills: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listPipelineSteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Steps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStep"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getClassification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Classification"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateClassification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassificationInput"];
+            };
+        };
+        responses: {
+            /** @description Rules after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Classification"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    sendClassificationToClaude: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    markClassificationSynced: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rules after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Classification"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    postRunResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getNextJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSpec"];
+                };
+            };
+            /** @description Nothing queued. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    testReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reset. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    testGmailFailNext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailNextRequest"];
+            };
+        };
+        responses: {
+            /** @description Armed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    testGmailAddMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddMessageResult"];
+                };
+            };
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    testRunnerComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The run after the result was applied. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    testClock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClockRequest"];
+            };
+        };
+        responses: {
+            /** @description Clock set. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+}
