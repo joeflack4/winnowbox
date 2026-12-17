@@ -79,14 +79,36 @@ function ActionList({ actions: everything, onEdit }: { actions: Action[]; onEdit
     return <p className="rounded-xl border border-border bg-surface p-6 text-center text-sm text-muted">No actions yet. Create one with New action.</p>;
   }
   const rows = [...forced.map((action) => ({ action, order: "First" })), ...owned.map((action, index) => ({ action, order: String(index + 1) }))];
+  // The rule: an action that runs through the Claude runner (kind "skill") is an AI skill action; one the app does itself
+  // (kind "builtin": reply, forward, confirm classification) is a general action.
+  const general = rows.filter(({ action }) => action.kind !== "skill");
+  const ai = rows.filter(({ action }) => action.kind === "skill");
+  const sections = [
+    { id: "general-actions", title: "General actions", intro: "Done by Winnowbox itself, in Gmail or in the app. No AI is involved.", rows: general },
+    { id: "ai-skill-actions", title: "AI skill actions", intro: "Run a Claude skill through the runner. Each one shows up under Runs while it works.", rows: ai },
+  ];
 
   return (
     <>
-      <ul aria-label="Actions" className="space-y-2">
-        {rows.map(({ action, order }) => (
-          <ActionRow key={action.id} action={action} order={order} onEdit={() => onEdit(action)} onDelete={() => setDeleting(action)} />
+      <div data-testid="actions-list" className="space-y-8">
+        {sections.map((section) => (
+          <section key={section.id} aria-labelledby={section.id} data-testid={section.id}>
+            <h2 id={section.id} className="font-serif text-lg font-semibold text-text">
+              {section.title}
+            </h2>
+            <p className="mt-0.5 mb-3 text-sm text-muted">{section.intro}</p>
+            {section.rows.length === 0 ? (
+              <p className="rounded-xl border border-border bg-surface p-4 text-sm text-muted">None yet.</p>
+            ) : (
+              <ul aria-labelledby={section.id} className="space-y-2">
+                {section.rows.map(({ action, order }) => (
+                  <ActionRow key={action.id} action={action} order={order} onEdit={() => onEdit(action)} onDelete={() => setDeleting(action)} />
+                ))}
+              </ul>
+            )}
+          </section>
         ))}
-      </ul>
+      </div>
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}

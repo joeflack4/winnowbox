@@ -38,6 +38,7 @@ describe("signed in", () => {
     expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual([
       "Inbox",
       "Actions",
+      "Runs",
       "Classification",
       "Settings",
     ]);

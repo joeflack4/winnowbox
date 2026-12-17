@@ -262,15 +262,17 @@ async def _start_chunk(
     """Insert one run as ``firing`` (and its thread rows), commit, fire once, record the outcome."""
     fired_at = now if runner.name == "routine" else None
     pending = list(chunk)
+    subjects_by_id = {t.id: t.subject for t in inputs}
     others: list[Run] = []
     run_id = nonce = ""
     for _attempt in range(_MAX_ATTEMPTS):
         run_id, nonce = new_run_id(), make_nonce()
         try:
             await conn.execute(
-                "insert into runs (id, action_id, kind, status, thread_ids, args, nonce_hash, fired_at, created_at, updated_at)"
-                " values (%s, %s, %s, 'firing', %s, %s, %s, %s, %s, %s)",
-                (run_id, None if action is None else action.id, kind, pending, Jsonb(args_to_dict(args)),
+                "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash, fired_at,"
+                " created_at, updated_at) values (%s, %s, %s, 'firing', %s, %s, %s, %s, %s, %s, %s)",
+                (run_id, None if action is None else action.id, kind, pending,
+                 [subjects_by_id.get(t, "") for t in pending], Jsonb(args_to_dict(args)),
                  hash_nonce(nonce), fired_at, now, now),
             )  # fmt: skip
             if action is not None:

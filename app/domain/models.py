@@ -394,6 +394,8 @@ class Run:
     created_at: datetime
     updated_at: datetime
     session_url: str | None = None
+    thread_subjects: tuple[str, ...] = ()
+    """Each email's subject when the run started, same order as ``thread_ids`` (``""`` when unknown)."""
     skill: str | None = None
     question: str | None = None
     postings: tuple[Posting, ...] | None = None
