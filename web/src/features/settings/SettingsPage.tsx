@@ -1,5 +1,5 @@
 import { Minus, Plus } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useSession, usePipelineSteps, useSettings, useStatus, useLabels } from "@/api/hooks";
 import type { Status } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,9 @@ import { mergeOrder } from "./reorder";
 import { SortableList } from "./SortableList";
 import { LabelNamePicker } from "./LabelNamePicker";
 import { StringListEditor } from "./StringListEditor";
+
+const MIN_FIRES_PER_HOUR = 1;
+const MAX_FIRES_PER_HOUR = 10000;
 
 /** Settings: how sections are ordered, which labels are not groups, action order, labels and connections. */
 export function SettingsPage() {
@@ -41,6 +44,13 @@ export function SettingsPage() {
         intro="The first N of Move to group, Label, Archive, then your actions. Anything cut is in the row's ellipsis menu, which is always there."
       >
         <RowButtons />
+      </Card>
+      <Card
+        id="fire-cap-heading"
+        title="Claude runs per hour"
+        intro="How many AI skill runs Winnowbox may start per hour; requests over the limit are refused."
+      >
+        <FireCap />
       </Card>
       <Card id="action-order-heading" title="Action order">
         <ActionOrder />
@@ -126,6 +136,41 @@ function RowButtons() {
               onClick={() => set(saved.row_buttons + 1)}
             />
             <span className="text-sm text-muted">of {MAX_ROW_BUTTONS} at most. On a narrow phone, fewer may fit.</span>
+          </div>
+        );
+      }}
+    </Gate>
+  );
+}
+
+/** The hourly cap on AI skill runs, 1 to 10000. Saved with the button, so a half-typed number never counts. */
+function FireCap() {
+  const settings = useSettings();
+  const update = useUpdateSettings();
+  const inputId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Gate query={settings} what="the settings" rows={1}>
+      {(saved) => {
+        const text = draft ?? String(saved.runner_max_fires_per_hour);
+        const n = Number(text);
+        const valid = /^\d+$/.test(text) && n >= MIN_FIRES_PER_HOUR && n <= MAX_FIRES_PER_HOUR;
+        const save = () => void update.mutateAsync({ runner_max_fires_per_hour: n }).then(() => setDraft(null)).catch(() => undefined);
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor={inputId} className="text-sm text-text">Runs per hour</label>
+            <input
+              id={inputId}
+              inputMode="numeric"
+              value={text}
+              aria-invalid={!valid}
+              onChange={(e) => setDraft(e.target.value)}
+              className="h-9 w-24 rounded-md border border-border bg-surface px-2 text-center tabular-nums text-text"
+            />
+            <Button disabled={update.isPending || !valid || text === String(saved.runner_max_fires_per_hour)} onClick={save}>
+              Save
+            </Button>
+            <span className="text-sm text-muted">{valid ? `A whole number from ${MIN_FIRES_PER_HOUR} to ${MAX_FIRES_PER_HOUR}.` : `Enter a whole number from ${MIN_FIRES_PER_HOUR} to ${MAX_FIRES_PER_HOUR}.`}</span>
           </div>
         );
       }}

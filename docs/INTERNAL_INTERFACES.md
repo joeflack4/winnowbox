@@ -52,7 +52,7 @@ class Config(BaseSettings):          # pydantic-settings; env names below
     public_base_url: str                           # PUBLIC_BASE_URL, used to build callback_url
     inbox_max_threads: int = 300                   # INBOX_MAX_THREADS
     run_timeout_minutes: int = 20                  # RUN_TIMEOUT_MINUTES
-    runner_max_fires_per_hour: int = 20            # RUNNER_MAX_FIRES_PER_HOUR
+    runner_max_fires_per_hour: int = 600           # RUNNER_MAX_FIRES_PER_HOUR (fallback; the Settings value wins)
     test_hooks: bool = False                       # TEST_HOOKS=1
     # secrets (core, gmail, claude) arrive as parsed JSON from env or files; never printed
 def load_config(env: Mapping[str, str] | None = None) -> Config      # raises on the mode rules of guide section 6

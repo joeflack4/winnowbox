@@ -24,7 +24,7 @@ from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
-from app.core.stores import get_classification_rules, list_actions, list_pipeline_steps
+from app.core.stores import get_classification_rules, get_fire_cap, list_actions, list_pipeline_steps
 from app.domain.actions import is_action_allowed, resolve_actions
 from app.domain.classify import classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
@@ -329,7 +329,7 @@ async def precheck_fire_cap(conn: Any, config: Config, now: datetime) -> None:
     )
     row = await cur.fetchone()
     await conn.commit()
-    if int(row["n"]) + 1 > config.runner_max_fires_per_hour:
+    if int(row["n"]) + 1 > await get_fire_cap(conn, config):
         oldest = row["oldest"]
         wait = 60 if oldest is None else max(1, int((oldest + timedelta(hours=1) - now).total_seconds()) + 1)
         raise ApiError(

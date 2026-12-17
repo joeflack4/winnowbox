@@ -18,10 +18,13 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.api.schemas import ActionInput, ActionPatch, ClassificationInput, PipelineStep, SkillInfo
+from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.seed import FORCED_HANDLERS
 from app.domain.models import (
+    MAX_FIRES_PER_HOUR,
     MAX_ROW_BUTTONS,
+    MIN_FIRES_PER_HOUR,
     MIN_ROW_BUTTONS,
     ActionDef,
     Category,
@@ -35,6 +38,7 @@ __all__ = [
     "delete_action",
     "get_action",
     "get_classification_rules",
+    "get_fire_cap",
     "get_grouping_settings",
     "list_actions",
     "list_pipeline_steps",
@@ -64,6 +68,16 @@ def _row_buttons(value: Any, default: int) -> int:
     return default
 
 
+async def get_fire_cap(conn: AsyncConnection[Any], config: Config) -> int:
+    """Claude runs allowed per hour: the owner's saved setting, else ``RUNNER_MAX_FIRES_PER_HOUR`` (default 600)."""
+    cur = await conn.execute("select value from settings where key = 'runner_max_fires_per_hour'")
+    row = await cur.fetchone()
+    value = row["value"] if row else None
+    if isinstance(value, int) and not isinstance(value, bool) and MIN_FIRES_PER_HOUR <= value <= MAX_FIRES_PER_HOUR:
+        return value
+    return config.runner_max_fires_per_hour
+
+
 async def get_grouping_settings(conn: AsyncConnection[Any]) -> GroupingSettings:
     """The grouping settings; a missing key falls back to the seeded default."""
     cur = await conn.execute("select key, value from settings where key = any(%s)", (list(_SETTING_KEYS),))
@@ -85,6 +99,7 @@ async def update_grouping_settings(
     non_group_prefixes: Sequence[str] | None = None,
     non_group_names: Sequence[str] | None = None,
     row_buttons: int | None = None,
+    runner_max_fires_per_hour: int | None = None,
 ) -> GroupingSettings:
     """Replace whichever lists are given (duplicates dropped, order kept); ``ai_prefix`` is not editable.
 
@@ -100,6 +115,21 @@ async def update_grouping_settings(
             "insert into settings (key, value) values ('row_buttons', %s) "
             "on conflict (key) do update set value = excluded.value, updated_at = now()",
             (Jsonb(row_buttons),),
+        )
+    if runner_max_fires_per_hour is not None:
+        if (
+            isinstance(runner_max_fires_per_hour, bool)
+            or not MIN_FIRES_PER_HOUR <= runner_max_fires_per_hour <= MAX_FIRES_PER_HOUR
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Claude runs per hour: a whole number from {MIN_FIRES_PER_HOUR} to {MAX_FIRES_PER_HOUR}",
+            )
+        await conn.execute(
+            "insert into settings (key, value) values ('runner_max_fires_per_hour', %s) "
+            "on conflict (key) do update set value = excluded.value, updated_at = now()",
+            (Jsonb(runner_max_fires_per_hour),),
         )
     for key, value in (
         ("label_order", label_order),

@@ -114,6 +114,7 @@ gh variable set RUNNER_DELIVERY --body callback
 | `DEPLOY` | `true` | Turns deploys on. Anything else, or unset, tests only |
 | `GMAIL_MODE` | `demo`, `real` | `demo` is a fake mailbox of made-up emails |
 | `RUNNER_MODE` | `demo`, `disabled`, `routine`, `local` | `demo` returns canned results; `disabled` turns skill actions off |
+| `RUNNER_MAX_FIRES_PER_HOUR` | whole number, 1 to 10000 | Optional. Only the fallback for how many AI skill runs may start per hour (default 600). The **Claude runs per hour** setting on the Settings page overrides it, so you rarely need this |
 | `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
 
 Before the first deploy, check that the planned address is free, so that no other service is replaced. The service is called `winnowbox`, and its address is `https://winnowbox-PROJECTNUMBER.REGION.run.app`. Request it and expect a 404:

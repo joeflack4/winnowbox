@@ -24,7 +24,9 @@ from app.runner.base import ClassifyItem, JobSpec, Posting, RunKind
 __all__ = [
     "AI_PREFIX",
     "DEFAULT_ROW_BUTTONS",
+    "MAX_FIRES_PER_HOUR",
     "MAX_ROW_BUTTONS",
+    "MIN_FIRES_PER_HOUR",
     "MIN_ROW_BUTTONS",
     "ActionDef",
     "ActionHandler",
@@ -69,6 +71,10 @@ AI_PREFIX = "?"
 DEFAULT_ROW_BUTTONS = 5
 MIN_ROW_BUTTONS = 1
 MAX_ROW_BUTTONS = 10
+
+#: Limits of the "Claude runs per hour" setting (its default, 600, is ``Config.runner_max_fires_per_hour``).
+MIN_FIRES_PER_HOUR = 1
+MAX_FIRES_PER_HOUR = 10000
 
 SectionKind = Literal["uncategorized", "base", "ai"]
 OrganizeStage = Literal["run", "copy"]

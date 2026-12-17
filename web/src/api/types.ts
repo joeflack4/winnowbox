@@ -1178,6 +1178,8 @@ export type components = {
             ai_prefix: string;
             /** @description Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5. */
             row_buttons: number;
+            /** @description How many AI skill runs Winnowbox may start per hour; requests over the limit are refused with 429. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value). */
+            runner_max_fires_per_hour: number;
         };
         SettingsPatch: {
             label_order?: string[];
@@ -1185,6 +1187,8 @@ export type components = {
             non_group_names?: string[];
             /** @description Whole number from 1 to 10. */
             row_buttons?: number;
+            /** @description Whole number from 1 to 10000. */
+            runner_max_fires_per_hour?: number;
         };
         Category: {
             /** @description A base label name, no AI prefix. */

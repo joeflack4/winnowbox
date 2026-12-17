@@ -413,10 +413,12 @@ async def test_fire_limit_answers_429_with_retry_after(make_wb: WbFactory) -> No
         runner_mode="routine",
         env={
             "WINNOWBOX_CLAUDE": '{"fire_url": "https://routine.example.com/fire", "fire_token": "t"}',
-            "RUNNER_MAX_FIRES_PER_HOUR": "1",
         },
     )
     rec = install_recorder(wb, name="routine", state="connected")
+    assert (
+        await wb.send("PATCH", "/api/settings", {"runner_max_fires_per_hour": 1})
+    ).status_code == 200  # the saved cap, not the env
     assert (await run_action(wb, "classify-emails", [T["uncategorized_plain"]], "uncategorized")).status_code == 202
     r = await run_action(wb, "classify-emails", [T["no_subject"] if False else T["quoted_history"]], "uncategorized")
     assert error_code(r) == (429, "fire_limit") and int(r.headers["retry-after"]) > 0

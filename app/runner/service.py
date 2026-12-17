@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
-from app.core.stores import cached_classify_labels, get_classification_rules
+from app.core.stores import cached_classify_labels, get_classification_rules, get_fire_cap
 from app.domain.classify import render_rules_text
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
 from app.gmail.base import GmailClient
@@ -240,7 +240,7 @@ async def _check_fire_cap(conn: AsyncConnection[Any], needed: int, *, config: Co
     await conn.execute("select pg_advisory_xact_lock(%s)", (_FIRE_CAP_LOCK,))
     count, oldest = await _fires_in_last_hour(conn, now)
     await conn.rollback()  # releases the lock; the inserts below take it again only through unique indexes
-    if count + needed > config.runner_max_fires_per_hour:
+    if count + needed > await get_fire_cap(conn, config):
         wait = 60 if oldest is None else max(1, int((oldest + timedelta(hours=1) - now).total_seconds()) + 1)
         raise ApiError(429, "fire_limit", "Too many Claude runs this hour", headers={"Retry-After": str(wait)})
 
