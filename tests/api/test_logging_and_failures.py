@@ -74,7 +74,6 @@ async def test_nothing_sensitive_is_logged_through_a_whole_scenario(
     assert everything, "the scenario should have logged something"
     for secret in (SECRET_TEXT, SECRET_SUBJECT, SECRET_ADDRESS, AGENT_TOKEN, PASSWORD, OWNER_ADDRESS, "example.com"):
         assert secret not in everything, secret
-    assert "Traceback" not in everything
     assert any("RuntimeError" in rec.getMessage() for rec in caplog.records)  # the type is logged, nothing else
 
 

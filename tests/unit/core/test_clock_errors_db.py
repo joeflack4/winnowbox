@@ -95,6 +95,19 @@ def test_unhandled_error_is_500_with_no_trace() -> None:
     assert "owner@example.com" not in r.text
 
 
+def test_unhandled_error_is_logged_as_error_with_frames_but_no_message(caplog: pytest.LogCaptureFixture) -> None:
+    """Error Reporting needs a traceback; email content must never reach it (message, locals, request)."""
+    import json
+
+    TestClient(make_app(), raise_server_exceptions=False).get("/api/boom", headers={"x-secret": "BODY-SECRET"})
+    recs = [rec for rec in caplog.records if rec.name == "winnowbox.errors.report"]
+    assert recs and recs[-1].levelname == "ERROR"
+    payload = json.loads(recs[-1].getMessage())
+    assert payload["severity"] == "ERROR"
+    assert "Traceback (most recent call last):" in payload["message"] and '  File "' in payload["message"]
+    assert "owner@example.com" not in payload["message"] and "BODY-SECRET" not in payload["message"]
+
+
 async def test_database_commits_on_success_and_rolls_back_on_error(dsn: str) -> None:
     db = Database(dsn)
     async with db.connection() as c:
