@@ -893,6 +893,13 @@ export type components = {
             company?: string | null;
             url: string;
         };
+        /** @description A posting as an agent reports it. `url` may be missing, null, empty or `link in email`; extra keys are ignored. */
+        AgentPosting: {
+            number?: number | null;
+            title: string;
+            company?: string | null;
+            url?: string | null;
+        };
         ThreadMessage: {
             id: string;
             from: string;
@@ -1212,7 +1219,7 @@ export type components = {
             output_text: string;
         };
         PostingsResult: {
-            postings: components["schemas"]["Posting"][];
+            postings: components["schemas"]["AgentPosting"][];
         };
         SkillsResultItem: {
             name: string;
@@ -1233,7 +1240,7 @@ export type components = {
             /** @description By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none. */
             result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"]) | null;
             question?: string | null;
-            postings?: components["schemas"]["Posting"][] | null;
+            postings?: components["schemas"]["AgentPosting"][] | null;
             /** @description A short reason for `failed`. Never email text. */
             message?: string | null;
         };
@@ -1300,7 +1307,7 @@ export type components = {
             status: components["schemas"]["AgentStatus"];
             result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"]) | null;
             question?: string | null;
-            postings?: components["schemas"]["Posting"][] | null;
+            postings?: components["schemas"]["AgentPosting"][] | null;
         };
         ClockRequest: {
             /** Format: date-time */

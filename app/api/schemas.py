@@ -616,7 +616,7 @@ class RunnerCompleteRequest(StrictModel):
     status: AgentStatus = "completed"
     result: AgentResult | None = None
     question: str | None = None
-    postings: list[Posting] | None = None
+    postings: list[AgentPosting] | None = None
 
 
 class ClockRequest(StrictModel):
