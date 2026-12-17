@@ -207,7 +207,15 @@ security delete-generic-password -s winnowbox-agent-token
 .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
 ```
 
-## 12. Remove everything
+## 12. Error alerts and the error log
+
+The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.
+
+- Put `alert_email = "you@example.com"` in your private `winnowbox.tfvars` (never in the repository) and apply as in step 4. It adds the Error Reporting and Monitoring APIs, an email notification channel "Winnowbox error alerts (email)" and an alert policy "Winnowbox: error in logs". The policy fires on any log entry of severity ERROR or worse from the `winnowbox` service, sends at most one email per 30 minutes, and closes itself after a day. Leave `alert_email` empty to skip the alert.
+- Look at the errors: [jf4.dev/winnowbox-logs](https://jf4.dev/winnowbox-logs) opens Error Reporting for the service. For raw logs, use Logs Explorer with `resource.type="cloud_run_revision" resource.labels.service_name="winnowbox" severity>=ERROR`.
+- Test the alert without touching the app (this sends one email): `gcloud logging write winnowbox-test-error --project YOUR_PROJECT --severity ERROR --payload-type json --monitored-resource-type cloud_run_revision --monitored-resource-labels service_name=winnowbox,revision_name=test,location=YOUR_REGION '{"severity":"ERROR","message":"TEST: winnowbox error alert check\nTraceback (most recent call last):\n  File \"/app/x.py\", line 1, in f\nRuntimeError","serviceContext":{"service":"winnowbox"}}'`
+
+## 13. Remove everything
 
 1. Delete the Cloud Run service: `gcloud run services delete winnowbox --region YOUR_REGION --project YOUR_PROJECT`.
 2. Run `terraform -chdir=terraform destroy -var-file=winnowbox.tfvars`. It removes only what it created, including the three secrets and their stored values. With `create_deployer = false`, the shared deploy accounts and pool stay as they were.

@@ -72,3 +72,9 @@ variable "enable_apis" {
   type        = bool
   default     = true
 }
+
+variable "alert_email" {
+  description = "Where error alerts are emailed. Put it only in your private tfvars (never in the repo). Empty: no alert is created."
+  type        = string
+  default     = ""
+}
