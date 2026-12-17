@@ -36,7 +36,7 @@ def test_defaults_and_core_secret() -> None:
     assert c.database_url == CORE["database_url"]
     assert c.core.session_key == CORE["session_key"]
     assert c.gmail_secrets is None and c.claude_secrets is None
-    assert (c.inbox_max_threads, c.run_timeout_minutes, c.runner_max_fires_per_hour) == (300, 20, 20)
+    assert (c.inbox_max_threads, c.run_timeout_minutes, c.runner_max_fires_per_hour) == (300, 20, 600)
     assert c.test_hooks is False
     assert c.public_base_url == "http://localhost:8000"
 

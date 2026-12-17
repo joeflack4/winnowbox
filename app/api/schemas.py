@@ -480,6 +480,7 @@ class Settings(Model):
     non_group_names: list[str]
     ai_prefix: str
     row_buttons: int
+    runner_max_fires_per_hour: int
 
 
 _Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
@@ -490,6 +491,7 @@ class SettingsPatch(StrictModel):
     non_group_prefixes: Annotated[list[_Name100], Field(max_length=100)] | None = None
     non_group_names: Annotated[list[_Name100], Field(max_length=500)] | None = None
     row_buttons: Annotated[int, Field(ge=1, le=10, strict=True)] | None = None
+    runner_max_fires_per_hour: Annotated[int, Field(ge=1, le=10000, strict=True)] | None = None
 
 
 class Category(StrictModel):

@@ -1670,13 +1670,14 @@ components:
 
     Settings:
       type: object
-      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons]
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour]
       properties:
         label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
         non_group_prefixes: {type: array, items: {type: string}}
         non_group_names: {type: array, items: {type: string}}
         ai_prefix: {type: string}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5.'}
+        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; requests over the limit are refused with 429. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
     SettingsPatch:
       type: object
       additionalProperties: false
@@ -1685,6 +1686,7 @@ components:
         non_group_prefixes: {type: array, maxItems: 100, items: {type: string, minLength: 1, maxLength: 100}}
         non_group_names: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 100}}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Whole number from 1 to 10.'}
+        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'Whole number from 1 to 10000.'}
     Category:
       type: object
       required: [label, description, keywords, examples]

@@ -148,7 +148,7 @@ export const handlers: RequestHandler[] = [
   http.get("/api/pipeline-steps", () => HttpResponse.json(pipelineSteps())),
   http.get("/api/skills", () => HttpResponse.json({ skills: [], refreshed_at: null })),
   http.get("/api/settings", () =>
-    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5 }),
+    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600 }),
   ),
   http.get("/api/classification", () =>
     HttpResponse.json({

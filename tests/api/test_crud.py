@@ -182,6 +182,20 @@ async def test_buttons_on_each_row_setting_is_seeded_saved_and_checked(wb: Wb) -
     assert (await wb.get("/api/settings")).json()["row_buttons"] == 10  # the refused values changed nothing
 
 
+async def test_runs_per_hour_setting_defaults_to_600_is_saved_and_checked(wb: Wb) -> None:
+    assert (await wb.get("/api/settings")).json()["runner_max_fires_per_hour"] == 600
+    for value in (1, 20, 10000):
+        r = await wb.send("PATCH", "/api/settings", {"runner_max_fires_per_hour": value})
+        assert r.status_code == 200 and r.json()["runner_max_fires_per_hour"] == value
+        assert (await wb.get("/api/settings")).json()["runner_max_fires_per_hour"] == value
+    for bad in (0, 10001, -1, 5.5, "5", True, [5]):
+        r = await wb.send("PATCH", "/api/settings", {"runner_max_fires_per_hour": bad})
+        assert code(r) == (422, "validation_error"), bad
+    assert (await wb.get("/api/settings")).json()[
+        "runner_max_fires_per_hour"
+    ] == 10000  # refused values changed nothing
+
+
 async def test_classification_version_preview_send_and_mark_synced(wb: Wb) -> None:
     first = (await wb.get("/api/classification")).json()
     assert first["version"] == 1 and "Categories" in first["preview"]

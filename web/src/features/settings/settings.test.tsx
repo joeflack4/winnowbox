@@ -196,6 +196,20 @@ describe("action order", () => {
     expect(within(draft as HTMLElement).getByText("Draft")).toBeInTheDocument();
   });
 
+  it("saves Claude runs per hour from the field, and refuses a number outside 1 to 10000", async () => {
+    const user = userEvent.setup();
+    renderWithApp(<SettingsPage />);
+    const field = await screen.findByLabelText("Runs per hour");
+    expect(field).toHaveValue("600");
+    await user.clear(field);
+    await user.type(field, "0");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.clear(field);
+    await user.type(field, "900");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.settings.runner_max_fires_per_hour).toBe(900));
+  });
+
   it("follows the Buttons on each row setting: 3 or fewer marks none, 10 marks every published one", async () => {
     const user = userEvent.setup();
     renderWithApp(<SettingsPage />);

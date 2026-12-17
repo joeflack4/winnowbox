@@ -25,7 +25,8 @@ Name                   Meaning
 ``GMAIL_MODE``         ``demo`` (default) or ``real``.
 ``RUNNER_MODE``        ``demo`` (default), ``disabled``, ``routine`` or ``local``.
 ``RUNNER_DELIVERY``    ``callback`` (default) or ``connector``.
-``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``, ``RUNNER_MAX_FIRES_PER_HOUR``  integers.
+``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``  integers.
+``RUNNER_MAX_FIRES_PER_HOUR``  integer, 1 to 10000, default 600. Only the fallback: the owner's Settings page value wins.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -122,7 +123,7 @@ class Config(BaseSettings):
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL
     inbox_max_threads: int = Field(default=300, ge=1, le=5000)
     run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
-    runner_max_fires_per_hour: int = Field(default=20, ge=1, le=1000)
+    runner_max_fires_per_hour: int = Field(default=600, ge=1, le=10000)
     test_hooks: bool = False
     core: CoreSecrets = Field(default_factory=CoreSecrets, repr=False)
     gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
