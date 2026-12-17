@@ -93,7 +93,9 @@ def run_view(run: Run) -> s.Run:
         kind=run.kind,
         status=run.status,
         thread_ids=list(run.thread_ids),
-        thread_subjects=[subject or None for subject in run.thread_subjects] if run.thread_subjects else [None] * len(run.thread_ids),
+        thread_subjects=[subject or None for subject in run.thread_subjects]
+        if run.thread_subjects
+        else [None] * len(run.thread_ids),
         session_url=run.session_url,
         skill=run.skill,
         question=run.question,

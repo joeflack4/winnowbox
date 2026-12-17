@@ -32,7 +32,12 @@ async def snapshot(conn: Conn) -> dict[str, list[dict[str, Any]]]:
 async def test_migrations_apply_once(fresh_db: str) -> None:
     c = await connect(fresh_db)
     try:
-        assert await migrate(c) == ["0001_init.sql", "0002_thread_counterpart.sql", "0003_fixed_row_buttons.sql", "0004_run_thread_subjects.sql"]
+        assert await migrate(c) == [
+            "0001_init.sql",
+            "0002_thread_counterpart.sql",
+            "0003_fixed_row_buttons.sql",
+            "0004_run_thread_subjects.sql",
+        ]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
         assert [r["name"] for r in await cur.fetchall()] == [
