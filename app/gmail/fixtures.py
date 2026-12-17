@@ -352,7 +352,7 @@ def fixture_threads() -> list[GmailThread]:
             [
                 (
                     "office@example.com",
-                    "Your permit renewal form is attached. Fill it in and return it to the front office by the end of the month.",
+                    "Your permit renewal form is attached. The fee is 60 USD: fill it in and return it with payment to the front office by the end of the month.",
                     False,
                 ),
                 (OWNER_ADDRESS, "done.", True),
@@ -382,7 +382,7 @@ def fixture_threads() -> list[GmailThread]:
             "Confirming the venue",
             (),
             [
-                ("dan@example.com", "Please confirm the venue for the team dinner by Friday.", False),
+                ("dan@example.com", "Please confirm the venue for the Alpha project kickoff dinner by Friday.", False),
                 (OWNER_ADDRESS, "", True),
             ],
         )

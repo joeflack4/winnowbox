@@ -62,7 +62,7 @@ describe("the form", () => {
     expect(within(news).getByLabelText("Keywords (separate with commas)")).toHaveValue("digest, weekly");
     expect(within(news).getByLabelText("Examples (one per line)")).toHaveValue("Weekly digest: tooling");
     expect(within(categories).getByRole("group", { name: "job-hunt" }).querySelector("textarea")).toHaveValue("");
-    expect(screen.getByRole("switch", { name: "Archive when my last reply is only ‘done’." })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Archive when the latest message is only ‘done’." })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Allow the classifier to suggest a label that does not exist yet." })).not.toBeChecked();
   });
 

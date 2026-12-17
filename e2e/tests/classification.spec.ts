@@ -18,7 +18,7 @@ test("a fresh page shows version 1, nothing to save, and a preview with no categ
   await expect(save(page)).toBeDisabled();
   await expect(discard(page)).toBeDisabled();
   await expect(preview(page)).toContainText("Categories: (none defined)");
-  await expect(page.getByRole("switch", { name: /Archive when my last reply is only/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Archive when the latest message is only/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: /Allow the classifier to suggest a label/ })).not.toBeChecked();
 });
 
@@ -65,12 +65,12 @@ test("each save that changes something raises the version again", async ({ page 
 });
 
 test("the two switches are saved with the rules", async ({ page }) => {
-  await page.getByRole("switch", { name: /Archive when my last reply is only/ }).click();
+  await page.getByRole("switch", { name: /Archive when the latest message is only/ }).click();
   await page.getByRole("switch", { name: /Allow the classifier to suggest a label/ }).click();
   await save(page).click();
   await expect(toasts(page)).toContainText("Rules saved as version 2");
   await page.reload();
-  await expect(page.getByRole("switch", { name: /Archive when my last reply is only/ })).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: /Archive when the latest message is only/ })).not.toBeChecked();
   await expect(page.getByRole("switch", { name: /Allow the classifier to suggest a label/ })).toBeChecked();
 });
 

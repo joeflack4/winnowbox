@@ -120,6 +120,8 @@ def _row_to_header(row: dict[str, Any]) -> ThreadHeader:
         last_from_owner=row["last_from_owner"],
         history_id=row["history_id"],
         marker=row["marker"],
+        counterpart=row.get("counterpart"),
+        sender_kind=row.get("sender_kind"),
     )
 
 
@@ -129,7 +131,8 @@ async def read_snapshot(conn: Conn, gmail: GmailClient | None, *, mode: Mode, no
         if gmail is None:
             raise ValueError("demo mode needs the fake mailbox")
         labels = await gmail.list_labels()
-        headers = [await _read_header(gmail, tid) for tid in await gmail.list_inbox_thread_ids(DEFAULT_LIMIT)]
+        owner = await mailbox_address(gmail)
+        headers = [await _read_header(gmail, tid, owner) for tid in await gmail.list_inbox_thread_ids(DEFAULT_LIMIT)]
         return InboxSnapshot(
             labels=tuple(labels),
             headers=tuple(h for h in headers if h is not None),
@@ -152,22 +155,23 @@ async def read_snapshot(conn: Conn, gmail: GmailClient | None, *, mode: Mode, no
     )
 
 
-async def _read_header(gmail: GmailClient, thread_id: str) -> ThreadHeader | None:
+async def _read_header(gmail: GmailClient, thread_id: str, owner: str | None = None) -> ThreadHeader | None:
     try:
         thread = await gmail.get_thread(thread_id, full=False)
-        return header_from_thread(thread, marker=organized_marker(thread))
+        return header_from_thread(thread, marker=organized_marker(thread), owner_address=owner)
     except GmailNotFound:
         return None
 
 
 _UPSERT = """
-insert into threads_cache (id, subject, sender, last_date, last_message_id, last_from_owner, label_ids, history_id, marker)
+insert into threads_cache (id, subject, sender, last_date, last_message_id, last_from_owner, label_ids, history_id, marker,
+                           counterpart, sender_kind)
 values (%(id)s, %(subject)s, %(sender)s, %(last_date)s, %(last_message_id)s, %(last_from_owner)s,
-        %(label_ids)s::text[], %(history_id)s, %(marker)s)
+        %(label_ids)s::text[], %(history_id)s, %(marker)s, %(counterpart)s, %(sender_kind)s)
 on conflict (id) do update set
   subject = excluded.subject, sender = excluded.sender, last_date = excluded.last_date,
   last_from_owner = excluded.last_from_owner, label_ids = excluded.label_ids,
-  history_id = excluded.history_id,
+  history_id = excluded.history_id, counterpart = excluded.counterpart, sender_kind = excluded.sender_kind,
   marker = case
     when %(known)s then excluded.marker
     when threads_cache.last_message_id = excluded.last_message_id then threads_cache.marker end,
@@ -182,10 +186,10 @@ returning marker
 while the newest message is unchanged."""
 
 
-async def _cache_thread(conn: Conn, thread: GmailThread) -> ThreadHeader:
+async def _cache_thread(conn: Conn, thread: GmailThread, owner: str | None = None) -> ThreadHeader:
     """Store the thread's header if it is in the inbox, else drop it from the cache. Does not commit."""
     known = bool(thread.last_message.snippet)
-    header = header_from_thread(thread, marker=organized_marker(thread))
+    header = header_from_thread(thread, marker=organized_marker(thread), owner_address=owner)
     if INBOX in header.label_ids:
         cur = await conn.execute(
             _UPSERT,
@@ -199,6 +203,8 @@ async def _cache_thread(conn: Conn, thread: GmailThread) -> ThreadHeader:
                 "label_ids": sorted(header.label_ids),
                 "history_id": header.history_id,
                 "marker": header.marker,
+                "counterpart": header.counterpart,
+                "sender_kind": header.sender_kind,
                 "known": known,
             },
         )
@@ -215,11 +221,16 @@ async def _drop(conn: Conn, thread_ids: Sequence[str]) -> None:
         await conn.execute("delete from threads_cache where id = any(%s::text[])", (list(thread_ids),))
 
 
-async def write_through(conn: Conn, thread: GmailThread, *, mode: Mode, now: datetime) -> ThreadHeader:
-    """Cache the thread Gmail returned from a write. Commits. Never calls Gmail."""
+async def write_through(
+    conn: Conn, thread: GmailThread, *, mode: Mode, now: datetime, owner_address: str | None = None
+) -> ThreadHeader:
+    """Cache the thread Gmail returned from a write. Commits. Never calls Gmail.
+
+    ``owner_address`` is the mailbox address (optional: the ``From`` of the thread's ``SENT`` messages is used too).
+    """
     if mode == "demo":
-        return header_from_thread(thread, marker=organized_marker(thread))
-    header = await _cache_thread(conn, thread)
+        return header_from_thread(thread, marker=organized_marker(thread), owner_address=owner_address)
+    header = await _cache_thread(conn, thread, owner_address)
     await conn.commit()
     return header
 
@@ -232,6 +243,7 @@ async def refresh_threads(
     A thread Gmail no longer has is dropped from the cache. Other Gmail errors propagate.
     """
     sem = asyncio.Semaphore(BATCH_SIZE)
+    owner = await mailbox_address(gmail)
 
     async def read(thread_id: str) -> GmailThread | None:
         async with sem:
@@ -248,9 +260,9 @@ async def refresh_threads(
                 await _drop(conn, [thread_id])
             continue
         header = (
-            header_from_thread(thread, marker=organized_marker(thread))
+            header_from_thread(thread, marker=organized_marker(thread), owner_address=owner)
             if mode == "demo"
-            else await _cache_thread(conn, thread)
+            else await _cache_thread(conn, thread, owner)
         )
         if INBOX in header.label_ids:
             result.append(header)
@@ -455,6 +467,7 @@ async def _process(
 ) -> dict[str, Any]:
     """Fetch pending threads in batches until the budget is used. Commits after each batch."""
     pending: list[str] = list(state["pending_thread_ids"])
+    owner = await mailbox_address(gmail)
     done = int(state["done"])
     failure: BaseException | None = None
     while pending and monotonic() < deadline and failure is None:
@@ -469,7 +482,7 @@ async def _process(
                 retry.append(thread_id)
                 failure = failure or result
             else:
-                await _cache_thread(conn, result)
+                await _cache_thread(conn, result, owner)
                 done += 1
         pending = [*retry, *pending]
         await conn.execute("update sync_state set pending_thread_ids = %s::text[], done = %s where id", (pending, done))

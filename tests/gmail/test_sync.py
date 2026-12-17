@@ -494,3 +494,73 @@ def test_make_gmail_client_modes() -> None:
         )
         is None
     )
+
+
+# ---------------------------------------------------------------- who a row shows (issue 15)
+
+
+async def test_sync_stores_the_other_person_for_threads_the_owner_answered(db: Conn, fake: FakeGmail) -> None:
+    await run_to_end(db, fake, full=True)
+    cur = await db.execute("select id, sender_kind, counterpart from threads_cache where last_from_owner order by id")
+    rows = {r["id"]: r for r in await cur.fetchall()}
+    done = rows[THREAD_IDS["done"]]
+    assert done["sender_kind"] == "you_and" and "ben@example.com" in done["counterpart"]
+    cur = await db.execute(
+        "select count(*) as n from threads_cache where not last_from_owner and sender_kind is not null"
+    )
+    assert (await cur.fetchone()) == {"n": 0}
+    snapshot = await read_snapshot(db, None, mode="real", now=NOW)
+    header = next(h for h in snapshot.headers if h.id == THREAD_IDS["done"])
+    assert header.sender_kind == "you_and" and "ben@example.com" in (header.counterpart or "")
+
+
+async def test_a_row_cached_before_the_migration_reads_as_you_until_the_next_sync_refreshes_it(
+    db: Conn, fake: FakeGmail
+) -> None:
+    await run_to_end(db, fake, full=True)
+    tid = THREAD_IDS["done"]
+    # what a 0001-era row looks like: both new columns null (and a full sync waiting)
+    await db.execute("update threads_cache set sender_kind = null, counterpart = null where id = %s", (tid,))
+    await db.commit()
+    header = next(h for h in (await read_snapshot(db, None, mode="real", now=NOW)).headers if h.id == tid)
+    assert header.last_from_owner and header.sender_kind is None and header.counterpart is None
+    await run_to_end(db, fake, full=True)
+    cur = await db.execute("select sender_kind from threads_cache where id = %s", (tid,))
+    assert (await cur.fetchone()) == {"sender_kind": "you_and"}
+
+
+async def test_migration_0002_keeps_rows_and_queues_a_full_sync(fresh_db: str, tmp_path: Any) -> None:
+    import shutil
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from app.core.migrate import MIGRATIONS_DIR, migrate
+
+    only_first = tmp_path / "m"
+    only_first.mkdir()
+    shutil.copy(MIGRATIONS_DIR / "0001_init.sql", only_first)
+    conn = await psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row)
+    try:
+        await migrate(conn, directory=only_first)
+        await conn.execute(
+            "insert into threads_cache (id, subject, sender, last_date, last_message_id, last_from_owner, label_ids, history_id)"
+            " values ('a', 's', 'Me <me@example.com>', now(), 'm1', true, '{INBOX}', '5'),"
+            "        ('b', 's', 'Cara <c@example.com>', now(), 'm2', false, '{INBOX}', '6')"
+        )
+        await conn.execute("update sync_state set history_id = '99', complete = true")
+        await conn.commit()
+        assert await migrate(conn) == ["0002_thread_counterpart.sql"]
+        cur = await conn.execute(
+            "select id, sender, last_from_owner, sender_kind, counterpart from threads_cache order by id"
+        )
+        rows = await cur.fetchall()
+        assert [(r["id"], r["sender"], r["last_from_owner"]) for r in rows] == [
+            ("a", "Me <me@example.com>", True),
+            ("b", "Cara <c@example.com>", False),
+        ]
+        assert all(r["sender_kind"] is None and r["counterpart"] is None for r in rows)
+        cur = await conn.execute("select history_id, complete from sync_state")
+        assert (await cur.fetchone()) == {"history_id": None, "complete": True}  # the next sync is a full one
+    finally:
+        await conn.close()

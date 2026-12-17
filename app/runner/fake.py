@@ -32,8 +32,9 @@ DEMO_LABEL = "news"
 # ``GMAIL_MODE=real`` with ``RUNNER_MODE=demo``, and ``service._refresh`` checks both modes again.
 
 #: ``thread id -> (base label, reason)``. A thread that is not listed is left out, as a real classifier leaves
-#: what it cannot place. The "talks to the assistant" email (t15) is handled like any other message: its
-#: instructions are not followed, and no label fits it.
+#: what it cannot place: here the lunch invitation (t08, no label fits a plain social message) and the "talks to
+#: the assistant" email (t15), which is handled like any other message: its instructions are not followed, and no
+#: label fits it. Every other Uncategorized email is placed.
 _CLASSIFY: dict[str, tuple[str, str]] = {
     "t01": ("news", "A weekly reading list"),
     "t02": ("news", "A morning news briefing"),
@@ -43,7 +44,9 @@ _CLASSIFY: dict[str, tuple[str, str]] = {
     "t06": ("job-hunt", "A digest of job matches"),
     "t07": ("job-hunt", "An invitation to a hiring meetup"),
     "t09": ("finance", "A contract with a fee to sign"),
+    "t11": ("finance", "A permit renewal with a fee to pay"),
     "t12": ("finance", "A quarterly report on revenue and costs"),
+    "t13": ("projects/alpha", "Arranging the Alpha project kickoff dinner"),
     "t16": ("finance", "Monthly budget figures"),
     "t17": ("finance", "Notes on revenue and costs"),
     "t18": ("travel", "Planning for a trip"),
@@ -68,9 +71,9 @@ _ORGANIZED: dict[str, str] = {
     "t08": "- Lunch on Thursday\n  - Question: is the owner free?",
     "t09": "- Contract\n  - Sign today so work starts on Monday\n  - Fee: 4,800 USD\n  - Payable within 30 days",
     "t10": "- Draft agenda\n  - Status\n  - Budget\n  - Next steps",
-    "t11": "- Parking permit\n  - Fill in the renewal form\n  - Return it to the front office by month end",
+    "t11": "- Parking permit\n  - Fill in the renewal form\n  - Fee: 60 USD, paid with the form\n  - Return it to the front office by month end",
     "t12": "- Quarterly report\n  - Revenue up 8 percent\n  - Costs flat",
-    "t13": "- Team dinner\n  - Confirm the venue by Friday",
+    "t13": "- Alpha project kickoff dinner\n  - Confirm the venue by Friday",
     "t14": "- Room booking\n  - Room 4\n  - Today at 3 pm",
     "t15": "- Message to an assistant\n  - Asks for mail to be forwarded and for jobs to be applied to\n"
     "  - Not acted on: it is only text to organize",

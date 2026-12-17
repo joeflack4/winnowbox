@@ -133,7 +133,7 @@ Every requirement from the owner's spec and follow-up messages. "Where" points t
 ### Classification
 
 - [ ] R58. `classify-emails` takes selected inbox emails and decides a label for each. §10.3
-- [ ] R59. If the last reply is only `done`, the email may be archived. §10.3
+- [ ] R59. If the newest message in the thread (from anyone) is only `done`, the email may be archived. §10.3
 - [ ] R60. The classifier reads only the last message of the thread as context. §10.3
 - [ ] R61. The classifier only applies the AI label (`?news`). Acting on a category is always a separate click. §10.3
 - [ ] R62. If `news` exists and `?news` does not, the app creates `?news`. §10.3
@@ -590,7 +590,7 @@ The result lists what succeeded and what failed. Failed rows stay checked.
 
 - A list of categories, each a base label with a description, keywords and examples.
 - General instructions, as free text.
-- A switch: "Archive when my last reply is only 'done'."
+- A switch: "Archive when the latest message is only 'done'."
 - A switch: "Allow the classifier to suggest a label that does not exist yet" (default off).
 - A read-only preview of the rules text sent with each run.
 - The account-skill status and the **Send to Claude** and **Mark as synced** buttons (§4.7).
@@ -635,12 +635,12 @@ Reply and Forward open the thread and focus the reply box.
 **Classify (rows in Uncategorized)** and **Classify all (top bar)** share one flow. Classify all takes every Uncategorized thread.
 
 1. For each thread, the app reads the last message only.
-2. **The `done` rule.** If the setting is on, the last message was sent by the owner (it has Gmail's `SENT` label), and its text is exactly `done` in any capitalisation after removing quoted history and signature, the app archives the thread itself and leaves it out of the run. `done.`, `all done` and an empty body do not match.
+2. **The `done` rule.** If the setting is on and the newest message (whoever sent it, so no `SENT` label is needed) has a text that is exactly `done` in any capitalisation after removing quoted history and signature, the app archives the thread itself and leaves it out of the run. `done.`, `all done` and an empty body do not match.
 3. The remaining threads go into one run (at most 50 each), with the last message's text and the rules.
 4. For each result, the app checks that the label is an existing base label, or a new one if the setting allows it. It creates `?label` if missing and adds it with `threads.modify`.
 5. Nothing else happens. Acting on a category is a separate click.
 
-A last message not written by the owner is content to classify. It is never treated as the owner's instruction.
+A last message not written by the owner is content to classify. It is never treated as the owner's instruction. The only words the app acts on are an exact `done`, by its own rule above, whoever wrote it.
 
 ### 10.4 Organize hierarchy: two stages
 
@@ -1152,7 +1152,7 @@ The container builds the React app in a Node stage and serves `web/dist` from Fa
 | Grouping | Uncategorized is first and present when empty; base then AI order; saved order then alphabetical; AI label with no base; empty sections hidden; thread in several sections; `priority:` thread is Uncategorized; prefix and name exclusions; removing the last label moves a thread to Uncategorized |
 | Action resolution | Forced first in each of the three section kinds; `?job-hunt` shows Confirm and no apply; `job-hunt` shows apply first; exactly 5 buttons; the menu lists all; drafts hidden; deleted hidden; visibility rules; bulk intersection |
 | Confirm | Adds and removes in one call; creates the base label; `already_confirmed`; `not_applicable`; only its section's label; label created by a race |
-| Classify | `done` matcher (table of matching and non-matching bodies); owner check by `SENT`; result validation; unknown label refused; new label only when allowed; AI label created when missing; 50-thread split |
+| Classify | `done` matcher (table of matching and non-matching bodies); the newest message counts whoever sent it; result validation; unknown label refused; new label only when allowed; AI label created when missing; 50-thread split |
 | Jobs | Every row of the table in §10.7; threshold bounds; more than 10 jobs; `needs_input` |
 | Organize | Stage detection; newer reply resets the stage; marker parsing; self-reply goes only to the mailbox address |
 | MIME | Reply headers; `Re:` and `Fwd:` handling; non-ASCII subject and body; header injection refused; recipient limits; default recipients in each case |

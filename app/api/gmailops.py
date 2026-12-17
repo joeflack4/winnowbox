@@ -35,7 +35,7 @@ from app.gmail.base import (
     GmailThread,
 )
 from app.gmail.errors import ChangedButUnread
-from app.gmail.sync import refresh_threads, write_through
+from app.gmail.sync import mailbox_address, refresh_threads, write_through
 
 logger = logging.getLogger("winnowbox.gmailops")
 
@@ -148,7 +148,13 @@ class Changes:
         known = False  # true when we know whether the thread is still in the inbox
         if outcome.thread is not None:
             try:
-                header = await write_through(self.conn, outcome.thread, mode=self.config.gmail_mode, now=clock.now())
+                header = await write_through(
+                    self.conn,
+                    outcome.thread,
+                    mode=self.config.gmail_mode,
+                    now=clock.now(),
+                    owner_address=await mailbox_address(self.gmail),
+                )
                 known = True
             except Exception as exc:  # the change happened; a cache problem must not look like a failure
                 logger.error("cache write failed after a change: %s", type(exc).__name__)

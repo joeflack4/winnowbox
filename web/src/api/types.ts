@@ -832,7 +832,7 @@ export type components = {
             id: string;
             /** @description May be empty; the UI shows "(no subject)". */
             subject: string;
-            /** @description The `From` of the newest message, as a display name or address. */
+            /** @description The `From` of the newest message, as a display name or address. When the owner wrote last, see `sender_kind`. */
             sender: string;
             /** Format: date-time */
             last_date: string;
@@ -840,6 +840,16 @@ export type components = {
             /** @description Names of the thread's non-group labels, such as priorities. */
             chips: string[];
             organize_stage: components["schemas"]["OrganizeStage"];
+            /**
+             * @description Whom the row shows. `other`: someone else wrote last, show `sender`. When the owner wrote last (the
+             *     `SENT` label): `you_and` shows "You, <counterpart>" (the newest other sender), `to` shows
+             *     "To <counterpart>" (nobody else wrote; the first recipient), `you` shows "You" (notes to self).
+             *     Absent means `other`.
+             * @enum {string}
+             */
+            sender_kind?: "other" | "you_and" | "to" | "you";
+            /** @description The address (`Name <address>` or bare) behind `you_and` and `to`; null otherwise. Header data only. */
+            counterpart?: string | null;
             /** @description Present only in the copy stage. The text after the marker line, read from Gmail, never stored. */
             organize_text?: string;
         };

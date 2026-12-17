@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -114,3 +115,21 @@ async def test_newer_reply_after_the_message_was_read_is_not_archived_over_http(
     # the cache still said "done" was last; the header re-read shows the newer reply, so nothing is archived
     assert r.status_code in (202, 422)
     assert "INBOX" in labels_in_gmail(backend, T["done"])
+
+
+async def test_inbox_rows_show_the_other_person_with_no_extra_gmail_calls(
+    real: tuple[Wb, FakeGmail, GmailServer],
+) -> None:
+    wb, backend, server = real
+    seen = len(server.seen)
+    threads = (await wb.inbox())["threads"]
+    # the inbox reads the cache; the only Gmail read is the organize text of the one copy-stage thread
+    assert [(s.method, s.path) for s in server.seen[seen:]] == [("GET", "threads/" + T["organized_copy"])]
+    assert threads[T["done"]]["sender_kind"] == "you_and" and "ben@example.com" in threads[T["done"]]["counterpart"]
+    assert threads[T["news"]]["sender_kind"] == "other"
+    # a note the owner sent only to their own address, found by the mailbox address with a +tag, in any case
+    backend.add_message("note1", from_owner=True, text="remember", subject="Note")
+    own = backend._threads["note1"][0]
+    backend._threads["note1"][0] = replace(own, to=("Me <Demo.Owner+notes@Example.com>",))
+    assert (await wb.post("/api/sync", {})).status_code == 200
+    assert (await wb.inbox())["threads"]["note1"]["sender_kind"] == "you"

@@ -46,9 +46,10 @@ async def test_classify_sends_the_last_message_the_rules_and_the_run_args(wb: Wb
     assert job.callback_url.endswith(f"/api/agent/runs/{job.run_id}/result")
 
 
-async def test_done_rule_archives_only_exact_done_from_the_owner(wb: Wb) -> None:
+async def test_done_rule_archives_an_exact_newest_done_from_anyone(wb: Wb) -> None:
     assert wb.gmail is not None
-    wb.gmail.add_message("stranger_done", from_owner=False, text="done", subject="Not from me")
+    wb.gmail.add_message("stranger_done", from_owner=False, text="Done", subject="From someone else")
+    wb.gmail.add_message("stranger_near", from_owner=False, text="done.", subject="Not exact")
     rec = install_recorder(wb)
     ids = [
         T["done"],
@@ -57,21 +58,22 @@ async def test_done_rule_archives_only_exact_done_from_the_owner(wb: Wb) -> None
         T["all_done"],
         T["empty_owner_reply"],
         "stranger_done",
+        "stranger_near",
     ]
     r = await run_action(wb, "classify-emails", ids, "uncategorized")
     assert r.status_code == 202, r.text
     body = r.json()
     archived = {a["thread_id"] for a in body["archived"] if a["status"] == "ok"}
-    assert archived == {T["done"], T["done_uppercase_quoted"]}
+    assert archived == {T["done"], T["done_uppercase_quoted"], "stranger_done"}
     assert INBOX not in {x for m in wb.gmail._threads[T["done"]] for x in m.label_ids}
-    assert {T["done"], T["done_uppercase_quoted"]} <= set(body["inbox_patch"]["removed_thread_ids"])
+    assert {T["done"], T["done_uppercase_quoted"], "stranger_done"} <= set(body["inbox_patch"]["removed_thread_ids"])
     assert {t.id for t in rec.jobs[0].threads} == {
         T["done_with_period"],
         T["all_done"],
         T["empty_owner_reply"],
-        "stranger_done",
+        "stranger_near",
     }
-    for kept in (T["done_with_period"], T["all_done"], T["empty_owner_reply"], "stranger_done"):
+    for kept in (T["done_with_period"], T["all_done"], T["empty_owner_reply"], "stranger_near"):
         assert INBOX in {x for m in wb.gmail._threads[kept] for x in m.label_ids}
 
 

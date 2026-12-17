@@ -117,7 +117,7 @@ function RulesForm({ data, labelNames, labelsFailed }: { data: Classification; l
           <div className="flex items-start gap-3">
             <Switch checked={draft.archiveDone} onCheckedChange={(checked) => setDraft({ ...draft, archiveDone: checked })} labelledBy={archiveId} />
             <p id={archiveId} className="pt-0.5 text-sm">
-              Archive when my last reply is only &lsquo;done&rsquo;.
+              Archive when the latest message is only &lsquo;done&rsquo;.
             </p>
           </div>
           <div className="flex items-start gap-3">

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from email.utils import parseaddr
 from typing import Literal
 from uuid import UUID
 
@@ -49,9 +50,12 @@ __all__ = [
     "RunStatus",
     "Section",
     "SectionKind",
+    "SenderKind",
     "SyncOutcome",
     "ThreadHeader",
     "Visibility",
+    "address_key",
+    "counterpart_for",
     "header_from_thread",
 ]
 
@@ -60,6 +64,7 @@ AI_PREFIX = "?"
 
 SectionKind = Literal["uncategorized", "base", "ai"]
 OrganizeStage = Literal["run", "copy"]
+SenderKind = Literal["you_and", "to", "you"]
 ActionKind = Literal["builtin", "skill"]
 ActionHandler = Literal[
     "confirm_classification",
@@ -108,6 +113,10 @@ class ThreadHeader:
 
     ``last_from_owner`` is true when the newest message has Gmail's ``SENT`` label.
     ``marker`` is ``"organized"`` when the organize stage is ``copy``, else ``None``.
+    ``sender_kind`` and ``counterpart`` say whom a row shows when the owner wrote last (header data only):
+    ``"you_and"`` (``counterpart`` is the newest other sender), ``"to"`` (``counterpart`` is the first
+    recipient) or ``"you"`` (nobody else). Both are ``None`` when someone else wrote last, and also for rows
+    cached before the 0002 migration (a missing kind with ``last_from_owner`` reads as ``"you"``).
     """
 
     id: str
@@ -119,11 +128,48 @@ class ThreadHeader:
     last_from_owner: bool
     history_id: str
     marker: str | None = None
+    counterpart: str | None = None
+    sender_kind: SenderKind | None = None
 
 
-def header_from_thread(thread: GmailThread, *, marker: str | None = None) -> ThreadHeader:
+def address_key(value: str) -> str:
+    """An address for comparing: lower case, no ``+tag``, no display name (``""`` when there is none)."""
+    addr = parseaddr(value)[1].strip().lower()
+    local, at, domain = addr.rpartition("@")
+    return f"{local.split('+', 1)[0]}@{domain}" if at else addr
+
+
+def counterpart_for(thread: GmailThread, owner_address: str | None = None) -> tuple[SenderKind | None, str | None]:
+    """Whom an inbox row shows when the owner wrote the newest message: ``(kind, address)``.
+
+    The owner is the ``SENT`` label first; ``owner_address`` (the mailbox address, also the ``From`` of
+    every ``SENT`` message) is how recipients and unlabelled senders are recognised. Newest other sender
+    wins; with none, the first recipient of the newest owner message that has one; else the owner only
+    wrote to themselves. Reads headers only.
+    """
+    if not thread.last_message.sent_by_owner:
+        return None, None
+    mine = {address_key(m.from_) for m in thread.messages if m.sent_by_owner}
+    if owner_address:
+        mine.add(address_key(owner_address))
+    mine.discard("")
+    for m in reversed(thread.messages):
+        if not m.sent_by_owner and address_key(m.from_) not in mine and address_key(m.from_):
+            return "you_and", m.from_
+    for m in reversed(thread.messages):
+        if m.sent_by_owner:
+            for r in (*m.to, *m.cc):
+                if address_key(r) and address_key(r) not in mine:
+                    return "to", r
+    return "you", None
+
+
+def header_from_thread(
+    thread: GmailThread, *, marker: str | None = None, owner_address: str | None = None
+) -> ThreadHeader:
     """Build a ``ThreadHeader`` from a Gmail thread read with ``full=False`` or ``True``."""
     last = thread.last_message
+    kind, counterpart = counterpart_for(thread, owner_address)
     return ThreadHeader(
         id=thread.id,
         subject=thread.subject,
@@ -134,6 +180,8 @@ def header_from_thread(thread: GmailThread, *, marker: str | None = None) -> Thr
         last_from_owner=last.sent_by_owner,
         history_id=thread.history_id,
         marker=marker,
+        counterpart=counterpart,
+        sender_kind=kind,
     )
 
 

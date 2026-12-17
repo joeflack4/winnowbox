@@ -197,6 +197,8 @@ test.describe("every page has no accessibility violations and no sideways scroll
   test("an open thread's buttons have their visible words in their names", async ({ page }) => {
     await openInbox(page);
     await openThread(page, row(section(page, "Uncategorized"), "Schedule change"), "Schedule change");
+    // Opening scrolls the row up under the sticky header; look at the page from the top, as axe cannot judge rows hidden behind it.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expectNoAxeViolations(page, "an open thread");
   });
 

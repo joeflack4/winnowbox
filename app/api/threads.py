@@ -64,7 +64,9 @@ async def get_thread(id: str, conn: Conn, gmail: Gm) -> Response:
     labels = await gmail.list_labels()
     owner = await mailbox_address(gmail)
     info = organize_info(thread)
-    base = summary(header_from_thread(thread), labels, settings, stage=info.stage, organize_text=info.text)
+    base = summary(
+        header_from_thread(thread, owner_address=owner), labels, settings, stage=info.stage, organize_text=info.text
+    )
     to, cc = default_reply_recipients(thread, owner)
     messages = []
     for m in thread.messages:

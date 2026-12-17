@@ -1222,7 +1222,7 @@ components:
       properties:
         id: {type: string}
         subject: {type: string, description: 'May be empty; the UI shows "(no subject)".'}
-        sender: {type: string, description: 'The `From` of the newest message, as a display name or address.'}
+        sender: {type: string, description: 'The `From` of the newest message, as a display name or address. When the owner wrote last, see `sender_kind`.'}
         last_date: {type: string, format: date-time}
         label_ids: {type: array, items: {type: string}}
         chips:
@@ -1230,6 +1230,18 @@ components:
           items: {type: string}
           description: Names of the thread's non-group labels, such as priorities.
         organize_stage: {$ref: '#/components/schemas/OrganizeStage'}
+        sender_kind:
+          type: string
+          enum: [other, you_and, to, you]
+          description: |-
+            Whom the row shows. `other`: someone else wrote last, show `sender`. When the owner wrote last (the
+            `SENT` label): `you_and` shows "You, <counterpart>" (the newest other sender), `to` shows
+            "To <counterpart>" (nobody else wrote; the first recipient), `you` shows "You" (notes to self).
+            Absent means `other`.
+        counterpart:
+          type: string
+          nullable: true
+          description: The address (`Name <address>` or bare) behind `you_and` and `to`; null otherwise. Header data only.
         organize_text:
           type: string
           description: Present only in the copy stage. The text after the marker line, read from Gmail, never stored.

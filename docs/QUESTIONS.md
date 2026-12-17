@@ -28,10 +28,7 @@ Default: no. Drafts show only on the Actions page until published. (§9.7)
 Default: no. It picks from your existing labels. A switch on the Classification page allows new ones. (§9.8)
 
 **Q8. The "done" rule: who checks it?**
-Default: the app checks it itself before calling Claude. It archives only when the last message was sent by you and is exactly `done` (any capitalisation). `done.` and `all done` don't count. A switch turns it off. (§10.3)
-
-**Q22. Do you also write "done" from a different email address?**
-Default: only messages sent from the connected mailbox itself count as yours. A "done" sent from another address of yours is classified like any other email, because a sender address can be faked. If you do this often, we can add your other address with a signature check. (§10.3)
+Default: the app checks it itself before calling Claude. It archives when the newest message in the thread, from you or anyone else, is exactly `done` (any capitalisation). `done.` and `all done` don't count. A switch turns it off. (§10.3)
 
 **Q9. Organize hierarchy: which message is organized?**
 Default: the whole thread's text goes to the skill. The reply goes only to your own address. (§10.4)

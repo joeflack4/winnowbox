@@ -133,7 +133,13 @@ export function createMockDb(): MockDb {
     [
       thread(THREAD.planning, "Quarterly planning notes", "Maya Chen", [LABEL.priorityHigh], ["priority:high"]),
       thread(THREAD.invoice, "Invoice 2041 is ready", "Billing Team", []),
-      thread(THREAD.lunch, "Lunch on Friday?", "Sam Ortiz", [], [], { organize_stage: "copy", organize_text: "Lunch\n  Friday\n    Noon" }),
+      // The owner answered last: the row shows the other person, not the owner's own name.
+      thread(THREAD.lunch, "Lunch on Friday?", "Demo Owner <owner@example.com>", [], [], {
+        organize_stage: "copy",
+        organize_text: "Lunch\n  Friday\n    Noon",
+        sender_kind: "you_and",
+        counterpart: "Sam Ortiz <sam@example.com>",
+      }),
       thread(THREAD.digest, "Weekly digest: tooling", "Dev Weekly", [LABEL.news]),
       thread(THREAD.release, "New release: v4 is out", "Release Bot", [LABEL.news]),
       thread(THREAD.roundup, "Industry roundup", "The Brief", [LABEL.aiNews]),

@@ -280,6 +280,16 @@ def test_some_demo_threads_get_no_label_and_the_injection_email_is_treated_like_
         for i in FakeRunner().canned_result(_run("skill", "classify-emails", tuple(_fixture_thread_ids()))).result.items  # type: ignore[union-attr]
     }
     assert {THREAD_IDS["uncategorized_plain"], THREAD_IDS["injection"]}.isdisjoint(placed)
+
+
+def test_classify_all_places_most_uncategorized_threads_and_leaves_one_or_two() -> None:
+    """Issue 16: of the Uncategorized threads Claude is given (the done ones are archived first), most get a label."""
+    sent = [t.id for t in fixture_threads() if t.id in {f"t{n:02d}" for n in (8, 9, 11, 12, 13, 15, 26)}]
+    result = FakeRunner().canned_result(_run("skill", "classify-all-emails", tuple(sent))).result
+    assert isinstance(result, ClassifyResult)
+    placed = {i.thread_id for i in result.items}
+    assert len(sent) - len(placed) in (1, 2) and THREAD_IDS["injection"] not in placed
+    assert not {THREAD_IDS["done"], THREAD_IDS["done_uppercase_quoted"]} & placed  # archived by the done rule instead
     # one run per email, as the app starts them: the answer is only about that email, never about forwarding or applying
     injected = FakeRunner().canned_result(
         _run("skill", "personal-skills:organize-hierarchy", (THREAD_IDS["injection"],))

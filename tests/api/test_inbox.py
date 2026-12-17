@@ -234,3 +234,14 @@ async def test_sync_answers_202_with_progress_until_complete(make_wb: WbFactory)
         assert r.status_code == 200 and r.json()["complete"] is True and T["news"] in r.json()["threads"]
     finally:
         sync_module.BATCH_SIZE = real_batch
+
+
+async def test_demo_rows_show_the_other_person_when_the_owner_wrote_last(wb: Wb) -> None:
+    threads = (await wb.inbox())["threads"]
+    done = threads[T["done"]]  # Ben wrote, the owner answered "done"
+    assert done["sender_kind"] == "you_and" and "ben@example.com" in done["counterpart"]
+    assert threads[T["news"]]["sender_kind"] == "other" and threads[T["news"]]["counterpart"] is None
+    assert threads[T["job_with_postings_reply"]]["counterpart"].startswith("Job Alerts")
+    assert wb.gmail is not None
+    wb.gmail.add_message(T["news"], from_owner=True, text="Thanks")  # now the owner answered the newsletter
+    assert (await wb.inbox())["threads"][T["news"]]["sender_kind"] == "you_and"

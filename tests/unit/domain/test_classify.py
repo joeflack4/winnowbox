@@ -53,7 +53,7 @@ def test_is_done_text(body: str, expected: bool) -> None:
     assert is_done_text(body) is expected
 
 
-def test_partition_archives_only_owner_done_when_enabled() -> None:
+def test_partition_archives_a_newest_done_from_anyone_when_enabled() -> None:
     threads = [
         thread(message(id="a", plain="done", owner=True), thread_id="own_done"),
         thread(message(id="b", plain="done", owner=False), thread_id="others_done"),
@@ -73,15 +73,17 @@ def test_partition_archives_only_owner_done_when_enabled() -> None:
         thread(thread_id="empty"),
     ]
     part = partition_for_classify(threads, archive_done=True)
-    assert part.to_archive == ("own_done", "own_done_sig", "html_done")
-    assert part.to_classify == ("others_done", "own_dot", "own_all", "newer_reply")
+    assert part.to_archive == ("own_done", "others_done", "own_done_sig", "html_done")
+    assert part.to_classify == ("own_dot", "own_all", "newer_reply")
     off = partition_for_classify(threads, archive_done=False)
     assert off.to_archive == () and len(off.to_classify) == 7
 
 
-def test_done_from_someone_else_is_content_not_an_instruction() -> None:
-    t = thread(message(plain="done", from_="Eve <eve@example.com>", owner=False))
-    assert partition_for_classify([t], archive_done=True).to_classify == ("t1",)
+def test_done_from_someone_else_archives_too_but_only_when_exact() -> None:
+    done = thread(message(plain="DONE", from_="Eve <eve@example.com>", owner=False))
+    assert partition_for_classify([done], archive_done=True).to_archive == ("t1",)
+    near = thread(message(plain="done.", from_="Eve <eve@example.com>", owner=False))
+    assert partition_for_classify([near], archive_done=True).to_classify == ("t1",)
 
 
 @pytest.mark.parametrize(

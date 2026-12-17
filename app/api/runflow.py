@@ -424,7 +424,7 @@ async def _archive_done(
     threads: dict[str, GmailThread],
     thread_ids: Sequence[str],
 ) -> None:
-    """Archive threads whose last message is the owner's ``done``, after re-reading the headers.
+    """Archive threads whose newest message is only ``done`` (from anyone), after re-reading the headers.
 
     A newer reply (the message read is no longer the last) means it is not archived."""
 

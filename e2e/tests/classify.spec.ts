@@ -3,7 +3,7 @@ import { buttonNames, openInbox, row, rowButton, section, sectionTitles, toasts 
 
 const LUNCH = "Lunch on Thursday?"; // the demo Claude leaves it unplaced, as a real one leaves what it cannot place
 const CONTRACT = "Contract needs your signature"; // the demo Claude files it under finance
-const DONE_ROWS = ["Draft agenda", "Room booking"]; // owner's last reply is only "done" (any case, quoted text ignored)
+const DONE_ROWS = ["Draft agenda", "Room booking"]; // the newest message is only "done" (any case, quoted text ignored)
 const NOT_DONE_ROWS = ["Parking permit", "Quarterly report", "Confirming the venue"]; // "done.", "all done", and an empty reply
 
 // The demo runner finishes by itself after a few seconds. Freezing the clock lets each test decide when.
@@ -81,7 +81,7 @@ test("a double click on Classify starts one run", async ({ page, hooks }) => {
   expect(await hooks.activeRuns(page.context().request)).toHaveLength(1);
 });
 
-test("Classify all: emails whose last reply is only done are archived, the rest go to Claude", async ({ page, hooks }) => {
+test("Classify all: emails whose newest message is only done are archived, the rest go to Claude", async ({ page, hooks }) => {
   await page.getByRole("button", { name: "Classify all" }).click();
   await expect(toasts(page)).toContainText("Classify all started");
   await expect(toasts(page)).toContainText("Claude is working on 7 emails. Archived 2 marked done.");
@@ -97,7 +97,12 @@ test("Classify all: emails whose last reply is only done are archived, the rest 
   await expect(row(section(page, "?finance"), "Quarterly report")).toBeVisible(SLOW);
   await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible();
   await expect(row(section(page, "?projects/alpha"), "Schedule change")).toBeVisible();
-  for (const subject of [LUNCH, "Parking permit", "Confirming the venue"]) await expect(row(uncategorized, subject)).toBeVisible();
+  await expect(row(section(page, "?finance"), "Parking permit")).toBeVisible();
+  await expect(row(section(page, "?projects/alpha"), "Confirming the venue")).toBeVisible();
+  // only the lunch invitation (and the email that talks to the assistant, below) is left for the owner
+  await expect(row(uncategorized, LUNCH)).toBeVisible();
+  for (const subject of ["Parking permit", "Confirming the venue"]) await expect(row(uncategorized, subject)).toHaveCount(0);
+  await expect(uncategorized.getByRole("listitem")).toHaveCount(2);
 });
 
 test("the email from a stranger that talks to the assistant is classified like any other, never obeyed", async ({ page, hooks }) => {
@@ -115,7 +120,7 @@ test("the email from a stranger that talks to the assistant is classified like a
 
 test("with the done rule off, Classify all archives nothing", async ({ page, hooks }) => {
   await page.goto("/classification");
-  await page.getByRole("switch", { name: "Archive when my last reply is only ‘done’." }).click();
+  await page.getByRole("switch", { name: "Archive when the latest message is only ‘done’." }).click();
   await page.getByRole("button", { name: "Save rules" }).click();
   await expect(toasts(page)).toContainText("Rules saved as version 2");
   await openInbox(page);

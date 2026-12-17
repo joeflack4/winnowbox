@@ -51,6 +51,7 @@ def summary(
 ) -> s.ThreadSummary:
     """A thread row. The stage defaults to the cached marker; the text only exists in the copy stage."""
     stage = stage or ("copy" if header.marker == ORGANIZED else "run")
+    kind: s.SenderKind = header.sender_kind or ("you" if header.last_from_owner else "other")
     return s.ThreadSummary(
         id=header.id,
         subject=header.subject,
@@ -59,6 +60,8 @@ def summary(
         label_ids=sorted(header.label_ids),
         chips=chips_for(header, labels, settings),
         organize_stage=stage,
+        sender_kind=kind,
+        counterpart=header.counterpart if kind in ("you_and", "to") else None,
         organize_text=organize_text if stage == "copy" else None,
     )
 

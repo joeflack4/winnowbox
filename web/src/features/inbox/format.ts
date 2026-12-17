@@ -24,6 +24,30 @@ export function senderName(sender: string): string {
   return name || (match[2] ?? "").trim() || text;
 }
 
+export interface SenderView {
+  /** What the row shows. */
+  text: string;
+  /** The same with full addresses, for the tooltip and screen readers. */
+  full: string;
+}
+
+/**
+ * Whom a row shows. Someone else wrote last: their name. The owner wrote last: "You, Cara" (the newest other
+ * sender), "To Cara" (nobody else wrote; the first recipient) or "You" (a note to self).
+ */
+export function senderView(thread: {
+  sender: string;
+  sender_kind?: "other" | "you_and" | "to" | "you";
+  counterpart?: string | null;
+}): SenderView {
+  const other = thread.counterpart ?? "";
+  const named = thread.sender_kind === "you_and" || thread.sender_kind === "to";
+  if (thread.sender_kind === "you" || (named && !other)) return { text: "You", full: "You" };
+  if (thread.sender_kind === "you_and") return { text: `You, ${senderName(other)}`, full: `You, ${other}` };
+  if (thread.sender_kind === "to") return { text: `To ${senderName(other)}`, full: `To ${other}` };
+  return { text: senderName(thread.sender), full: thread.sender };
+}
+
 const PRIORITY_PREFIX = "priority:";
 
 export interface ChipView {

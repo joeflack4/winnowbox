@@ -133,13 +133,19 @@ export function ThreadPanel({ thread, focus, onClose }: ThreadPanelProps) {
 
       {detail.data ? (
         <>
-          <ol className="mx-0 mt-0 mb-2 list-none space-y-2 p-0" aria-label="Messages, oldest first">
+          {isLong ? (
+            <p className="text-xs text-muted">
+              {olderCount} older {olderCount === 1 ? "message is" : "messages are"} folded into one line each. Tap one to read it.
+            </p>
+          ) : null}
+          <ol className="mx-0 mt-0 mb-2 list-none space-y-3 p-0" aria-label="Messages, oldest first">
             {messages.map((message, index) => (
               <MessageCard
                 key={message.id}
                 message={message}
                 expanded={isOpen(message, index)}
                 onToggle={isLong && index < messages.length - OPEN_RECENT || toggled.has(message.id) ? () => toggle(message.id) : undefined}
+                position={{ index: index + 1, total: messages.length }}
                 onForward={(id) => replyRef.current?.forwardMessage(id)}
               />
             ))}

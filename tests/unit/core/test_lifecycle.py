@@ -66,7 +66,7 @@ def test_startup_migrates_seeds_and_sets_state(fresh_db: str, monkeypatch: pytes
 
     with psycopg.connect(fresh_db) as c:
         assert c.execute("select count(*) from actions").fetchone() == (12,)
-        assert c.execute("select count(*) from schema_migrations").fetchone() == (1,)
+        assert c.execute("select count(*) from schema_migrations").fetchone() == (2,)
 
 
 def test_a_second_start_changes_nothing(fresh_db: str, monkeypatch: pytest.MonkeyPatch, web_dist: Path) -> None:

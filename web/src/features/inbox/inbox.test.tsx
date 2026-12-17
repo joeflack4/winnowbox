@@ -25,6 +25,14 @@ describe("sections", () => {
     expect(screen.getByRole("button", { name: /Uncategorized/ })).toHaveTextContent("3");
   });
 
+  it("shows the other person on a row the owner answered last, with the address for the tooltip and readers", async () => {
+    renderWithApp(<InboxPage />);
+    const row = await screen.findByTestId(`row-uncategorized-${THREAD.lunch}`);
+    expect(within(row).getByText("You, Sam Ortiz")).toBeInTheDocument();
+    expect(within(row).getByText("You, Sam Ortiz <sam@example.com>")).toHaveClass("sr-only");
+    expect(within(row).queryByText(/Demo Owner/)).toBeNull();
+  });
+
   it("keeps Uncategorized first and shows 'Inbox is empty.' with no mail", async () => {
     mockDb.threads.clear();
     renderWithApp(<InboxPage />);

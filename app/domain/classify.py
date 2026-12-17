@@ -44,16 +44,16 @@ def is_done_text(text: str) -> bool:
 
 
 def partition_for_classify(threads: Sequence[GmailThread], *, archive_done: bool) -> ClassifyPartition:
-    """Split Uncategorized threads into those the app archives (owner's last message is ``done``) and the rest.
+    """Split Uncategorized threads into those the app archives (the newest message is only ``done``) and the rest.
 
-    Needs threads read with ``full=True``. Only the ``SENT`` label proves the owner wrote the message.
+    Needs threads read with ``full=True``. Whoever wrote the newest message does not matter.
     """
     to_archive: list[str] = []
     to_classify: list[str] = []
     for thread in threads:
         if not thread.messages:
             continue
-        if archive_done and thread.last_message.sent_by_owner and is_done_text(last_message_text(thread)):
+        if archive_done and is_done_text(last_message_text(thread)):
             to_archive.append(thread.id)
         else:
             to_classify.append(thread.id)

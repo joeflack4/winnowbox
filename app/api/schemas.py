@@ -70,6 +70,7 @@ RunnerState = Literal["connected", "demo", "disabled", "not_connected"]
 Delivery = Literal["callback", "connector"]
 SectionKind = Literal["uncategorized", "base", "ai"]
 OrganizeStage = Literal["run", "copy"]
+SenderKind = Literal["other", "you_and", "to", "you"]
 ThreadResultStatus = Literal["ok", "failed", "already_confirmed", "not_applicable"]
 SendStatus = Literal["sent", "unknown"]
 ActionKind = Literal["builtin", "skill"]
@@ -187,6 +188,8 @@ class ThreadSummary(Model):
     label_ids: list[str]
     chips: list[str]
     organize_stage: OrganizeStage
+    sender_kind: SenderKind = "other"
+    counterpart: str | None = None  # the address behind you_and and to
     organize_text: str | None = None  # omitted unless the stage is copy
 
 

@@ -105,10 +105,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._reply(400, "Already used.")
             return
         self.server.result = query
-        self._reply(200, "Winnowbox: you can close this tab and go back to the terminal.")
+        self._reply(
+            200,
+            "Winnowbox: Google has answered. Go back to the terminal to see whether it worked; you can close this tab.",
+        )
 
 
-def authorize(client_id: str, client_secret: str, *, timeout: float | None = None) -> dict[str, Any]:
+def authorize(client_id: str, client_secret: str, *, mailbox: str = "", timeout: float | None = None) -> dict[str, Any]:
     """Run the consent flow; return Google's token answer. Raises ConnectError."""
     state = secrets.token_urlsafe(32)
     verifier, challenge = make_pkce()
@@ -127,6 +130,8 @@ def authorize(client_id: str, client_secret: str, *, timeout: float | None = Non
         "prompt": "consent",
     }
     try:
+        if mailbox:
+            params["login_hint"] = mailbox  # Google offers this account first; the address is still checked afterwards
         if not webbrowser.open(f"{AUTH_URL}?{urllib.parse.urlencode(params)}"):
             raise ConnectError("Could not open a browser on this computer.")
         deadline = time.monotonic() + (WAIT_SECONDS if timeout is None else timeout)
@@ -206,7 +211,7 @@ def connect(project: str, client_file: Path, *, keep_old: bool = False, timeout:
     typed = input("Which mailbox are you connecting? Type its address: ").strip().lower()
     if not typed or "@" not in typed:
         raise ConnectError("That doesn't look like an email address.")
-    tokens = authorize(client_id, client_secret, timeout=timeout)
+    tokens = authorize(client_id, client_secret, mailbox=typed, timeout=timeout)
     check_token_answer(tokens)
     actual = mailbox_address(str(tokens["access_token"])).strip().lower()
     if not hmac.compare_digest(actual.encode(), typed.encode()):

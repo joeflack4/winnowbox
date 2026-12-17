@@ -32,10 +32,10 @@ async def snapshot(conn: Conn) -> dict[str, list[dict[str, Any]]]:
 async def test_migrations_apply_once(fresh_db: str) -> None:
     c = await connect(fresh_db)
     try:
-        assert await migrate(c) == ["0001_init.sql"]
+        assert await migrate(c) == ["0001_init.sql", "0002_thread_counterpart.sql"]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
-        assert [r["name"] for r in await cur.fetchall()] == ["0001_init.sql"]
+        assert [r["name"] for r in await cur.fetchall()] == ["0001_init.sql", "0002_thread_counterpart.sql"]
     finally:
         await c.close()
 
@@ -77,9 +77,12 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
     conns = [await connect(fresh_db) for _ in range(4)]
     try:
         results = await asyncio.gather(*(migrate(c) for c in conns))
-        assert sorted(name for r in results for name in r) == ["0001_init.sql"]
+        assert sorted(name for r in results for name in r) == [
+            "0001_init.sql",
+            "0002_thread_counterpart.sql",
+        ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 1}
+        assert await cur.fetchone() == {"n": 2}
     finally:
         for c in conns:
             await c.close()

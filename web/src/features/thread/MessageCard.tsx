@@ -29,10 +29,12 @@ export interface MessageCardProps {
   /** Start a forward of this message. */
   onForward: (messageId: string) => void;
   forwardDisabled?: boolean;
+  /** "Message 2 of 5": shown on each card so separate replies are easy to tell apart. */
+  position?: { index: number; total: number };
 }
 
 /** One message (guide 9.3): sender, date, plain text with links, quoted history folded. Text nodes only. */
-export function MessageCard({ message, expanded, onToggle, onForward, forwardDisabled }: MessageCardProps) {
+export function MessageCard({ message, expanded, onToggle, onForward, forwardDisabled, position }: MessageCardProps) {
   const [showQuoted, setShowQuoted] = useState(false);
   const quotedId = useId();
   const sender = message.from.trim() || "(unknown sender)";
@@ -45,9 +47,10 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
           aria-expanded={false}
           aria-label={`Show message from ${sender}, ${formatMessageDate(message.date)}`}
           onClick={onToggle}
-          className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
+          className="flex w-full items-center min-h-11 gap-2 rounded-lg border border-border/70 bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
         >
           <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted" />
+          {position ? <span className="shrink-0 text-muted tabular-nums">{position.index}/{position.total}</span> : null}
           <span className="max-w-[40%] shrink-0 truncate font-medium text-text">{message.from_owner ? "You" : sender}</span>
           <span className="min-w-0 flex-1 truncate text-muted">{snippet(message.text)}</span>
           <time dateTime={message.date} className="hidden shrink-0 text-muted tabular-nums sm:inline">
@@ -62,10 +65,15 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
     <li data-testid={`message-${message.id}`}>
       <article
         aria-label={`Message from ${sender}`}
-        className={cn("rounded-xl border border-border bg-surface px-3.5 py-3", message.from_owner && "border-accent/25 bg-accent/[0.04]")}
+        className={cn("rounded-xl border border-border bg-surface px-3.5 py-3 shadow-sm", message.from_owner && "border-accent/25 bg-accent/[0.04]")}
       >
         <header className="flex flex-wrap items-start gap-x-3 gap-y-1">
           <div className="min-w-0 flex-1">
+            {position && position.total > 1 ? (
+              <p className="mb-0.5 text-[0.6875rem] font-medium tracking-wide text-muted uppercase">
+                Message {position.index} of {position.total}
+              </p>
+            ) : null}
             <p className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
               <span className="font-medium break-words text-text">{sender}</span>
               {message.from_owner ? <Badge tone="accent">You</Badge> : null}
