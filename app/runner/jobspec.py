@@ -1,0 +1,134 @@
+"""Build, size-limit and encode job specs (guide section 4.4).
+
+A job spec holds email text. It exists in memory and in the fire request only; it is never
+stored or logged. The nonce is random; only its hash is stored (``runs.nonce_hash``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+
+from ulid import ULID
+
+from app.domain.models import ActionDef, JobArgs
+from app.runner.base import (
+    MAX_JOB_SPEC_CHARS,
+    Delivery,
+    JobLimits,
+    JobRules,
+    JobSpec,
+    JobThread,
+    RunKind,
+    RunnerUnavailable,
+)
+
+
+class JobSpecTooLarge(RunnerUnavailable):
+    """The spec is over ``MAX_JOB_SPEC_CHARS`` even with every thread text dropped. Nothing was sent."""
+
+    code = "job_too_large"
+
+    def __init__(self, message: str = "The job is too large to send") -> None:
+        super().__init__(message)
+
+
+def new_run_id() -> str:
+    """``run_`` plus a 26-character ULID."""
+    return f"run_{ULID()}"
+
+
+def make_nonce() -> str:
+    """A one-time random string (256 bits)."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_nonce(nonce: str) -> str:
+    """SHA-256 hex of the nonce. Only this is stored."""
+    return hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+
+
+def args_to_dict(args: JobArgs | None, on_multiple: str | None = None) -> dict[str, Any]:
+    """``JobArgs`` as the JSON dict of the job spec. ``{}`` when there are none."""
+    if args is None:
+        return {}
+    data: dict[str, Any] = {"mode": args.mode}
+    if args.step is not None:
+        data["step"] = args.step
+    if args.jobs is not None:
+        data["jobs"] = list(args.jobs)
+    if args.threshold is not None:
+        data["threshold"] = args.threshold
+    if on_multiple is not None:
+        data["on_multiple"] = on_multiple
+    return data
+
+
+def callback_url(public_base_url: str, run_id: str) -> str:
+    """Where the session posts its result."""
+    return f"{public_base_url.rstrip('/')}/api/agent/runs/{run_id}/result"
+
+
+def build_job_spec(
+    *,
+    run_id: str,
+    nonce: str,
+    kind: RunKind,
+    action: ActionDef | None,
+    args: JobArgs | None,
+    threads: Sequence[JobThread],
+    rules: JobRules | None,
+    delivery: Delivery,
+    public_base_url: str,
+    max_jobs: int = 10,
+    on_multiple: str | None = None,
+) -> JobSpec:
+    """Assemble the spec. ``skill`` and ``extra_prompt`` come from the action (none for list_skills
+    and propose_skill_update). Thread text is whatever the caller chose for the action's input mode."""
+    skill = action.skill if (action is not None and kind == "skill") else None
+    extra = action.extra_prompt if (action is not None and kind == "skill") else ""
+    return JobSpec(
+        run_id=run_id,
+        nonce=nonce,
+        kind=kind,
+        skill=skill,
+        extra_prompt=extra,
+        args=args_to_dict(args, on_multiple),
+        threads=tuple(threads),
+        rules=rules,
+        delivery=delivery,
+        callback_url=callback_url(public_base_url, run_id),
+        limits=JobLimits(max_jobs=max_jobs),
+    )
+
+
+def _size(spec: JobSpec) -> tuple[str, int]:
+    text = json.dumps(spec.to_dict(), ensure_ascii=False, separators=(",", ":"))
+    return text, len(text)
+
+
+def encode_job_spec(spec: JobSpec) -> str:
+    """JSON text of the spec, at most ``MAX_JOB_SPEC_CHARS``.
+
+    Thread text is dropped, largest first, until it fits; the session then reads that thread
+    through the Gmail connector. Raises ``JobSpecTooLarge`` when it still does not fit.
+    """
+    text, size = _size(spec)
+    if size <= MAX_JOB_SPEC_CHARS:
+        return text
+    threads = list(spec.threads)
+    order = sorted(
+        (i for i, t in enumerate(threads) if t.text is not None),
+        key=lambda i: len(threads[i].text or ""),
+        reverse=True,
+    )
+    for i in order:
+        threads[i] = replace(threads[i], text=None)
+        text, size = _size(replace(spec, threads=tuple(threads)))
+        if size <= MAX_JOB_SPEC_CHARS:
+            return text
+    raise JobSpecTooLarge

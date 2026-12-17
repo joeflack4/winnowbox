@@ -1,0 +1,125 @@
+"""Idempotency keys (guide 11.3): a repeated click never runs a handler twice.
+
+``run_idempotent`` claims the key with an insert that only one connection can win, commits the
+claim, runs the handler, and stores its answer. A second request with the same key while the
+first is running gets 409; after it, it gets the first answer; with another body, 422.
+
+Stored answers must contain no message text (lead's amendment): handlers return IDs and status.
+Only a hash of the request body is kept, never the body.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+
+from app.core.errors import ApiError
+
+__all__ = ["KEY_RETENTION", "StoredResponse", "purge_old_keys", "run_idempotent"]
+
+logger = logging.getLogger("winnowbox.idempotency")
+
+KEY_RETENTION = timedelta(hours=48)
+
+
+@dataclass(frozen=True)
+class StoredResponse:
+    """A route's answer as stored and replayed: a status and a body-free JSON object (or none)."""
+
+    status_code: int
+    body: dict[str, Any] | None
+
+
+def _request_hash(route: str, request_body: bytes) -> str:
+    return hashlib.sha256(route.encode() + b"\0" + request_body).hexdigest()
+
+
+async def run_idempotent(
+    conn: AsyncConnection[Any],
+    *,
+    key: UUID | None,
+    route: str,
+    request_body: bytes,
+    handler: Callable[[], Awaitable[StoredResponse]],
+    now: datetime,
+) -> StoredResponse:
+    """Run ``handler`` at most once per ``key`` and return its (stored) answer.
+
+    **Commits**, twice: the ``running`` claim before ``handler`` is called (so a second request
+    on another connection sees it at once), and the handler's database writes together with the
+    stored answer after it.
+
+    - ``key`` is ``None``: ``idempotency_key_missing`` (422).
+    - Same key and request: the first answer again. While the first is still running: 409
+      ``idempotency_in_flight``. Same key with another route or body: 422 ``idempotency_key_reused``.
+    - ``handler`` raises ``ApiError``: it failed before any outside effect, so its writes are rolled
+      back, the claim is removed (the owner may try again with the same key) and the error is re-raised.
+    - ``handler`` raises anything else: the outcome is unknown (a send or a run start may have
+      happened), so the claim stays and is stored as a 500 ``internal_error`` answer: the same key
+      never runs the handler again. A handler that knows an outside call has an unknown result
+      should return its own ``unknown`` answer instead of raising.
+    """
+    if key is None:
+        raise ApiError(422, "idempotency_key_missing", "Idempotency-Key header is required")
+    request_hash = _request_hash(route, request_body)
+
+    cur = await conn.execute(
+        "insert into idempotency_keys (key, route, request_hash, status, created_at) "
+        "values (%s, %s, %s, 'running', %s) on conflict (key) do nothing returning key",
+        (key, route, request_hash, now),
+    )
+    claimed = await cur.fetchone() is not None
+    await conn.commit()  # the claim is visible to every other connection from here on
+
+    if not claimed:
+        cur = await conn.execute(
+            "select route, request_hash, status, response_code, response from idempotency_keys where key = %s", (key,)
+        )
+        row = await cur.fetchone()
+        await conn.commit()
+        if row is None:  # removed between the two statements: the owner may simply retry
+            raise ApiError(409, "idempotency_in_flight", "A request with this key is being retried; try again")
+        if row["route"] != route or row["request_hash"] != request_hash:
+            raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was used for a different request")
+        if row["status"] != "done":
+            raise ApiError(409, "idempotency_in_flight", "A request with this key is still running")
+        return StoredResponse(status_code=row["response_code"], body=row["response"])
+
+    try:
+        response = await handler()
+    except ApiError:
+        await conn.rollback()
+        await conn.execute("delete from idempotency_keys where key = %s", (key,))
+        await conn.commit()
+        raise
+    except BaseException as exc:
+        await conn.rollback()
+        logger.error("handler failed after claiming a key: %s", type(exc).__name__)
+        unknown = {"error": {"code": "internal_error", "message": "The outcome is unknown. Check before trying again."}}
+        await conn.execute(
+            "update idempotency_keys set status = 'done', response_code = 500, response = %s where key = %s",
+            (Jsonb(unknown), key),
+        )
+        await conn.commit()
+        raise
+
+    await conn.execute(
+        "update idempotency_keys set status = 'done', response_code = %s, response = %s where key = %s",
+        (response.status_code, None if response.body is None else Jsonb(response.body), key),
+    )
+    await conn.commit()
+    return response
+
+
+async def purge_old_keys(conn: AsyncConnection[Any], *, now: datetime) -> int:
+    """Delete keys older than 48 hours (run at start-up). Returns how many were removed."""
+    cur = await conn.execute("delete from idempotency_keys where created_at < %s", (now - KEY_RETENTION,))
+    return cur.rowcount

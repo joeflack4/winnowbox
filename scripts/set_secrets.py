@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Put Winnowbox's secrets into Google Secret Manager. Run it on the Mac that will keep the password, signed in to
+gcloud, from the project's virtualenv (it imports the app's own password hashing):
+
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT              # first time; safe to repeat
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --claude     # the Claude routine's fire URL and token
+
+What it does:
+* Makes a login password and an agent token (random, 24 and 32 bytes) and keeps both in the Mac's Keychain, as
+  `winnowbox-password` and `winnowbox-agent-token`. Google gets only their hashes, in the secret `winnowbox-core`.
+* Reads the database connection string from the Keychain item `winnowbox-neon-url`, or asks for it (hidden).
+* Changes only the fields it owns and keeps the others (for example the session key). Older secret versions are
+  disabled, then destroyed, but only after the new one has been read back and checked.
+
+Values reach gcloud through standard input and reach the Keychain through `security -i` standard input. Nothing
+secret is ever an argument (those show in the process list), a file, or output. Only field names are printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import hmac
+import importlib
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # secret_store
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # app
+
+from secret_store import SecretError, ensure_secret, read_current, write_secret
+
+MAC = sys.platform == "darwin"
+CORE = "winnowbox-core"
+GMAIL = "winnowbox-gmail"
+CLAUDE = "winnowbox-claude"
+KEYCHAIN_PASSWORD = "winnowbox-password"  # noqa: S105
+KEYCHAIN_AGENT = "winnowbox-agent-token"
+KEYCHAIN_NEON = "winnowbox-neon-url"
+SAFE_VALUE = re.compile(r"^[A-Za-z0-9_-]{16,200}$")  # what token_urlsafe makes; safe to put in a quoted command line
+
+
+def _auth() -> Any:
+    return importlib.import_module("app.core.auth")  # late: it needs the project's virtualenv
+
+
+def hash_agent_token(token: str) -> str:
+    """The agent token's stored form (a hex SHA-256), exactly as app/core/auth.py defines it."""
+    return str(_auth().hash_agent_token(token))
+
+
+def agent_hash_matches(token: str, stored: str) -> bool:
+    """True if `stored` is the hash of `token` (constant time)."""
+    return hmac.compare_digest(hash_agent_token(token).encode(), stored.encode())
+
+
+def keychain_read(service: str) -> str | None:
+    """The Keychain item's value, or None. The value comes back on standard output; only the item's name is an argument."""
+    if not MAC:
+        return None
+    done = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], capture_output=True, text=True)
+    value = done.stdout.strip()
+    return value if done.returncode == 0 and value else None
+
+
+def keychain_save(service: str, value: str) -> None:
+    """Save the value in the Keychain without it ever being a command-line argument.
+
+    `security add-generic-password -w VALUE` would show VALUE in the process list. Without a value, `-w` asks on the
+    terminal. So the command goes to `security -i` (its interactive mode) on standard input instead; the process list
+    only ever shows `security -i`. The value is limited to URL-safe characters, so it can't break the quoting.
+    """
+    if not SAFE_VALUE.match(value):
+        raise SecretError("Refusing to save a value with unexpected characters in the Keychain.")
+    command = f'add-generic-password -U -s "{service}" -a "{getpass.getuser()}" -w "{value}"\nquit\n'
+    subprocess.run(["security", "-i"], input=command, text=True, capture_output=True)
+    if keychain_read(service) != value:
+        raise SecretError(f"Could not save {service} in the Keychain.")
+
+
+def keychain_restore(service: str, previous: str | None) -> None:
+    """Undo a save after a later step failed: put the old value back, or remove the item."""
+    if previous is not None:
+        keychain_save(service, previous)
+    else:
+        subprocess.run(["security", "delete-generic-password", "-s", service], capture_output=True, text=True)
+
+
+def _save_tracked(service: str, value: str, saved: list[tuple[str, str | None]]) -> None:
+    """Save in the Keychain, remembering the old value so a failure further on can put it back."""
+    saved.append((service, keychain_read(service)))
+    keychain_save(service, value)
+
+
+def _ensure(service: str, make: int, stored_hash: str | None, matches: Any, show_once: list[str]) -> tuple[str, bool]:
+    """Return (value, is_new). Uses the Keychain item if it still matches the stored hash; otherwise makes a new one."""
+    kept = keychain_read(service)
+    if kept and stored_hash and matches(kept, stored_hash):
+        return kept, False
+    if kept and not stored_hash:  # item exists but nothing is stored yet: reuse it
+        return kept, True
+    value = secrets.token_urlsafe(make)
+    if not MAC:
+        show_once.append(value)
+    return value, True
+
+
+def _read_database_url() -> str:
+    url = keychain_read(KEYCHAIN_NEON) or getpass.getpass("Database connection string (it stays hidden): ").strip()
+    if not re.match(r"^postgres(ql)?://\S+$", url):
+        raise SecretError("That doesn't look like a Postgres connection string. Nothing was changed.")
+    return url
+
+
+def set_core(project: str, *, new_password: bool, show_once: bool, keep_old: bool) -> None:
+    """Create or update winnowbox-core."""
+    if not MAC and not show_once:
+        raise SecretError(
+            "The Keychain is for the Mac. On another system add --show-once, which prints the new password and agent "
+            "token one time, for your password manager."
+        )
+    current = read_current(project, CORE)
+    shown: list[str] = []
+    updates: dict[str, Any] = {}
+    if not new_password:
+        updates["database_url"] = _read_database_url()
+    saved: list[tuple[str, str | None]] = []
+    try:
+        if new_password:
+            password = secrets.token_urlsafe(24)
+            if MAC:
+                _save_tracked(KEYCHAIN_PASSWORD, password, saved)
+            else:
+                shown.append(password)
+            updates["password_hash"] = _auth().hash_password(password)
+            updates["session_key"] = secrets.token_urlsafe(48)  # signs every browser out
+        else:
+            auth = _auth()
+            password, new = _ensure(KEYCHAIN_PASSWORD, 24, current.get("password_hash"), auth.verify_password, shown)
+            if new:
+                if MAC and keychain_read(KEYCHAIN_PASSWORD) != password:
+                    _save_tracked(KEYCHAIN_PASSWORD, password, saved)
+                updates["password_hash"] = auth.hash_password(password)
+            token, new = _ensure(KEYCHAIN_AGENT, 32, current.get("agent_token_hash"), agent_hash_matches, shown)
+            if new:
+                if MAC and keychain_read(KEYCHAIN_AGENT) != token:
+                    _save_tracked(KEYCHAIN_AGENT, token, saved)
+                updates["agent_token_hash"] = hash_agent_token(token)
+            if "session_key" not in current:
+                updates["session_key"] = secrets.token_urlsafe(48)
+        if all(current.get(key) == value for key, value in updates.items()):
+            print(f"{CORE} is already up to date.")
+            return
+        fields = write_secret(project, CORE, updates, keep_old=keep_old)
+        # Cloud Run refuses a deploy that points at a secret with no version, so the two optional ones start as {}.
+        for name in (GMAIL, CLAUDE):
+            ensure_secret(project, name)
+    except BaseException:
+        for service, previous in reversed(saved):
+            keychain_restore(service, previous)
+        raise
+    print(f"Saved {CORE} (fields: {', '.join(fields)}).")
+    if MAC:
+        print(f"The password and agent token are in the Keychain as {KEYCHAIN_PASSWORD} and {KEYCHAIN_AGENT}.")
+    for value in shown:
+        print("Shown once, save it in your password manager:", value)
+
+
+def set_claude(project: str, *, keep_old: bool) -> None:
+    """Store the routine's fire URL and token, asking with hidden input."""
+    from app.runner.routine import is_valid_fire_url
+
+    url = getpass.getpass("Routine fire URL (hidden): ").strip()
+    if not is_valid_fire_url(url):
+        raise SecretError("That isn't a routine fire URL (https://api.anthropic.com/v1/claude_code/routines/ID/fire).")
+    token = getpass.getpass("Routine fire token (hidden): ").strip()
+    if not token:
+        raise SecretError("No token given. Nothing was changed.")
+    fields = write_secret(project, CLAUDE, {"fire_url": url, "fire_token": token}, keep_old=keep_old)
+    print(f"Saved {CLAUDE} (fields: {', '.join(fields)}).")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Put Winnowbox's secrets into Google Secret Manager.")
+    parser.add_argument("--project", required=True, help="the Google Cloud project")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--new-password", action="store_true", help="replace the login password (also signs every browser out)"
+    )
+    group.add_argument(
+        "--claude", action="store_true", help="store the Claude routine's fire URL and token (asked, hidden)"
+    )
+    parser.add_argument(
+        "--show-once", action="store_true", help="not a Mac: print the generated password and token one time"
+    )
+    parser.add_argument(
+        "--keep-old-versions", action="store_true", help="disable older secret versions but don't destroy them"
+    )
+    args = parser.parse_args(argv)
+    try:
+        if args.claude:
+            set_claude(args.project, keep_old=args.keep_old_versions)
+        else:
+            set_core(
+                args.project, new_password=args.new_password, show_once=args.show_once, keep_old=args.keep_old_versions
+            )
+    except SecretError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

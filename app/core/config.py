@@ -1,0 +1,300 @@
+"""Configuration: plain settings from the environment, secrets from three JSON values.
+
+Environment the container receives (WP10 wires these; the three secret values come from
+Secret Manager, one JSON object each):
+
+====================== =============================================================================
+Name                   Meaning
+====================== =============================================================================
+``WINNOWBOX_CORE``     JSON of secret ``winnowbox-core``: ``database_url``, ``password_hash``
+                       (scrypt, from ``app.core.auth.hash_password``), ``session_key`` (at least 32
+                       random characters) and ``agent_token_hash`` (hex sha256 of the agent bearer
+                       token, from ``app.core.auth.hash_agent_token``).
+``WINNOWBOX_GMAIL``    JSON of secret ``winnowbox-gmail``: ``client_id``, ``client_secret``,
+                       ``refresh_token``, ``address``. ``{}`` or unset means "not connected".
+``WINNOWBOX_CLAUDE``   JSON of secret ``winnowbox-claude``: ``fire_url``, ``fire_token``.
+                       ``{}`` or unset means "not connected".
+``<NAME>_FILE``        For each of the three names above, a path to a file holding the same JSON
+                       (a mounted secret). Used only when ``<NAME>`` itself is not set.
+``DATABASE_URL``       Postgres address. Wins over ``database_url`` in the core secret (CI, tests).
+``PUBLIC_BASE_URL``    The app's public origin, for example ``https://app.example.com``. Builds the
+                       callback URL, the allowed ``Origin`` and the cookie flavour. ``http`` is
+                       accepted only for ``localhost``, ``127.0.0.1`` and ``[::1]``. Defaults to
+                       ``http://localhost:8000`` unless the real Gmail mode or a routine/local
+                       runner needs it; it must be ``https`` on Cloud Run (``K_SERVICE`` is set).
+``GMAIL_MODE``         ``demo`` (default) or ``real``.
+``RUNNER_MODE``        ``demo`` (default), ``disabled``, ``routine`` or ``local``.
+``RUNNER_DELIVERY``    ``callback`` (default) or ``connector``.
+``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``, ``RUNNER_MAX_FIRES_PER_HOUR``  integers.
+``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
+====================== =============================================================================
+
+Start-up refuses (``ConfigError``): ``TEST_HOOKS`` with ``GMAIL_MODE=real``, and
+``GMAIL_MODE=real`` with ``RUNNER_MODE=demo`` (guide section 6). Nothing in this module puts a
+secret value in an error message or in a ``repr``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from fastapi import Request
+from pydantic import Field, ValidationError
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+__all__ = [
+    "ClaudeSecrets",
+    "Config",
+    "ConfigError",
+    "CoreSecrets",
+    "GmailSecrets",
+    "get_config",
+    "load_config",
+]
+
+DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+SECRET_ENV_NAMES = {"core": "WINNOWBOX_CORE", "gmail": "WINNOWBOX_GMAIL", "claude": "WINNOWBOX_CLAUDE"}
+
+
+class ConfigError(RuntimeError):
+    """The configuration is unusable. The message names settings, never their values."""
+
+
+# ---------------------------------------------------------------- secrets
+
+
+@dataclass(frozen=True, repr=False)
+class CoreSecrets:
+    """The ``winnowbox-core`` secret. Any field may be ``None`` (login then always fails)."""
+
+    database_url: str | None = None
+    password_hash: str | None = None
+    session_key: str | None = None
+    agent_token_hash: str | None = None
+
+    def __repr__(self) -> str:
+        return "CoreSecrets(<redacted>)"
+
+
+@dataclass(frozen=True, repr=False)
+class GmailSecrets:
+    """The ``winnowbox-gmail`` secret (WP2 builds ``RealGmail`` from it)."""
+
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    address: str
+
+    def __repr__(self) -> str:
+        return "GmailSecrets(<redacted>)"
+
+
+@dataclass(frozen=True, repr=False)
+class ClaudeSecrets:
+    """The ``winnowbox-claude`` secret (WP4 builds ``RoutineRunner`` from it)."""
+
+    fire_url: str
+    fire_token: str
+
+    def __repr__(self) -> str:
+        return "ClaudeSecrets(<redacted>)"
+
+
+# ---------------------------------------------------------------- config
+
+
+class Config(BaseSettings):
+    """Validated settings. Built by ``load_config`` only; the environment is read there, not here."""
+
+    model_config = SettingsConfigDict(extra="forbid", frozen=True)
+
+    gmail_mode: Literal["demo", "real"] = "demo"
+    runner_mode: Literal["demo", "disabled", "routine", "local"] = "demo"
+    runner_delivery: Literal["callback", "connector"] = "callback"
+    database_url: str = Field(repr=False)
+    public_base_url: str = DEFAULT_PUBLIC_BASE_URL
+    inbox_max_threads: int = Field(default=300, ge=1, le=5000)
+    run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
+    runner_max_fires_per_hour: int = Field(default=20, ge=1, le=1000)
+    test_hooks: bool = False
+    core: CoreSecrets = Field(default_factory=CoreSecrets, repr=False)
+    gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
+    claude_secrets: ClaudeSecrets | None = Field(default=None, repr=False)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)  # the environment is read by load_config, from an explicit mapping
+
+    @property
+    def origin(self) -> str:
+        """``scheme://host[:port]`` of ``public_base_url``: the one ``Origin`` the app accepts."""
+        parts = urlsplit(self.public_base_url)
+        return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def secure_cookies(self) -> bool:
+        """True for an https public address. Only localhost over http gets the plain cookie."""
+        return urlsplit(self.public_base_url).scheme == "https"
+
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"", "0", "false", "no", "off"}
+
+
+def _parse_bool(name: str, raw: str) -> bool:
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ConfigError(f"{name} must be 1 or 0")
+
+
+def _read_secret_json(env: Mapping[str, str], name: str) -> dict[str, Any] | None:
+    """The parsed JSON object in ``$name`` or in the file named by ``$name_FILE``; ``None`` if unset or ``{}``."""
+    raw = env.get(name)
+    if raw is None and env.get(f"{name}_FILE"):
+        try:
+            raw = Path(env[f"{name}_FILE"]).read_text(encoding="utf-8")
+        except OSError:
+            raise ConfigError(f"{name}_FILE cannot be read") from None
+    if raw is None or not raw.strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ConfigError(f"{name} is not valid JSON") from None
+    if not isinstance(data, dict):
+        raise ConfigError(f"{name} must be a JSON object")
+    return data or None
+
+
+def _text(data: Mapping[str, Any], name: str, key: str) -> str | None:
+    value = data.get(key)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ConfigError(f"{name}.{key} must be a string")
+    return value
+
+
+def _required_keys(data: Mapping[str, Any], name: str, keys: tuple[str, ...]) -> dict[str, str]:
+    values = {key: _text(data, name, key) for key in keys}
+    missing = [key for key, value in values.items() if value is None]
+    if missing:
+        raise ConfigError(f"{name} is missing: {', '.join(missing)}")
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def _check_public_url(url: str, *, on_cloud_run: bool) -> str:
+    parts = urlsplit(url.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ConfigError("PUBLIC_BASE_URL must be an http(s) address")
+    hostname = parts.hostname or ""
+    if parts.scheme == "http" and hostname not in LOCAL_HOSTS and not hostname.endswith(".localhost"):
+        raise ConfigError("PUBLIC_BASE_URL may use http only for localhost")
+    if on_cloud_run and parts.scheme != "https":
+        raise ConfigError("PUBLIC_BASE_URL must be https on Cloud Run")
+    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+
+
+def load_config(env: Mapping[str, str] | None = None) -> Config:
+    """Read the settings from ``env`` (default: the process environment) and check the mode rules.
+
+    Raises ``ConfigError`` with a message that names settings, never values.
+    """
+    if env is None:
+        import os
+
+        env = os.environ
+
+    core_raw = _read_secret_json(env, SECRET_ENV_NAMES["core"]) or {}
+    core_name = SECRET_ENV_NAMES["core"]
+    core = CoreSecrets(
+        database_url=_text(core_raw, core_name, "database_url"),
+        password_hash=_text(core_raw, core_name, "password_hash"),
+        session_key=_text(core_raw, core_name, "session_key"),
+        agent_token_hash=_text(core_raw, core_name, "agent_token_hash"),
+    )
+    if core.session_key is not None and len(core.session_key) < 32:
+        raise ConfigError(f"{core_name}.session_key must be at least 32 characters")
+
+    gmail_raw = _read_secret_json(env, SECRET_ENV_NAMES["gmail"])
+    gmail = (
+        GmailSecrets(
+            **_required_keys(gmail_raw, "WINNOWBOX_GMAIL", ("client_id", "client_secret", "refresh_token", "address"))
+        )
+        if gmail_raw
+        else None
+    )
+    claude_raw = _read_secret_json(env, SECRET_ENV_NAMES["claude"])
+    claude = (
+        ClaudeSecrets(**_required_keys(claude_raw, "WINNOWBOX_CLAUDE", ("fire_url", "fire_token")))
+        if claude_raw
+        else None
+    )
+
+    database_url = env.get("DATABASE_URL") or core.database_url
+    if not database_url:
+        raise ConfigError("DATABASE_URL is not set and the core secret has no database_url")
+
+    test_hooks = _parse_bool("TEST_HOOKS", env.get("TEST_HOOKS", ""))
+    gmail_mode = env.get("GMAIL_MODE", "demo") or "demo"
+    runner_mode = env.get("RUNNER_MODE", "demo") or "demo"
+
+    public_url = env.get("PUBLIC_BASE_URL")
+    if public_url is None and (gmail_mode == "real" or runner_mode in ("routine", "local")):
+        raise ConfigError("PUBLIC_BASE_URL is required with GMAIL_MODE=real or a routine or local runner")
+    public_url = _check_public_url(public_url or DEFAULT_PUBLIC_BASE_URL, on_cloud_run=bool(env.get("K_SERVICE")))
+
+    values: dict[str, Any] = {
+        "gmail_mode": gmail_mode,
+        "runner_mode": runner_mode,
+        "database_url": database_url,
+        "public_base_url": public_url,
+        "test_hooks": test_hooks,
+        "core": core,
+        "gmail_secrets": gmail,
+        "claude_secrets": claude,
+    }
+    for field, name in (
+        ("runner_delivery", "RUNNER_DELIVERY"),
+        ("inbox_max_threads", "INBOX_MAX_THREADS"),
+        ("run_timeout_minutes", "RUN_TIMEOUT_MINUTES"),
+        ("runner_max_fires_per_hour", "RUNNER_MAX_FIRES_PER_HOUR"),
+    ):
+        if env.get(name):
+            values[field] = env[name]
+
+    try:
+        config = Config(**values)
+    except ValidationError as exc:
+        # Field names and error kinds only: the input values may be secrets.
+        problems = ", ".join(sorted({".".join(str(p) for p in e["loc"]) + f" ({e['type']})" for e in exc.errors()}))
+        raise ConfigError(f"invalid settings: {problems}") from None
+
+    if config.test_hooks and config.gmail_mode == "real":
+        raise ConfigError("TEST_HOOKS=1 is refused when GMAIL_MODE=real")
+    if config.gmail_mode == "real" and config.runner_mode == "demo":
+        raise ConfigError("GMAIL_MODE=real is refused with RUNNER_MODE=demo")
+    return config
+
+
+def get_config(request: Request) -> Config:
+    """FastAPI dependency: the config that ``startup`` stored on the app."""
+    config: Config = request.app.state.config
+    return config

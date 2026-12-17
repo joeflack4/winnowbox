@@ -1,0 +1,305 @@
+"""scripts/deploy.sh (with a fake gcloud and curl), plus checks on terraform/*.tf, the Dockerfile and the deploy job."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+
+import pytest
+import yaml
+
+from tests.scripts.conftest import ROOT
+from tests.scripts.fakes import Fakes
+
+NUMBER = "7654321"
+BASE = {
+    "PROJECT_ID": "test-project",
+    "REGION": "test-region1",
+    "RUNTIME_SA": "runtime@test-project.iam.gserviceaccount.com",
+    "BUILDER_SA": "builder@test-project.iam.gserviceaccount.com",
+    "WIF_PROVIDER": f"projects/{NUMBER}/locations/global/workloadIdentityPools/pool/providers/prov",
+    "CHECK_DELAY": "0",
+}
+URL = f"https://winnowbox-{NUMBER}.test-region1.run.app"
+
+
+def deploy(fakes: Fakes, **extra: str) -> subprocess.CompletedProcess[str]:
+    fakes.set_service_url(URL)
+    env = {**fakes.env, **BASE, **extra}
+    return subprocess.run(
+        ["bash", str(ROOT / "scripts" / "deploy.sh")], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def deploy_args(fakes: Fakes) -> list[str]:
+    (args,) = [a for a in fakes.calls("gcloud") if a[:2] == ["run", "deploy"]]
+    return args
+
+
+def value_of(args: list[str], flag: str) -> str:
+    return args[args.index(flag) + 1]
+
+
+def test_deploy_flags(fakes: Fakes) -> None:
+    done = deploy(fakes, GMAIL_MODE="real", RUNNER_MODE="disabled")
+    assert done.returncode == 0, done.stderr
+    args = deploy_args(fakes)
+    assert args[2] == "winnowbox"
+    assert value_of(args, "--max-instances") == "1"
+    assert value_of(args, "--min-instances") == "0"
+    assert value_of(args, "--memory") == "512Mi"
+    assert value_of(args, "--cpu") == "1"
+    assert value_of(args, "--service-account") == BASE["RUNTIME_SA"]
+    assert value_of(args, "--build-service-account") == f"projects/test-project/serviceAccounts/{BASE['BUILDER_SA']}"
+    assert "--no-invoker-iam-check" in args
+
+
+def test_secrets_are_references_and_modes_are_plain_settings(fakes: Fakes) -> None:
+    assert deploy(fakes, GMAIL_MODE="real", RUNNER_MODE="routine", RUNNER_DELIVERY="connector").returncode == 0
+    args = deploy_args(fakes)
+    refs = dict(item.split("=", 1) for item in value_of(args, "--set-secrets").split(","))
+    assert refs == {
+        "WINNOWBOX_CORE": "winnowbox-core:latest",
+        "WINNOWBOX_GMAIL": "winnowbox-gmail:latest",
+        "WINNOWBOX_CLAUDE": "winnowbox-claude:latest",
+    }
+    env = dict(item.split("=", 1) for item in value_of(args, "--set-env-vars").split(","))
+    assert env == {
+        "GMAIL_MODE": "real",
+        "RUNNER_MODE": "routine",
+        "RUNNER_DELIVERY": "connector",
+        "PUBLIC_BASE_URL": URL,
+    }
+    assert "TEST_HOOKS" not in " ".join(args)
+
+
+def test_defaults_are_demo_and_blank_variables_count_as_unset(fakes: Fakes) -> None:
+    assert deploy(fakes, GMAIL_MODE="", RUNNER_MODE="", RUNNER_DELIVERY="").returncode == 0
+    env = dict(item.split("=", 1) for item in value_of(deploy_args(fakes), "--set-env-vars").split(","))
+    assert (env["GMAIL_MODE"], env["RUNNER_MODE"], env["RUNNER_DELIVERY"]) == ("demo", "demo", "callback")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"GMAIL_MODE": "real", "RUNNER_MODE": "demo"},
+        {"GMAIL_MODE": "maybe"},
+        {"RUNNER_MODE": "everything"},
+        {"RUNNER_DELIVERY": "carrier-pigeon"},
+        {"WIF_PROVIDER": "not-a-provider-path"},
+    ],
+)
+def test_bad_settings_stop_before_gcloud(fakes: Fakes, extra: dict[str, str]) -> None:
+    done = deploy(fakes, **extra)
+    assert done.returncode == 2
+    assert fakes.calls("gcloud") == []
+
+
+def test_the_log_never_shows_the_address_or_project_number(fakes: Fakes) -> None:
+    done = deploy(fakes)
+    assert done.returncode == 0, done.stderr
+    shown = (done.stdout + done.stderr).splitlines()
+    mask_lines = [line for line in shown if line.startswith("::add-mask::")]
+    assert mask_lines == [f"::add-mask::{NUMBER}"]
+    rest = "\n".join(line for line in shown if not line.startswith("::add-mask::"))
+    assert NUMBER not in rest
+    assert "run.app" not in rest
+
+
+def test_the_check_requests_only_three_paths_and_never_signs_in(fakes: Fakes) -> None:
+    assert deploy(fakes).returncode == 0
+    paths = {a[-1].removeprefix(URL) for a in fakes.calls("curl")}
+    assert paths == {"/api/health", "/", "/api/inbox"}
+    for args in fakes.calls("curl"):
+        assert "-X" not in args
+        assert "--data" not in args
+        assert "--header" not in args
+        assert "-H" not in args
+
+
+def test_inbox_must_answer_401(fakes: Fakes) -> None:
+    fakes.set_curl_codes({"/api/inbox": 200})
+    done = deploy(fakes)
+    assert done.returncode == 1
+    assert "/api/inbox" in done.stderr
+    fakes.set_curl_codes({"/api/health": 503})
+    assert deploy(fakes).returncode == 1
+
+
+def test_a_page_that_is_not_the_app_fails_the_check(fakes: Fakes) -> None:
+    fakes.set_curl_codes({"/api/inbox": 401, "body": "<html>something else</html>"})
+    assert deploy(fakes).returncode == 1
+
+
+def test_inbox_401_passes(fakes: Fakes) -> None:
+    fakes.set_curl_codes({"/api/inbox": 401})
+    assert deploy(fakes).returncode == 0
+
+
+def test_a_different_real_address_updates_the_public_base_url(fakes: Fakes) -> None:
+    fakes.set_curl_codes({"/api/inbox": 401})
+    fakes.set_service_url("https://elsewhere.example.com")
+    env = {**fakes.env, **BASE}
+    done = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "deploy.sh")], env=env, capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    (update,) = [a for a in fakes.calls("gcloud") if a[:3] == ["run", "services", "update"]]
+    assert value_of(update, "--update-env-vars") == "PUBLIC_BASE_URL=https://elsewhere.example.com"
+    assert "elsewhere" not in done.stdout + done.stderr
+
+
+# ---- the terraform files (not applied here)
+
+TF = {path.name: path.read_text() for path in (ROOT / "terraform").glob("*.tf")}
+ALL_TF = "\n".join(TF.values())
+
+
+def test_terraform_never_holds_a_secret_value() -> None:
+    assert "google_secret_manager_secret_version" not in ALL_TF
+    assert "secret_data" not in ALL_TF
+    assert "sensitive" not in ALL_TF  # nothing needs hiding because nothing secret is here
+
+
+def test_terraform_makes_exactly_the_three_secrets_and_gives_the_runtime_account_only_those() -> None:
+    assert re.search(r'toset\(\["winnowbox-core", "winnowbox-gmail", "winnowbox-claude"\]\)', TF["main.tf"])
+    assert ALL_TF.count('resource "google_secret_manager_secret"') == 1
+    grants = re.findall(r'resource "(google_\w+_iam_\w+)" "(\w+)"', ALL_TF)
+    assert ("google_secret_manager_secret_iam_member", "runtime") in grants
+    # no project-wide grant to the runtime account, and nothing authoritative that could remove other grants
+    assert 'member   = "serviceAccount:${google_service_account.runtime.email}"' not in re.sub(
+        r'resource "google_secret_manager_secret_iam_member".*?\n}\n', "", ALL_TF, flags=re.S
+    )
+    assert not re.search(r'resource "google_\w+_iam_(policy|binding)"', ALL_TF)
+    assert "secretAccessor" in TF["main.tf"]
+    assert ALL_TF.count("secretAccessor") == 1
+
+
+def test_terraform_trust_admits_one_repo_id_on_main_pushes_only() -> None:
+    condition = re.search(r"attribute_condition = (.*)", TF["deployer.tf"])
+    assert condition
+    text = condition.group(1)
+    assert "assertion.repository_id == '${var.github_repository_id}'" in text
+    assert "assertion.ref == 'refs/heads/main'" in text
+    assert "'push'" in text
+    assert "pull_request" not in text
+
+
+def test_terraform_changes_nothing_that_exists_when_create_deployer_is_false() -> None:
+    # every resource that touches the shared deploy accounts or the pool is gated on create_deployer
+    for kind in ("google_service_account", "google_project_iam_member", "google_iam_workload_identity_pool"):
+        for match in re.finditer(
+            rf'resource "{kind}" "(deployer|builder|github)" \{{(.*?)\n\}}\n', TF["deployer.tf"], re.S
+        ):
+            assert "var.create_deployer" in match.group(2), match.group(1)
+    assert 'data "google_iam_workload_identity_pool" "existing"' in TF["deployer.tf"]
+    assert "create_deployer" in TF["variables.tf"]
+    block = re.search(r'variable "create_deployer" \{.*?\n\}', TF["variables.tf"], re.S)
+    assert block is not None
+    assert not re.search(r"^\s*default\s*=", block.group(0), re.M)  # the owner must choose
+
+
+def test_terraform_outputs_the_six_github_secrets() -> None:
+    for name in (
+        "GCP_PROJECT_ID",
+        "GCP_REGION",
+        "GCP_RUNTIME_SA",
+        "GCP_BUILDER_SA",
+        "GCP_DEPLOYER_SA",
+        "GCP_WIF_PROVIDER",
+    ):
+        assert name in TF["outputs.tf"]
+
+
+# ---- the deploy job in ci.yml
+
+WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+TEST_JOBS = ["lint", "types", "pytest", "web", "docker"]
+
+
+def test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests() -> None:
+    job = WORKFLOW["jobs"]["deploy"]
+    condition = job["if"]
+    assert "github.ref == 'refs/heads/main'" in condition
+    assert "github.event_name == 'push'" in condition
+    assert "vars.DEPLOY == 'true'" in condition
+    for name in TEST_JOBS:
+        assert name in job["needs"]
+    # every other job in the file (the test jobs, Playwright when WP9 adds it) must be a dependency
+    others = [name for name in WORKFLOW["jobs"] if name != "deploy"]
+    assert sorted(job["needs"]) == sorted(others), "add every test job to the deploy job's needs"
+
+
+def test_deploy_job_has_least_permissions_and_pinned_actions() -> None:
+    job = WORKFLOW["jobs"]["deploy"]
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert WORKFLOW["permissions"] == {"contents": "read"}
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["persist-credentials"] is False
+
+
+def test_untrusted_pull_requests_cannot_reach_the_deploy_credentials() -> None:
+    raw = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "pull_request_target" not in raw
+    assert "workflow_run" not in raw
+    triggers = WORKFLOW.get("on", WORKFLOW.get(True))
+    assert set(triggers) <= {"push", "pull_request", "workflow_dispatch"}
+    # only the deploy job uses the GCP secrets
+    for name, job in WORKFLOW["jobs"].items():
+        if name != "deploy":
+            assert "secrets." not in yaml.safe_dump(job)
+
+
+def test_the_project_number_is_masked_before_anything_that_could_print_it() -> None:
+    steps = WORKFLOW["jobs"]["deploy"]["steps"]
+    first = steps[0]
+    assert "::add-mask::" in first["run"]
+    assert "uses" not in first
+
+
+def test_deploy_job_passes_the_six_secrets_and_three_variables_only() -> None:
+    job = WORKFLOW["jobs"]["deploy"]
+    used = set(re.findall(r"secrets\.(\w+)", yaml.safe_dump(job)))
+    assert used == {
+        "GCP_PROJECT_ID",
+        "GCP_REGION",
+        "GCP_BUILDER_SA",
+        "GCP_RUNTIME_SA",
+        "GCP_WIF_PROVIDER",
+        "GCP_DEPLOYER_SA",
+    }
+    assert set(re.findall(r"vars\.(\w+)", yaml.safe_dump(job))) == {
+        "DEPLOY",
+        "GMAIL_MODE",
+        "RUNNER_MODE",
+        "RUNNER_DELIVERY",
+    }
+
+
+# ---- the container
+
+
+def test_dockerfile_runs_as_a_non_root_user_and_ships_no_secrets_or_scripts() -> None:
+    text = (ROOT / "Dockerfile").read_text()
+    assert re.search(r"^USER 10001", text, re.M)
+    assert "COPY . " not in text
+    ignored = (ROOT / ".dockerignore").read_text()
+    for line in ("terraform", "scripts", ".env*", "*.tfstate*", "client_secret*.json"):
+        assert line in ignored.splitlines()
+
+
+def test_scripts_are_executable_and_parse() -> None:
+    for name in ("deploy.sh", "set_secrets.py", "gmail_connect.py"):
+        assert (ROOT / "scripts" / name).stat().st_mode & 0o100, name
+    assert subprocess.run(["bash", "-n", str(ROOT / "scripts" / "deploy.sh")], check=False).returncode == 0
+
+
+def test_env_names_match_the_apps_config() -> None:
+    from app.core.config import SECRET_ENV_NAMES
+
+    script = (ROOT / "scripts" / "deploy.sh").read_text()
+    for env_name in SECRET_ENV_NAMES.values():
+        assert f"{env_name}=winnowbox-" in script

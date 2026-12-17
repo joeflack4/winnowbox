@@ -1,6 +1,7 @@
 name: CI
 
-# Test jobs only. The deploy job is added by WP10; Playwright by WP9.
+# Test jobs, then a deploy job that runs only on main when the repository variable DEPLOY is "true" (docs/SETUP.md).
+# Playwright is added by WP9: its job name must also be added to `needs` of the deploy job.
 on:
   push:
     branches: [main]
@@ -104,3 +105,47 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ | grep -qi "<div id=\"root\">"
           # Once WP1 and WP5 land, also expect: /api/inbox answers 401 without a session.
           docker rm -f wb
+
+  # Deploys to Cloud Run with no stored key: GitHub proves who it is to Google for this one run.
+  #  - Only main, only a push, only when DEPLOY is "true", and only after every test job above passed.
+  #  - Pull requests never reach this job, so a fork's or a branch's code has no way to get the credentials. Google
+  #    also refuses the token unless it names this repository's ID, the main branch and a push (terraform/deployer.tf).
+  #  - The job can read the repository, and ask for GitHub's identity token. Nothing else.
+  #  - Deploy settings are GitHub secrets only because a public repository's logs are public. The Google project
+  #    number is also masked, before any step that could print it (it is part of the service's address).
+  deploy:
+    needs: [lint, types, pytest, web, docker]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      REGION: ${{ secrets.GCP_REGION }}
+      BUILDER_SA: ${{ secrets.GCP_BUILDER_SA }}
+      RUNTIME_SA: ${{ secrets.GCP_RUNTIME_SA }}
+      WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GMAIL_MODE: ${{ vars.GMAIL_MODE }}
+      RUNNER_MODE: ${{ vars.RUNNER_MODE }}
+      RUNNER_DELIVERY: ${{ vars.RUNNER_DELIVERY }}
+    steps:
+      - name: Hide the project number from the log
+        run: |
+          number="$(cut -d/ -f2 <<<"$WIF_PROVIDER")"
+          case "$number" in '' | *[!0-9]*) echo "GCP_WIF_PROVIDER looks wrong." >&2; exit 1 ;; esac
+          echo "::add-mask::$number"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Deploy and check
+        run: bash scripts/deploy.sh

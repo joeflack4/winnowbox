@@ -255,3 +255,16 @@ The router (`app/router.tsx`) already imports these names. WP6 defines the props
 - Email text is rendered as text nodes only; `dangerouslySetInnerHTML` and `innerHTML` fail lint (and a test keeps it so).
 - Reordering: `@dnd-kit/core` and `@dnd-kit/sortable` (with `KeyboardSensor` and `sortableKeyboardCoordinates`), plus Up and Down buttons.
 - Radix: `import { Dialog, DropdownMenu, Toast, Tooltip, ... } from "radix-ui"`.
+
+## Notes from the finished packages (these win over the signatures above)
+
+- **Database dependency.** Always `Depends(get_conn, scope="function")`. FastAPI's default ends a `yield` dependency after the response has been sent, so the client could hear "done" before the commit, or despite a failed one. A test must prove that a failed commit is never answered as a success.
+- `app.state.pool` is a small `Database` object with `connection()`, not a pool with worker tasks.
+- `create_app` installs the error handlers.
+- Cookie helpers: `make_session_cookie(response, value, config)`, `clear_session_cookie(response, config)`, `session_cookie_name(config)`. `require_origin` is for login.
+- `get_run` and `list_runs` take `gmail=` (pass `request.app.state.gmail`); demo runs finish through it.
+- `claim_run_for_result` only checks; the atomic claim is inside `apply_run_result`. Call them in that order.
+- A run in `needs_input` is cancelled (`superseded`) when the owner starts again for the same action and thread.
+- `run_idempotent`: an `ApiError` from the handler frees the key. Any other exception keeps it. A handler whose outside call has an unknown outcome returns its own `unknown` answer.
+- `intersect_actions` never offers apply-to-jobs. It does include Confirm when every row is in an AI section, so the bulk bar must not show Confirm twice.
+- `build_reply` and `build_forward` raise `ValueError` for bad recipients: call `validate_recipients` first.

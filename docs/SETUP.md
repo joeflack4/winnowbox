@@ -1,0 +1,221 @@
+# Set up your own Winnowbox
+
+Winnowbox is a private inbox manager for one Gmail account. This page takes you from nothing to your own copy on Google Cloud Run, using a free Postgres database. Allow about an hour. You can stop after step 7: that gives you a working copy in **demo mode**, with made-up emails and nothing connected to your mailbox. Gmail (step 8) and Claude (step 9) are separate, later steps.
+
+**What it costs:** usually nothing. It runs one small container that sleeps when idle, and never more than one at a time. Set a [budget alert](https://console.cloud.google.com/billing/budgets) anyway.
+
+**Where secrets live.** Your login password and the agent token are made on your Mac and kept in its Keychain. Google Secret Manager keeps only their hashes. GitHub holds six deploy settings (not passwords), because a public repository's logs are public. No password, token or key is ever a GitHub secret, a file in the repository, or Terraform state.
+
+## 1. What you need
+
+- A Mac (the scripts keep your password in the Keychain; see the note in step 5 for other systems), with Python 3.13, [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 or newer, [gcloud](https://cloud.google.com/sdk/docs/install) and the [GitHub CLI](https://cli.github.com).
+- A GitHub account, and a [Google Cloud](https://console.cloud.google.com) project with billing turned on.
+- A free [Neon](https://neon.com) account (or any Postgres that Cloud Run can reach over the internet).
+- For step 8, the Google account that owns the mailbox. For step 9, a Claude account that can create routines.
+
+## 2. Make the database
+
+In Neon, create a **new** project (so that nothing is shared with another app) and copy its connection string. It ends in `?sslmode=require`. Put it in your Keychain without typing it on a command line (a value after `-w` would show in the process list; with nothing after `-w`, the command asks you, hidden):
+
+```bash
+security add-generic-password -U -s winnowbox-neon-url -a "$USER" -w
+```
+
+The app creates its own tables on first start. You don't run any SQL.
+
+## 3. Copy the repository and sign in to Google
+
+```bash
+gh repo fork OWNER/winnowbox --clone && cd winnowbox
+gh repo set-default YOUR_GITHUB_NAME/winnowbox   # so later commands use your copy
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
+gcloud auth login --update-adc
+gcloud auth application-default set-quota-project YOUR_PROJECT
+gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com --project YOUR_PROJECT
+```
+
+The last line turns on two free services that Terraform needs. On GitHub, open your copy's **Actions** tab and turn workflows on.
+
+## 4. Create the Google Cloud side with Terraform
+
+```bash
+cp terraform/example.tfvars terraform/winnowbox.tfvars     # git ignores it
+gh api repos/{owner}/{repo} --jq .id                        # your copy's numeric ID, for the settings file
+```
+
+Fill in `winnowbox.tfvars`. Then read the plan before you apply it:
+
+```bash
+terraform -chdir=terraform init
+terraform -chdir=terraform plan -var-file=winnowbox.tfvars -out=setup.tfplan
+terraform -chdir=terraform apply setup.tfplan
+```
+
+Terraform **only adds**. It never holds a secret's value. Keep `terraform.tfstate` private and backed up; git ignores it.
+
+**Is this a new project with no GitHub deploys set up?** Set `create_deployer = true`. The plan adds:
+
+| What | Why |
+|---|---|
+| The accounts `winnowbox-runtime`, `winnowbox-deployer`, `winnowbox-builder` | The app, the deploys and the container builds each get their own account |
+| The three secrets `winnowbox-core`, `winnowbox-gmail`, `winnowbox-claude`, all empty | Values come in step 5 |
+| For the runtime account, the right to read those three secrets and nothing else | Least privilege |
+| Project roles for the deploy and build accounts, and the right for the deployer to act as the other two | So a deploy can build and run the service |
+| A workload identity pool and a provider that trusts **only your repository's numeric ID, on `main`, for a push** | Keyless deploys: no key file exists |
+| The Google APIs these need | Already-on is fine, and nothing is turned off later |
+
+**Does the project already deploy from GitHub without keys** (for example for another app)? Set `create_deployer = false` and fill in the three existing values in `example.tfvars`: the pool's name, the deploy account and the build account. Terraform then **does not manage or change any of them**. The plan adds only:
+
+| What | Why |
+|---|---|
+| The account `winnowbox-runtime` | The app's own account |
+| The three empty secrets, and the right for that account to read those three only | Same as above |
+| The right for the existing deploy account to act as `winnowbox-runtime` | Needed to deploy a service that runs as it |
+| One **new provider** in the existing pool, trusting only this repository's ID, on `main`, for a push | The existing provider admits one other repository and is left alone |
+| A grant that lets identities from this repository (by ID) act as the existing deploy account | Additive: its other grants stay |
+| The Secret Manager API (already on is fine) | |
+
+Two things to know about sharing a deploy account. It already holds project-wide Cloud Run rights, so this repository's `main` branch could deploy any service in the project. Only you can merge to `main`, but treat that branch as trusted. And the existing deploy account needs no other change.
+
+## 5. Add the secrets
+
+```bash
+.venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
+```
+
+It reads the database address from the Keychain item `winnowbox-neon-url` (or asks, hidden), makes a login password (24 random bytes) and an agent token, and saves both in your Keychain as `winnowbox-password` and `winnowbox-agent-token`. Google receives only their hashes, in `winnowbox-core`, together with the database address and a session key. The two other secrets get an empty `{}` so that the service can start.
+
+Running it again is safe: it changes only what is missing or wrong, keeps your other fields, and adds a new secret version only if something changed. Old versions are disabled and then destroyed, but only after the new one has been read back and checked. That keeps you inside the free allowance of six active versions. Add `--keep-old-versions` to keep the disabled ones.
+
+It prints only field names. To copy your password: `security find-generic-password -s winnowbox-password -w | pbcopy`.
+
+*Not a Mac?* The Keychain is a Mac feature. Add `--show-once` and the script prints the new password and agent token one time, for your password manager. Nothing is kept for later runs, so each run then makes new ones.
+
+## 6. Give GitHub the settings
+
+Six deploy settings (secrets, because a public repository's logs are public) and four variables:
+
+```bash
+terraform -chdir=terraform output -json deploy_settings |
+  python3 -c 'import json,sys; [print(f"{k}={v}") for k, v in json.load(sys.stdin).items()]' | gh secret set -f -
+gh variable set GMAIL_MODE --body demo
+gh variable set RUNNER_MODE --body demo
+gh variable set RUNNER_DELIVERY --body callback
+```
+
+| Secret | Holds |
+|---|---|
+| `GCP_PROJECT_ID`, `GCP_REGION` | Where the service runs |
+| `GCP_WIF_PROVIDER` | The keyless trust entry from step 4 |
+| `GCP_DEPLOYER_SA`, `GCP_BUILDER_SA`, `GCP_RUNTIME_SA` | The three accounts |
+
+| Variable | Values | Meaning |
+|---|---|---|
+| `DEPLOY` | `true` | Turns deploys on. Anything else, or unset, tests only |
+| `GMAIL_MODE` | `demo`, `real` | `demo` is a fake mailbox of made-up emails |
+| `RUNNER_MODE` | `demo`, `disabled`, `routine`, `local` | `demo` returns canned results; `disabled` turns skill actions off |
+| `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
+
+Before the first deploy, check that the planned address is free, so that no other service is replaced. The service is called `winnowbox`, and its address is `https://winnowbox-PROJECTNUMBER.REGION.run.app`. Request it and expect a 404:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://winnowbox-$(gcloud projects describe YOUR_PROJECT --format 'value(projectNumber)').YOUR_REGION.run.app/"
+```
+
+## 7. Deploy and sign in
+
+```bash
+gh variable set DEPLOY --body true
+git commit --allow-empty -m "Deploy" && git push
+```
+
+Every push to `main` is tested, and **after all the tests pass** it is deployed, only when `DEPLOY` is `true`. The deploy job never runs for a pull request, so a change that isn't merged can't reach your Google account. After the deploy it requests three things and nothing else, and never signs in: `/api/health` (expects 200), `/` (the login page) and `/api/inbox` (expects 401).
+
+Find the address and open it (use the Keychain command from step 5 for the password):
+
+```bash
+gcloud run services describe winnowbox --region YOUR_REGION --project YOUR_PROJECT --format 'value(status.url)'
+```
+
+The address contains your Google project number. The deploy log hides it; don't paste it in public places. Every page then shows "Demo mode: made-up emails."
+
+## 8. Connect Gmail
+
+You do this once, and only the mailbox's owner can.
+
+1. Signed in to Google **as the mailbox account**, create a new Google Cloud project for the sign-in. It needs no billing. Choose the **Personal** audience when asked: such an app works only for your own account, shows no warning screen, and its refresh token does not expire after 7 days. The choice can't be changed later. (If it is not offered, use an External app, publish it to "In production" and accept one unverified-app warning. Never leave it in "Testing": its tokens die after 7 days.)
+2. In that project, enable the **Gmail API**, then create an OAuth client of type **Desktop app** and download its JSON file.
+3. Run, using that file's path:
+
+   ```bash
+   .venv/bin/python scripts/gmail_connect.py --project YOUR_PROJECT --client-file PATH_TO_CLIENT_FILE.json
+   ```
+
+   It asks which mailbox you expect, opens Google's consent page, and receives the answer on a loopback address of your computer (random port, one-time state, PKCE). It asks for one permission, `gmail.modify`, which can read, label, archive, trash and send but can never delete permanently. If the mailbox that signed in differs from the one you typed, nothing is saved. Otherwise it saves the client ID and secret, the refresh token and the address to `winnowbox-gmail`, and prints `Saved. Mailbox matches.` It offers to delete the client file at the end; say yes.
+4. Switch to real mode. A fake runner may never act on real mail, so set the runner at the same time:
+
+   ```bash
+   gh variable set GMAIL_MODE --body real
+   gh variable set RUNNER_MODE --body disabled
+   git commit --allow-empty -m "Switch to real mode" && git push
+   ```
+
+Secrets are read when an instance starts, so a deploy is how a change takes effect at once. If Gmail later stops working, the refresh token has probably been revoked, unused for six months, or invalidated by a password change: run the script again.
+
+## 9. Connect Claude (optional)
+
+Skill actions (classify, organize, list job postings, apply to jobs) need a Claude Code routine. Create one by following `docs/runner/ROUTINE_PROMPT.md` and `docs/runner/SKILL_CONTRACT.md` (written with the runner package), and give its environment the agent token:
+
+```bash
+security find-generic-password -s winnowbox-agent-token -w | pbcopy
+```
+
+Then store the routine's fire URL and token. The script asks for both with hidden input:
+
+```bash
+.venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --claude
+gh variable set RUNNER_MODE --body routine
+```
+
+Deploy again. Another computer can run the skills instead: set `RUNNER_MODE=local` and follow the instructions in `scripts/local_runner.py`.
+
+## 10. Switching modes
+
+Change a variable with `gh variable set NAME --body VALUE`, then deploy again (push to `main`, for example an empty commit).
+
+| `GMAIL_MODE` | `RUNNER_MODE` | Result |
+|---|---|---|
+| `demo` | `demo` | Made-up emails, canned results. The first deploy |
+| `real` | `disabled` | Your mailbox, no skill actions. After step 8 |
+| `real` | `routine` or `local` | Your mailbox and skill actions. After step 9 |
+| `real` | `demo` | **Refused at start-up**: a fake runner must never seem to act on real mail |
+
+If `GMAIL_MODE=real` but nothing is connected, the app starts and shows "Gmail is not connected". Nothing ever switches from real to demo on its own after an error.
+
+## 11. Change the password
+
+```bash
+.venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
+```
+
+This makes a new password, replaces the one in your Keychain, and stores its hash. It also replaces the session key, so every browser is signed out. If a later step fails, the Keychain keeps the old password. Deploy again for it to take effect at once. Nothing else in `winnowbox-core` changes.
+
+To replace the agent token, delete its Keychain item, run the script without options (it makes a new one and stores its hash), then update the routine's environment:
+
+```bash
+security delete-generic-password -s winnowbox-agent-token
+.venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
+```
+
+## 12. Remove everything
+
+1. Delete the Cloud Run service: `gcloud run services delete winnowbox --region YOUR_REGION --project YOUR_PROJECT`.
+2. Run `terraform -chdir=terraform destroy -var-file=winnowbox.tfvars`. It removes only what it created, including the three secrets and their stored values. With `create_deployer = false`, the shared deploy accounts and pool stay as they were.
+3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+4. Delete the Claude routine.
+5. Delete the Keychain items: `for s in winnowbox-password winnowbox-agent-token winnowbox-neon-url; do security delete-generic-password -s $s; done`.
+6. Delete the GitHub secrets and variables, or the repository.
+
+## What was tested
+
+The scripts and Terraform files were tested with fakes only: a fake `gcloud`, a fake Keychain, a fake Google sign-in and a fake `curl`. Nothing here was run against a real Google project when this page was written. Terraform was formatted but not validated or applied. The first real deploy is the first real test of step 4 onward.

@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from app import __version__
 from app.api import actions, agent, classification, inbox, labels, runs, session, settings, testhooks, threads
 from app.api.schemas import Health
+from app.core.errors import install_error_handlers
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -148,6 +149,7 @@ def create_app(*, web_dist: Path | None = None) -> FastAPI:
         openapi_url=None,  # the contract is docs/api/openapi.yaml; tests read app.openapi()
     )
     app.add_middleware(SecurityHeadersMiddleware)
+    install_error_handlers(app)
 
     health = APIRouter()
 
