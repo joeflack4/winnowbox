@@ -134,10 +134,10 @@ Every push to `main` is tested, and **after all the tests pass** it is deployed,
 Find the address and open it (use the Keychain command from step 5 for the password):
 
 ```bash
-gcloud run services describe winnowbox --region YOUR_REGION --project YOUR_PROJECT --format 'value(status.url)'
+echo "https://winnowbox-$(gcloud projects describe YOUR_PROJECT --format 'value(projectNumber)').YOUR_REGION.run.app"
 ```
 
-The address contains your Google project number. The deploy log hides it; don't paste it in public places. Every page then shows "Demo mode: made-up emails."
+Use exactly this address: Cloud Run also gives the app a second one, and signing in there is refused. The address contains your Google project number. The deploy log hides it; don't paste it in public places. Every page then shows "Demo mode: made-up emails."
 
 ## 8. Connect Gmail
 
