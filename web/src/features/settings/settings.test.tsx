@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { axe } from "vitest-axe";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ACTION_ID } from "@/mocks/fixtures";
+import { formatSyncedAt } from "@/features/inbox/format";
 import { mockDb } from "@/mocks/handlers";
 import { server } from "@/mocks/server";
 import { installDomPolyfills, renderWithApp } from "@/mocks/test-utils";
@@ -301,7 +302,8 @@ describe("connections and pipeline steps", () => {
     const card = heading.closest("section") as HTMLElement;
     await within(card).findByText("Demo (made-up mail)");
     expect(within(card).getByText("Demo (pretend Claude)")).toBeInTheDocument();
-    expect(within(card).getByText(/\d:\d\d (AM|PM)/)).toBeInTheDocument();
+    // the fixture's date is fixed, so compare with the formatter instead of assuming it is today
+    expect(within(card).getByText(formatSyncedAt("2026-12-16T12:00:00Z"))).toBeInTheDocument();
   });
 
   it("lists pipeline steps read only, with a disabled Sync from skill marked later", async () => {
