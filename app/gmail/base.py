@@ -125,6 +125,10 @@ class GmailMessage:
     """The ``References`` header (may be empty)."""
     plain: str | None = None
     html: str | None = None
+    snippet: str = field(default="", repr=False)
+    """Gmail's short text preview (about 200 characters, entity-decoded; ``""`` when unknown).
+    Present even for header-only reads. Used only as a hint (see ``app.gmail.sync.organized_marker``);
+    never stored."""
 
     @property
     def sent_by_owner(self) -> bool:

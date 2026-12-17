@@ -75,5 +75,12 @@ async def shutdown(app: FastAPI) -> None:
     db: Database | None = getattr(app.state, "pool", None)
     if db is not None:
         await db.close()
+    gmail = getattr(app.state, "gmail", None)
+    aclose = getattr(gmail, "aclose", None)  # RealGmail owns an HTTP client; FakeGmail has nothing to close
+    if aclose is not None:
+        try:
+            await aclose()
+        except Exception:
+            logger.warning("closing the Gmail client failed")
     app.state.gmail = None
     app.state.runner = None
