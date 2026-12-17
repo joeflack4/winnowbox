@@ -1,0 +1,14 @@
+{
+  "_note": "The Playwright smoke subset: what `npm test` runs by default. `npm run test:all` (or TEST_ALL=1) runs every test on both profiles. Each entry is a test title (or its start) from a file in tests/. A test not listed still runs in the full run. A title that matches no test fails the run.",
+  "desktop": [
+    "the right password opens the inbox, and the password never reaches the page",
+    "a wrong password is refused with a message and nothing opens",
+    "sections come in the owner's order, Uncategorized first",
+    "a thread opens in place under its row, on the same page",
+    "ticking adds at once, unticking removes at once, there is no Save",
+    "Classify one email: the row works, then moves to the AI section of the label chosen"
+  ],
+  "phone-390": [
+    "tapping the subject opens the email in place and a second tap closes it"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "_note": "The Vitest smoke subset: what `npm test` runs by default. `npm run test:all` (or TEST_ALL=1) runs every test file. List test files relative to web/. A file not listed still runs in the full run. A listed file that no longer exists fails the run.",
+  "files": [
+    "src/api/client.test.ts",
+    "src/api/classify-repeat.test.tsx",
+    "src/features/login/safe-target.test.ts",
+    "src/features/inbox/outcome.test.ts",
+    "src/test/deps.test.ts",
+    "src/test/lint-rules.test.ts"
+  ]
+}

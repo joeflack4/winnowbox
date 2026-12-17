@@ -215,7 +215,7 @@ def test_terraform_outputs_the_six_github_secrets() -> None:
 # ---- the deploy job in ci.yml
 
 WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
-TEST_JOBS = ["lint", "types", "pytest", "web", "docker"]
+TEST_JOBS = ["lint", "types", "pytest", "web", "e2e", "docker"]
 
 
 def test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests() -> None:
@@ -226,9 +226,28 @@ def test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests() 
     assert "vars.DEPLOY == 'true'" in condition
     for name in TEST_JOBS:
         assert name in job["needs"]
-    # every other job in the file (the test jobs, Playwright when WP9 adds it) must be a dependency
+    # every other job in the file (the test jobs and the smoke Playwright job) must be a dependency
     others = [name for name in WORKFLOW["jobs"] if name != "deploy"]
     assert sorted(job["needs"]) == sorted(others), "add every test job to the deploy job's needs"
+
+
+def test_the_quick_test_jobs_run_in_parallel_and_the_smoke_subsets() -> None:
+    jobs = WORKFLOW["jobs"]
+    for name in TEST_JOBS:
+        assert "needs" not in jobs[name], f"{name} should not wait for another job"
+    runs = [step.get("run", "") for step in jobs["pytest"]["steps"]]
+    assert "pytest --smoke-strict" in runs  # the smoke subset, failing on a stale list
+    assert not any("--all" in run for job in jobs.values() for step in job["steps"] for run in [step.get("run", "")])
+
+
+def test_full_tests_workflow_never_deploys() -> None:
+    raw = (ROOT / ".github" / "workflows" / "full-tests.yml").read_text()
+    full = yaml.safe_load(raw)
+    triggers = full.get("on", full.get(True))
+    assert set(triggers) == {"workflow_dispatch", "schedule"}  # never a push or a pull request
+    assert "deploy" not in full["jobs"]
+    assert "secrets." not in raw and "id-token" not in raw
+    assert "scripts/deploy.sh" not in raw
 
 
 def test_deploy_job_has_least_permissions_and_pinned_actions() -> None:

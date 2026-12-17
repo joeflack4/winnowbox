@@ -1,0 +1,127 @@
+# The smoke subset: what `pytest` runs by default (about 10% of the suite). `pytest --all` or TEST_ALL=1 runs everything.
+# One entry per line: a test file (all its tests), or `file::test_name` (that test, every parameter of it).
+# Paths are relative to the repository root. Lines starting with # and blank lines are ignored.
+# A test not named here still runs in the full run, so a new file or test needs no entry to be tested.
+# If an entry no longer matches anything (a test was renamed or removed), the run says so; CI fails on it
+# (--smoke-strict), so update the line.
+
+# --- contract, privacy and fresh database ---
+tests/test_contract.py::test_spec_is_valid_openapi
+tests/test_contract.py::test_every_route_has_unique_operation_id
+tests/test_contract.py::test_state_changing_session_routes_require_csrf_and_idempotency
+tests/test_contract.py::test_no_model_without_schema
+tests/test_contract.py::test_internal_literals_match_wire_enums
+tests/test_contract.py::test_job_spec_to_dict_matches_schema
+tests/test_no_private_data.py::test_repository_has_no_private_data
+tests/api/test_served_contract.py
+tests/unit/core/test_migrate_seed.py::test_migrations_apply_once
+tests/unit/core/test_migrate_seed.py::test_seeding_twice_changes_nothing
+tests/unit/core/test_migrate_seed.py::test_seeded_actions_match_the_guide
+tests/unit/core/test_migrate_seed.py::test_forced_actions_visibility_skills_and_handlers
+tests/unit/core/test_migrate_seed.py::test_a_failing_file_rolls_back_and_is_not_recorded
+tests/unit/core/test_migrate_seed.py::test_two_instances_migrating_at_once_apply_each_file_once
+tests/unit/core/test_migration_0003.py::test_it_is_safe_to_run_twice_and_the_seed_does_not_bring_the_actions_back
+
+# --- app wiring and security headers ---
+tests/test_app.py::test_health_needs_no_session
+tests/test_app.py::test_security_headers_on_every_response
+tests/test_app.py::test_test_hooks_refused_with_real_gmail
+
+# --- sign-in, sessions, lockout, CSRF, idempotency ---
+tests/unit/core/test_csrf.py
+tests/unit/core/test_auth.py::test_hash_and_verify
+tests/unit/core/test_auth.py::test_wrong_password_is_invalid_credentials
+tests/unit/core/test_auth.py::test_login_is_refused_when_no_password_is_configured
+tests/unit/core/test_auth.py::test_lockout_after_five_failures_per_address
+tests/unit/core/test_auth.py::test_tampered_forged_and_expired_cookies_are_refused
+tests/unit/core/test_auth.py::test_no_session_key_means_no_session
+tests/unit/core/test_auth.py::test_agent_token
+tests/unit/core/test_auth.py::test_agent_token_cannot_open_a_session_route
+tests/unit/core/test_auth.py::test_agent_token_without_a_stored_hash_is_never_accepted
+tests/unit/core/test_idempotency.py::test_repeat_returns_the_first_answer
+tests/unit/core/test_idempotency.py::test_missing_key_is_refused_and_handler_not_called
+tests/unit/core/test_idempotency.py::test_same_key_other_body_or_route_is_422
+tests/unit/core/test_idempotency.py::test_simultaneous_requests_run_the_handler_once
+tests/unit/core/test_idempotency.py::test_unexpected_error_keeps_the_key_and_never_runs_again
+tests/api/test_security.py
+
+# --- sync ---
+tests/api/test_inbox.py::test_demo_inbox_shape
+tests/api/test_inbox.py::test_sync_answers_202_with_progress_until_complete
+tests/api/test_inbox.py::test_sync_repeat_with_the_same_key_syncs_once
+tests/api/test_inbox.py::test_real_mode_sync_then_inbox_from_the_cache
+tests/gmail/test_sync.py::test_full_sync_runs_in_chunks_with_progress_and_ends_complete
+tests/gmail/test_sync.py::test_incremental_drops_archived_and_deleted_threads_and_adds_new_ones
+tests/gmail/test_sync.py::test_a_partly_finished_full_sync_is_never_shown_as_complete
+tests/gmail/test_sync.py::test_two_syncs_at_once_leave_a_correct_cache
+tests/gmail/test_sync.py::test_auth_error_surfaces_and_leaves_the_cache_alone
+tests/gmail/test_sync.py::test_the_snippet_is_never_stored
+tests/gmail/test_sync.py::test_write_through_of_an_archived_thread_removes_it_but_still_returns_the_header
+
+# --- Gmail writes: label change, archive, trash, send, confirm ---
+tests/api/test_threads.py::test_add_and_remove_labels
+tests/api/test_threads.py::test_ai_labels_cannot_be_added_by_hand_but_can_be_removed
+tests/api/test_threads.py::test_archive_removes_from_inbox
+tests/api/test_threads.py::test_archive_failure_leaves_the_thread
+tests/api/test_threads.py::test_trash_moves_to_trash_and_never_deletes
+tests/api/test_threads.py::test_trash_failure_and_partial
+tests/api/test_threads.py::test_label_change_gmail_failure_keeps_the_row_and_reports_it
+tests/api/test_threads.py::test_move_replaces_groupable_labels_and_keeps_priority
+tests/api/test_threads.py::test_confirm_moves_the_row_with_one_gmail_call
+tests/api/test_threads.py::test_confirm_double_submit_and_repeat
+tests/api/test_threads.py::test_confirm_refuses_a_non_ai_label_per_pair
+tests/api/test_threads.py::test_confirm_bulk_partial_failure_and_gmail_failure
+tests/api/test_send.py::test_reply_threads_correctly_and_is_stored_in_the_thread
+tests/api/test_send.py::test_forward_sends_a_new_message_with_the_original_text
+tests/api/test_send.py::test_double_submit_with_one_key_sends_once
+tests/api/test_send.py::test_two_identical_requests_at_once_send_one_message
+tests/api/test_send.py::test_lost_answer_not_found_says_unknown_and_never_resends
+tests/api/test_send.py::test_unexpected_gmail_error_while_sending_is_502_and_nothing_is_sent
+tests/api/test_crud.py::test_ai_prefix_names_are_reserved
+tests/api/test_crud.py::test_label_create_rename_delete_and_list
+tests/unit/domain/test_confirm.py::test_plan_confirm
+tests/gmail/test_real.py::test_guard_allows_only_label_deletes
+tests/gmail/test_real.py::test_guard_refuses_permanent_delete_paths
+tests/gmail/test_real.py::test_no_permanent_delete_endpoint_exists_in_the_code
+tests/gmail/test_real.py::test_real_client_cannot_be_made_to_delete_mail
+tests/gmail/test_real.py::test_modify_is_one_call_with_both_lists_then_rereads_headers
+tests/gmail/test_real.py::test_send_posts_base64url_raw_and_thread_id_then_reads_stored_headers
+tests/gmail/test_real.py::test_send_is_never_retried_after_a_timeout_or_5xx
+tests/gmail/test_real.py::test_invalid_grant_is_an_auth_error_and_nothing_is_called_or_faked
+tests/gmail/test_real.py::test_error_messages_never_carry_gmail_text
+tests/gmail/test_contract_suite.py::test_modify_adds_and_removes_in_one_call
+tests/gmail/test_contract_suite.py::test_trash_leaves_inbox_and_keeps_the_thread
+tests/gmail/test_contract_suite.py::test_send_into_a_thread_adds_a_sent_message_and_keeps_the_rest
+
+# --- classify end to end through apply_run_result, and the agent callback checks ---
+tests/api/test_runs.py::test_classify_one_thread_completes_and_adds_only_the_ai_label
+tests/api/test_runs.py::test_callback_applies_the_ai_label_only_and_the_nonce_works_once
+tests/api/test_runs.py::test_callback_never_creates_a_real_label_or_sends_to_a_third_party
+tests/api/test_runs.py::test_callback_rejects_unknown_labels_wrong_kinds_and_big_results
+tests/api/test_runs.py::test_done_rule_archives_an_exact_newest_done_from_anyone
+tests/api/test_runs.py::test_classify_is_refused_outside_uncategorized_and_for_foreign_threads
+tests/api/test_runs.py::test_one_active_run_per_thread_and_action
+tests/api/test_real_gmail.py::test_newer_reply_after_the_message_was_read_is_not_archived_over_http
+tests/api/test_real_gmail.py::test_classify_reads_only_the_last_message_and_the_callback_refreshes_the_cache
+tests/runner/test_results.py::test_a_nonce_works_once
+tests/runner/test_results.py::test_wrong_nonce_on_a_finished_run_is_still_401
+tests/runner/test_results.py::test_claim_checks_the_nonce_in_constant_time_and_by_hash
+tests/runner/test_results.py::test_only_a_firing_or_running_run_takes_a_result
+tests/runner/test_results.py::test_classify_adds_only_ai_labels_on_listed_threads
+tests/runner/test_results.py::test_thread_not_in_the_run_is_never_touched
+tests/runner/test_results.py::test_unusable_labels_are_rejected_and_nothing_changes
+tests/runner/test_results.py::test_more_than_100_items_is_invalid_and_changes_nothing
+tests/runner/test_results.py::test_two_posts_of_one_result_change_gmail_once
+tests/runner/test_results.py::test_a_send_with_a_lost_answer_is_unknown_and_never_resent
+tests/runner/test_results.py::test_organize_replies_to_the_mailbox_address_only
+tests/runner/test_results.py::test_auth_failure_stops_further_changes
+tests/runner/test_service.py::test_start_then_callback_completes_the_run
+tests/runner/test_service.py::test_demo_run_completes_after_the_delay_through_apply_run_result
+tests/runner/test_service.py::test_canned_answers_are_never_applied_with_a_real_mailbox
+tests/runner/test_service.py::test_two_clicks_at_once_make_one_run
+
+# --- deploy rules (the checks on ci.yml and scripts/deploy.sh) ---
+tests/scripts/test_deploy_and_infra.py::test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests
+tests/scripts/test_deploy_and_infra.py::test_untrusted_pull_requests_cannot_reach_the_deploy_credentials
+tests/scripts/test_deploy_and_infra.py::test_deploy_job_has_least_permissions_and_pinned_actions
+tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_and_three_variables_only
