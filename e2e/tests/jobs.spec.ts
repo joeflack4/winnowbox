@@ -191,7 +191,7 @@ test("an answer that needs the owner's choice is shown with its question and num
   await expect(ask).toContainText("Staff Data Engineer · Northwind Labs");
   await panel(page).getByRole("checkbox", { name: /^2\. Platform Engineer/ }).check();
   await start(page).click();
-  await expect(toasts(page).getByText("Apply to jobs started")).toBeVisible();
+  await expect(toasts(page).getByText("Apply to jobs started").last()).toBeVisible(); // the first run's toast may still be showing
   // the question is superseded by the new run
   const next = await onlyRun(hooks, page);
   expect(next.id).not.toBe(run.id);
