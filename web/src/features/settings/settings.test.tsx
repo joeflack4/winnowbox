@@ -181,24 +181,35 @@ describe("action order", () => {
     const always = await screen.findByRole("list", { name: "Always first" });
     expect(itemsOf(always).join("|")).toMatch(/Confirm classification.*Classify.*Apply to jobs.*Classify all/s);
     expect(within(always).queryByRole("button")).toBeNull();
-    expect(screen.getByText(/Each one takes one of the 5 button places, so on those rows only 4/)).toBeInTheDocument();
+    expect(screen.getByText(/takes one of the button places for actions, so on those rows one fewer/)).toBeInTheDocument();
   });
 
-  it("marks the first five published actions as shown as buttons, and not the draft", async () => {
+  it("marks the first actions that get a button place (the setting minus Move, Label and Archive), and not the draft", async () => {
     renderWithApp(<SettingsPage />);
     const list = await screen.findByRole("list", { name: "Action order" });
     const items = within(list).getAllByRole("listitem");
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(5); // Archive and Delete are always shown, so they are not in the order
+    expect(items.map((item) => item.textContent).join("|")).not.toMatch(/Archive|Delete/);
     const marked = items.filter((item) => within(item).queryByText("Shown as buttons"));
-    expect(marked.map((item) => item.textContent)).toEqual([
-      expect.stringContaining("Archive"),
-      expect.stringContaining("Delete"),
-      expect.stringContaining("List job postings"),
-      expect.stringContaining("Organize hierarchy"),
-      expect.stringContaining("Reply"),
-    ]);
+    expect(marked.map((item) => item.textContent)).toEqual([expect.stringContaining("List job postings"), expect.stringContaining("Organize hierarchy")]); // 5 - 3 = 2
+    expect(screen.getByText(/the first 2 published actions show as buttons/)).toBeInTheDocument();
+    expect(screen.getByText(/always shown on every row/)).toBeInTheDocument();
     const draft = items.find((item) => item.textContent?.includes("Update WorkFlowy"));
     expect(within(draft as HTMLElement).getByText("Draft")).toBeInTheDocument();
+  });
+
+  it("follows the Buttons on each row setting: 3 or fewer marks none, 10 marks every published one", async () => {
+    const user = userEvent.setup();
+    renderWithApp(<SettingsPage />);
+    const stepper = await screen.findByRole("group", { name: "Buttons on each row" });
+    for (let i = 0; i < 2; i += 1) await user.click(within(stepper).getByRole("button", { name: "Fewer buttons" }));
+    await waitFor(() => expect(mocks.settings.row_buttons).toBe(3));
+    const list = await screen.findByRole("list", { name: "Action order" });
+    await waitFor(() => expect(within(list).queryAllByText("Shown as buttons")).toHaveLength(0));
+    for (let i = 0; i < 7; i += 1) await user.click(within(stepper).getByRole("button", { name: "More buttons" }));
+    await waitFor(() => expect(mocks.settings.row_buttons).toBe(10));
+    await waitFor(() => expect(within(list).queryAllByText("Shown as buttons")).toHaveLength(4)); // all four published ones, never the draft
+    expect(within(stepper).getByRole("button", { name: "More buttons" })).toBeDisabled(); // 10 is the limit
   });
 
   it("sends exactly the non-forced action IDs, drafts included, and shows the new order after the server answers", async () => {

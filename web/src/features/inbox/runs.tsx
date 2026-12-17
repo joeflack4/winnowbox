@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/api/client";
 import { useActions, useDocumentVisible, useInbox, useRun } from "@/api/hooks";
@@ -51,6 +52,40 @@ export function runTitle(run: Pick<Run, "action_id" | "kind" | "skill">, actions
   return run.skill ?? "Claude run";
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export interface OutcomeWords {
+  text: string;
+  /** A classify run that left emails without a label: the page to improve the rules is worth a link. */
+  linkToRules: boolean;
+}
+
+/** Whether a run is a classify run (by its action, or its skill name). */
+export function isClassifyRun(run: Pick<Run, "action_id" | "skill">, actions: readonly Action[] | undefined): boolean {
+  const handler = actions?.find((candidate) => candidate.id === run.action_id)?.handler;
+  return handler === "classify" || handler === "classify_all" || (run.skill ?? "").startsWith("classify");
+}
+
+/** What a finished run did, in plain words instead of counters. Counts only: no message text is involved. */
+export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome">, actions: readonly Action[] | undefined): OutcomeWords | null {
+  const outcome = run.outcome;
+  if (!outcome) return null;
+  const { applied, failed, skipped } = outcome;
+  if (isClassifyRun(run, actions)) {
+    const parts: string[] = [];
+    if (applied > 0 && skipped > 0) parts.push(`${applied} labelled, ${skipped} had no fitting label.`);
+    else if (applied > 0) parts.push(`${applied} labelled.`);
+    else if (skipped > 0) parts.push(`No label fitted ${plural(skipped, "email", "emails")}. ${skipped === 1 ? "It stays" : "They stay"} in Uncategorized.`);
+    if (failed > 0) parts.push(`${failed} could not be labelled.`);
+    return { text: parts.join(" ") || "Nothing to label.", linkToRules: skipped > 0 };
+  }
+  const parts: string[] = [];
+  if (applied > 0) parts.push(`Done for ${plural(applied, "email", "emails")}.`);
+  if (skipped > 0) parts.push(`${plural(skipped, "email was", "emails were")} skipped.`);
+  if (failed > 0) parts.push(`${plural(failed, "email", "emails")} could not be done.`);
+  return { text: parts.join(" ") || "Nothing to do.", linkToRules: false };
+}
+
 // ---- details dialog --------------------------------------------------------------------------
 
 interface RunDetailsApi {
@@ -88,6 +123,7 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
   const cancel = useCancelRun();
   const data = run.data;
   const title = data ? runTitle(data, actions.data) : "Run details";
+  const words = data ? outcomeWords(data, actions.data) : null;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description="What Claude is doing for this request.">
@@ -158,9 +194,15 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
           {data.outcome ? (
             <section aria-label="Outcome">
               <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Outcome</h3>
-              <p className="text-text tabular-nums">
-                {data.outcome.applied} applied, {data.outcome.failed} failed, {data.outcome.skipped} skipped
-              </p>
+              <p className="text-text">{words?.text}</p>
+              {words?.linkToRules ? (
+                <p className="mt-1">
+                  <Link to="/classification" onClick={onClose} className="text-accent hover:underline">
+                    Describe your labels on the Classification page
+                  </Link>{" "}
+                  to help Claude choose.
+                </p>
+              ) : null}
             </section>
           ) : null}
 
@@ -194,6 +236,7 @@ export function useRunPolling(): void {
   const client = useQueryClient();
   const { toast } = useToast();
   const { openRun } = useRunDetails();
+  const navigate = useNavigate();
   const inbox = useInbox();
   const visible = useDocumentVisible();
   const announced = useRef(new Set<string>());
@@ -211,8 +254,13 @@ export function useRunPolling(): void {
         const title = runTitle(run, actions);
         const details = { label: "Details", onClick: () => openRun(runId) };
         if (run.status === "completed") {
-          const outcome = run.outcome ? `${run.outcome.applied} applied, ${run.outcome.failed} failed` : undefined;
-          toast({ title: `${title} finished`, description: outcome, tone: run.outcome?.failed ? "info" : "ok", action: details });
+          const words = outcomeWords(run, actions);
+          toast({
+            title: `${title} finished`,
+            description: words?.text,
+            tone: run.outcome?.failed || words?.linkToRules ? "info" : "ok",
+            action: words?.linkToRules ? { label: "Classification", onClick: () => navigate("/classification") } : details,
+          });
         } else if (run.status === "needs_input") {
           toast({ title: `${title} needs your input`, tone: "info", action: details });
         } else if (run.status === "failed" || run.status === "unknown") {
@@ -227,7 +275,7 @@ export function useRunPolling(): void {
         // The run list is already refreshed; a missing toast is fine.
       }
     },
-    [client, openRun, toast],
+    [client, navigate, openRun, toast],
   );
 
   useQuery({

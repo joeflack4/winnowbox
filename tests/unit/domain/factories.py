@@ -138,8 +138,6 @@ def seeded_actions() -> list[ActionDef]:
             locked=True,
             skill="classify-all-emails",
         ),
-        action("archive", handler="archive", position=1, locked=True),
-        action("trash", handler="trash", position=2, locked=True),
         action(
             "list-job-postings",
             visibility=Visibility(type="label_prefix", prefix="job"),

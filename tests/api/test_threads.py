@@ -179,6 +179,17 @@ async def test_move_replaces_groupable_labels_and_keeps_priority(wb: Wb) -> None
     )
 
 
+async def test_move_to_uncategorized_with_a_null_label_removes_group_labels_only(wb: Wb) -> None:
+    r = await wb.post("/api/threads/move", {"thread_ids": [T["label_and_priority"]], "label_id": None})
+    assert r.status_code == 200 and result(r.json(), T["label_and_priority"])["status"] == "ok"
+    names = names_of(wb, T["label_and_priority"])
+    assert "priority:very-high" in names and INBOX in names  # priority labels stay
+    assert {"finance", "receipts", "news", "travel"}.isdisjoint(names)
+    assert T["label_and_priority"] in section(r.json()["inbox_patch"], "uncategorized")["thread_ids"]
+    missing = await wb.post("/api/threads/move", {"thread_ids": [T["news"]]})  # null is allowed, absent is not
+    assert missing.status_code == 422
+
+
 async def test_move_refuses_ai_priority_and_unknown_targets(wb: Wb) -> None:
     for label, code in (("?news", "label_reserved"), ("priority:high", "validation_error")):
         r = await wb.post("/api/threads/move", {"thread_ids": [T["news"]], "label_id": wb.lid(label)})

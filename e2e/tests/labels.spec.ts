@@ -6,50 +6,52 @@ const ROUNDUP = "Weekly roundup: ten links worth your time"; // only the label "
 
 const bar = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Bulk actions" });
 
-test.describe("in the inbox", () => {
+test.describe("in the inbox (the bulk bar's Label menu)", () => {
   test.beforeEach(async ({ page }) => {
     await openInbox(page);
   });
 
+  const menu = (page: import("@playwright/test").Page) => page.getByRole("group", { name: /^Labels for \d+ emails?/ });
+  const openMenu = async (page: import("@playwright/test").Page) => {
+    await bar(page).getByRole("button", { name: "Label" }).click();
+    await expect(menu(page)).toBeVisible();
+    return menu(page);
+  };
+
   test("create a label and add it: the email leaves Uncategorized for the new section", async ({ page }) => {
     await checkbox(row(section(page, "Uncategorized"), LUNCH)).check();
-    await bar(page).getByRole("button", { name: "Add label" }).click();
-    await page.getByRole("menuitem", { name: /Create new label/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Create new label" });
-    await dialog.getByLabel("Label name").fill("lunches");
-    await dialog.getByRole("button", { name: "Create and add" }).click();
-    await expect(toasts(page)).toContainText("Added lunches to 1 email");
+    const labels = await openMenu(page);
+    await labels.getByRole("textbox", { name: "New label name" }).fill("lunches");
+    await labels.getByRole("button", { name: "Create label" }).click();
     await expect(row(section(page, "lunches"), LUNCH)).toBeVisible();
     await expect(row(section(page, "Uncategorized"), LUNCH)).toHaveCount(0);
     expect(await sectionTitles(page)).toContain("lunches");
     expect(Object.keys(await labelIds(page))).toContain("lunches"); // it exists in Gmail now
+    await expect(menu(page).getByRole("checkbox", { name: "lunches" })).toBeChecked();
   });
 
   test("a new label name is checked before anything is sent", async ({ page }) => {
     await checkbox(row(section(page, "Uncategorized"), LUNCH)).check();
-    await bar(page).getByRole("button", { name: "Add label" }).click();
-    await page.getByRole("menuitem", { name: /Create new label/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Create new label" });
-    const create = dialog.getByRole("button", { name: "Create and add" });
-    await dialog.getByLabel("Label name").fill("?mine");
-    await create.click();
-    await expect(dialog.getByRole("alert")).toContainText("can't start with ?");
-    await dialog.getByLabel("Label name").fill("NEWS"); // the same as news, ignoring case
-    await create.click();
-    await expect(dialog.getByRole("alert")).toContainText("already exists");
-    await dialog.getByLabel("Label name").fill("   ");
-    await create.click();
-    await expect(dialog.getByRole("alert")).toContainText("Enter a name.");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const labels = await openMenu(page);
+    const name = labels.getByRole("textbox", { name: "New label name" });
+    await name.fill("?mine");
+    await labels.getByRole("button", { name: "Create label" }).click();
+    await expect(labels.getByRole("alert")).toContainText("can't start with ?");
+    await name.fill("NEWS"); // the same as news, ignoring case
+    await labels.getByRole("button", { name: "Create label" }).click();
+    await expect(labels.getByRole("alert")).toContainText("already exists");
+    await name.fill("   ");
+    await labels.getByRole("button", { name: "Create label" }).click();
+    await expect(labels.getByRole("alert")).toContainText("Enter a name.");
+    await page.keyboard.press("Escape");
     await expect(row(section(page, "Uncategorized"), LUNCH)).toBeVisible(); // nothing changed
     expect(Object.keys(await labelIds(page))).not.toContain("?mine");
   });
 
   test("add an existing label to an email that already has one: it shows in both sections", async ({ page }) => {
     await checkbox(row(section(page, "news"), ROUNDUP)).check();
-    await bar(page).getByRole("button", { name: "Add label" }).click();
-    await page.getByRole("menuitem", { name: "finance" }).click();
-    await expect(toasts(page)).toContainText("Added finance to 1 email");
+    const labels = await openMenu(page);
+    await labels.getByRole("checkbox", { name: "finance" }).check();
     await expect(row(section(page, "finance"), ROUNDUP)).toBeVisible();
     await expect(row(section(page, "news"), ROUNDUP)).toBeVisible();
   });
@@ -57,9 +59,9 @@ test.describe("in the inbox", () => {
   test("remove the last label: the email goes back to Uncategorized", async ({ page }) => {
     await expect(row(section(page, "Uncategorized"), ROUNDUP)).toHaveCount(0);
     await checkbox(row(section(page, "news"), ROUNDUP)).check();
-    await bar(page).getByRole("button", { name: "Remove label" }).click();
-    await page.getByRole("menuitem", { name: "news" }).click();
-    await expect(toasts(page)).toContainText("Removed news from 1 email");
+    const labels = await openMenu(page);
+    await expect(labels.getByRole("checkbox", { name: "news" })).toBeChecked(); // its own label is already ticked
+    await labels.getByRole("checkbox", { name: "news" }).uncheck();
     await expect(row(section(page, "news"), ROUNDUP)).toHaveCount(0);
     await expect(row(section(page, "Uncategorized"), ROUNDUP)).toBeVisible();
     // the news section still has its other email
@@ -69,8 +71,8 @@ test.describe("in the inbox", () => {
   test("removing one of two labels keeps the email in the other section", async ({ page }) => {
     const subject = "Invoice 77 and its receipt";
     await checkbox(row(section(page, "finance"), subject)).check();
-    await bar(page).getByRole("button", { name: "Remove label" }).click();
-    await page.getByRole("menuitem", { name: "finance" }).click();
+    const labels = await openMenu(page);
+    await labels.getByRole("checkbox", { name: "finance" }).uncheck();
     await expect(row(section(page, "finance"), subject)).toHaveCount(0);
     await expect(row(section(page, "receipts"), subject)).toBeVisible();
     await expect(row(section(page, "Uncategorized"), subject)).toHaveCount(0);
@@ -78,17 +80,17 @@ test.describe("in the inbox", () => {
 
   test("a priority label is a tag: adding it does not move the email out of Uncategorized", async ({ page }) => {
     await checkbox(row(section(page, "Uncategorized"), LUNCH)).check();
-    await bar(page).getByRole("button", { name: "Add label" }).click();
-    await page.getByRole("menuitem", { name: "priority:mid", exact: true }).click();
+    const labels = await openMenu(page);
+    await labels.getByRole("checkbox", { name: "priority:mid", exact: true }).check();
     await expect(row(section(page, "Uncategorized"), LUNCH)).toContainText("mid");
     expect(await sectionTitles(page)).not.toContain("priority:mid");
   });
 
-  test("the Add label menu never offers an AI label", async ({ page }) => {
+  test("the Label menu never offers an AI label an email does not have", async ({ page }) => {
     await checkbox(row(section(page, "Uncategorized"), LUNCH)).check();
-    await bar(page).getByRole("button", { name: "Add label" }).click();
-    await expect(page.getByRole("menuitem", { name: "news", exact: true })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "?news" })).toHaveCount(0);
+    const labels = await openMenu(page);
+    await expect(labels.getByRole("checkbox", { name: "news", exact: true })).toBeVisible();
+    await expect(labels.getByRole("checkbox", { name: /^\?news/ })).toHaveCount(0);
   });
 });
 

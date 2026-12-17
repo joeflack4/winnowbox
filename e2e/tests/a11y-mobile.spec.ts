@@ -87,17 +87,26 @@ test.describe("signed out", () => {
   });
 });
 
+/** Reach the row's ellipsis menu by keyboard, open it, and go to Delete (the last item). */
+async function keyboardToDelete(page: Page, lunch: Locator): Promise<void> {
+  await tabTo(page, rowButton(lunch, "More actions"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+}
+
 test("Delete by keyboard: the question has Cancel focused, Escape cancels, Tab reaches Delete, Enter deletes", async ({ page }) => {
   await openInbox(page);
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await tabTo(page, rowButton(lunch, "Delete"));
+  await keyboardToDelete(page, lunch);
   await page.keyboard.press("Enter");
   const ask = page.getByRole("alertdialog");
   await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(ask).toHaveCount(0);
   await expect(row(page, LUNCH)).toBeVisible(); // nothing was deleted
-  await tabTo(page, rowButton(lunch, "Delete"));
+  await keyboardToDelete(page, lunch);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await expect(ask.getByRole("button", { name: "Delete" })).toBeFocused();
@@ -129,20 +138,21 @@ test("closing the New action form puts the keyboard back on the button that open
   await expect(page.getByRole("button", { name: "New action" })).toBeFocused();
 });
 
-test("cancelling the delete question puts the keyboard back on the Delete button", async ({ page }) => {
+test("cancelling the delete question puts the keyboard back on the row's menu button", async ({ page }) => {
   await openInbox(page);
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await tabTo(page, rowButton(lunch, "Delete"));
+  await keyboardToDelete(page, lunch);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(rowButton(lunch, "Delete")).toBeFocused();
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("main"))).toBe(true); // not lost to the page body
+  await expect(rowButton(lunch, "More actions")).toBeFocused();
 });
 
 test("deleting from the delete question leaves the keyboard inside the inbox, not on the page body", async ({ page }) => {
   await openInbox(page);
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await tabTo(page, rowButton(lunch, "Delete"));
+  await keyboardToDelete(page, lunch);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
@@ -276,7 +286,7 @@ test("no row's buttons run off the edge of the screen", async ({ page }) => {
   }
 });
 
-test("the bulk bar stays in view at the bottom while the inbox scrolls, and fits the screen", async ({ page }) => {
+test("the bulk bar stays in view while the inbox scrolls and fits the screen: at the bottom on a phone, under the navbar on a wide screen", async ({ page }, testInfo) => {
   await openInbox(page);
   await row(section(page, "Uncategorized"), LUNCH).getByRole("checkbox").check();
   const bar = page.getByRole("region", { name: "Bulk actions" });
@@ -286,6 +296,9 @@ test("the bulk bar stays in view at the bottom while the inbox scrolls, and fits
   const box = (await bar.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const header = (await page.getByRole("banner").boundingBox())!;
+  if (testInfo.project.name === "phone-390") expect(box.y).toBeGreaterThan(page.viewportSize()!.height / 2);
+  else expect(box.y).toBeGreaterThanOrEqual(header.y + header.height - 1); // directly under the navbar, not over it
 });
 
 test("every control has a name a screen reader can say", async ({ page }) => {

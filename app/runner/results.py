@@ -349,6 +349,22 @@ def _find_label(labels: list[GmailLabel], name: str) -> GmailLabel | None:
     return next((x for x in labels if x.type == "user" and x.name.casefold() == wanted), None)
 
 
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _classify_words(applied: int, failed: int, skipped: int) -> str:
+    """What a classify run did, in plain words (counts only, never message text)."""
+    parts = []
+    if applied:
+        parts.append(f"{applied} labelled")
+    if skipped:
+        parts.append(f"{_plural(skipped, 'email', 'emails')} had no fitting label")
+    if failed:
+        parts.append(f"{failed} could not be labelled")
+    return ", ".join(parts).capitalize() + "." if parts else "Nothing to label."
+
+
 async def _apply_classify(
     conn: AsyncConnection[Any], run: Run, items: tuple[ClassifyItem, ...], gmail: GmailClient | None
 ) -> _Done:
@@ -416,7 +432,7 @@ async def _apply_classify(
             "failed",
             outcome=outcome,
             error_code=code,
-            error_message=f"{applied} applied, {failed} failed, {skipped} skipped",
+            error_message=_classify_words(applied, failed, skipped),
         )
     return _Done("completed", outcome=outcome)
 

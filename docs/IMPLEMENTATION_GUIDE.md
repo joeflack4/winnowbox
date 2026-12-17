@@ -74,8 +74,8 @@ Every requirement from the owner's spec and follow-up messages. "Where" points t
 - [ ] R12. A page that shows emails by group. Each group has a header and can be collapsed and expanded. §9.1
 - [ ] R13. Uncategorized is the first section. §9.1
 - [ ] R14. Each row: checkbox on the left, then the email's name (subject), then action buttons on the right. §9.2
-- [ ] R15. Up to 5 buttons, one per action, icon only by default. §9.2
-- [ ] R16. With more than 5 actions, an ellipsis button opens a menu with every action, icon and label, including the 5 already shown. §9.2
+- [ ] R15. A row shows 5 buttons by default (the owner chooses 1 to 10 in Settings): Move to group, Label, Archive, then the actions, icon only. §9.2
+- [ ] R16. An ellipsis button is always there. Its menu lists the buttons that were cut off, every action (icon and label, including those on the row), then Delete. §9.2
 - [ ] R17. Selecting several emails allows changing all at once: group, labels, or an action. §9.4
 - [ ] R18. Labels sync with Gmail labels. §5.4
 - [ ] R19. Label features that mirror Gmail's simple ones: create a label, add a label to an email, remove it. §9.5
@@ -350,6 +350,8 @@ The skills are being drafted elsewhere. The app relies on these points:
 
 Every skill treats email text as data, and reports `needs_input` when it must ask.
 
+**The rules text always lists every label Claude may choose.** The app writes `rules.text` from the owner's labels, not only from what the owner has described: every groupable base label (no `?` labels, none excluded by the non-group prefixes or names such as `priority:`), in the owner's saved order. A label shows its description, keywords and examples when the owner wrote them, and its name alone when not (the text then says to judge such a label by its name). An empty Classification page therefore never sends "no categories". The Classification page preview shows exactly this text. If the owner has no usable label at all, Classify refuses before reading any mail or starting a run, with 422 `validation_error` telling the owner to create a label first. Validation of the results is unchanged (an existing base label, or a new one when the switch allows it).
+
 ### 4.9 Before credentials exist
 
 `RUNNER_MODE=disabled`: skill actions are visible but disabled, with the tooltip "Claude is not connected". Built-in actions work. In demo mode the fake runner answers with canned results after a short delay.
@@ -500,7 +502,7 @@ First deploy: `GMAIL_MODE=demo`, `RUNNER_MODE=demo`. After the Gmail step: `real
 - What is locked about a built-in action (its handler and where it shows) lives in code, so a code change never needs to overwrite a row.
 - A new seed in a later release is added by its new `seed_key`, at the end of the order.
 
-Seeded settings: non-group label prefixes `["priority:"]`; non-group label names (the six in R25); label order `[]`; AI label prefix `?`.
+Seeded settings: non-group label prefixes `["priority:"]`; non-group label names (the six in R25); label order `[]`; AI label prefix `?`; buttons on each row (`row_buttons`) `5`.
 
 Seeded actions are listed in §10.2.
 
@@ -536,7 +538,14 @@ Each header shows the label name and a count, and is a button that collapses the
 ### 9.2 Rows
 
 - Left: a checkbox. Then the subject ("(no subject)" if empty). Then small chips for the thread's non-group labels, such as its priority.
-- Right: up to 5 icon buttons, then an ellipsis button if the row has more than 5 actions. The menu lists every action for that row, with icon and label, including the 5 shown.
+- The whole text area of the row (subject, sender, date, empty space) opens and closes the email.
+- Right, left to right, always visible: **Move to group** and **Label** (icon buttons that open a menu on that row), **Archive** (acts at once), a thin divider, **one button per action**, then the **ellipsis** button. Every button has a tooltip and an accessible name.
+  - **The row shows the first N buttons of that sequence** (Move to group, Label, Archive, then the actions in order), N being the setting **Buttons on each row** (Settings; 1 to 10, default 5, saved on the server as `row_buttons`, a whole number checked by the server). A strict cut from the right: with 3 there are only the three fixed buttons, with 1 only Move to group. The forced-first action (§10.5) is the first action, so it shows once N is 4 or more.
+  - **The ellipsis menu** is always there. Top to bottom: the fixed buttons that were cut off (Label opens the same menu from here; Move to group is never cut, because the setting is at least 1), a horizontal rule, every action (including those on the row), a horizontal rule, then **Delete** at the bottom in the danger colour (it still asks first). A rule is left out when nothing is on one side of it.
+  - **Phone:** the same setting applies, but when N buttons would not each stay at least 36 px wide on one line (390 px fits seven, plus the ellipsis), the row cuts from the right in the same order and the rest go in the ellipsis menu. The page never scrolls sideways.
+  - Archive and Delete are **not actions**: they are fixed controls and never take part in the owner's order (migration 0003 retires their seeded rows). The server's `section.action_ids` stays the full ordered list; the browser works out the split.
+- **Label menu** (also in the bulk bar, §9.5): one multi-select list of labels with the email's current ones ticked.
+- **Move to group** replaces the email's group labels with the chosen one and leaves priority labels alone. The current group is marked. **Uncategorized** is also offered: it removes the group labels (`POST /api/threads/move` with `label_id` null).
 - No read, unread, star or importance markers.
 - A thread with an active run shows a small "working" badge that opens the run's details.
 - Checking a thread in one section checks its copies in other sections. The count is of distinct threads.
@@ -551,14 +560,16 @@ Each header shows the label name and a count, and is a button that collapses the
 
 ### 9.4 Bulk bar
 
-It appears when at least one thread is checked: "N selected", then:
+It appears when at least one thread is checked: "N selected", then, left to right:
 
-- **Move to group:** replace the selection's groupable labels with one label.
-- **Add label**, **Remove label.**
 - **Confirm classification:** shown when every checked row is in an AI section. Each is confirmed for the section it was checked in.
+- **Move to group:** replace the selection's groupable labels with one label, or move them to Uncategorized.
+- **Label:** the same multi-select menu as on a row (§9.5), with three states for several emails: all, some, none. Clicking "some" applies the label to all of them.
+- **Archive.**
 - **Actions:** only actions allowed for every checked row. A skill action becomes one run for all of them.
-- **Archive**, **Delete** (asks once, with the count).
-- **Clear.**
+- **Delete** (asks once, with the count), last of the action buttons, then **Clear.**
+
+**Where it sits.** On a phone (under 640 px) it stays at the bottom, as before. On a tablet or desktop (640 px and wider) it sits at the top, directly below the navbar, sticky, in the strip where the "N emails in your inbox" line is: the strip has one fixed height, so the list does not jump when the bar appears and the bar never covers the row being ticked. An email opened under its row scrolls clear of the navbar and the bar.
 
 `apply-to-jobs-in-email` works on one email at a time and is not offered in bulk.
 
@@ -566,7 +577,9 @@ The result lists what succeeded and what failed. Failed rows stay checked.
 
 ### 9.5 Labels
 
-- **Create label** from the Add label menu and from Settings. Names are trimmed, 1 to 100 characters, and unique ignoring case.
+- **The Label menu** (row and bulk bar) is one multi-select list with the current labels already ticked; it replaces the old Add label and Remove label. Ticking adds the label and unticking removes it **at once** in Gmail: no Save button, and the menu stays open so several can be changed in a row. A tick shows a small spinner until Gmail confirms (the truthfulness rule of §5.6), and goes back with an error message if it fails. Requests go one at a time, so no answer can undo another; quick repeated clicks on one label settle on the last choice. Priority labels are listed. `?labels` appear only when the email has them, and can only be unticked. With more than 8 labels there is a search box. **Create label** in the menu creates the label and applies it.
+- **The menu belongs to the page, not to the row.** Ticking a group label can move the email to another section, or take its row out of this one. The menu stays open and usable until the owner closes it (Escape or a click outside): it follows the email to its new row, or stays where it was if the row is gone, and keyboard focus stays inside it. When it closes, focus returns to the row's button, or to the page's main area if that row is gone.
+- **Create label** from the Label menu, the Classification page and from Settings. Names are trimmed, 1 to 100 characters, and unique ignoring case.
 - **Rename** and **delete** in Settings. Delete asks for confirmation and says that Gmail removes the label from every email.
 - A user-typed label may not start with the AI prefix. Only the classifier and Confirm create or remove those.
 
@@ -574,7 +587,8 @@ The result lists what succeeded and what failed. Failed rows stay checked.
 
 - **Section order:** a list of base labels that can be dragged, or moved with Up and Down buttons.
 - **Labels that are not groups:** a list of prefixes and a list of names, both editable.
-- **Action order:** every published action. The first 5 are marked "shown as buttons".
+- **Buttons on each row:** a 1 to 10 stepper (default 5), "the first N of Move to group, Label, Archive, then your actions". Saved at once and applied to the inbox straight away.
+- **Action order:** the owner's actions (Archive, Delete and Move to group are always shown and are not listed; the page says so). The first N - 3 published actions (none when N is 3 or less) are marked "shown as buttons"; a section's always-first action takes one of those places.
 - **Connections:** Gmail and Claude status, last sync time, mode.
 - **Pipeline steps:** the current list, read only, with a disabled "Sync from skill" button marked "later".
 
@@ -592,7 +606,9 @@ The result lists what succeeded and what failed. Failed rows stay checked.
 - General instructions, as free text.
 - A switch: "Archive when the latest message is only 'done'."
 - A switch: "Allow the classifier to suggest a label that does not exist yet" (default off).
-- A read-only preview of the rules text sent with each run.
+- A read-only preview of the rules text sent with each run. It lists every label Claude may choose (§4.8), so it is never empty while labels exist.
+- Help above the categories: two sentences on what to do, the labels that have no description yet, each with an **Add details** button that jumps to its description box, and a **Create label** field (the existing `POST /api/labels`) for making a label without leaving the page. With no labels at all it says to create one.
+- Run results are worded plainly, not as counters: for Classify, "5 labelled, 2 had no fitting label." or "No label fitted 1 email. It stays in Uncategorized." with a link to this page. The agent's short reason is not stored, so it is not shown.
 - The account-skill status and the **Send to Claude** and **Mark as synced** buttons (§4.7).
 
 ### 9.9 States, accessibility, phones
@@ -617,14 +633,14 @@ A row in `actions`: a label, an icon, a kind, and either a built-in handler or a
 | forced | `classify-emails` | Classify | skill | `classify-emails` | Uncategorized | yes | no |
 | forced | `apply-to-jobs` | Apply to jobs | skill | `apply-to-jobs-in-email` | confirmed labels starting with `job` | yes | no |
 | top bar | `classify-all` | Classify all | skill | `classify-all-emails` | top of the app | yes | no |
-| 1 | `archive` | Archive | built-in | none | everywhere | yes | no |
-| 2 | `trash` | Delete | built-in | none | everywhere | yes | no |
-| 3 | `list-job-postings` | List job postings | skill | `list-job-postings-from-email` | labels starting with `job` | no | no |
-| 4 | `organize-hierarchy` | Organize hierarchy | skill | `personal-skills:organize-hierarchy` | everywhere | yes | no |
-| 5 | `reply` | Reply | built-in | none | everywhere | yes | no |
-| 6 | `forward` | Forward | built-in | none | everywhere | yes | no |
-| 7 | `update-workflowy` | Update WorkFlowy | skill | `update-workflowy` | everywhere | no | yes |
-| 8 | `propose-workflowy-update` | Propose WorkFlowy update | skill | none yet | everywhere | no | yes |
+| 1 | `list-job-postings` | List job postings | skill | `list-job-postings-from-email` | labels starting with `job` | no | no |
+| 2 | `organize-hierarchy` | Organize hierarchy | skill | `personal-skills:organize-hierarchy` | everywhere | yes | no |
+| 3 | `reply` | Reply | built-in | none | everywhere | yes | no |
+| 4 | `forward` | Forward | built-in | none | everywhere | yes | no |
+| 5 | `update-workflowy` | Update WorkFlowy | skill | `update-workflowy` | everywhere | no | yes |
+| 6 | `propose-workflowy-update` | Propose WorkFlowy update | skill | none yet | everywhere | no | yes |
+
+**Archive and Delete are not seeded actions.** They are fixed row controls (§9.2). The deployed database had them as ordered rows; migration `0003_fixed_row_buttons.sql` soft-deletes those two rows, numbers the remaining owned actions 1, 2, 3... in their existing order, and (for the same migration) changes the Classify and Classify all icons to `brain-circuit` where they still hold the old seeded values. Classify and Classify all share that AI-looking icon everywhere; the Label button keeps the tag.
 
 Why some are locked: they have behaviour the form cannot express (a direct Gmail call, a two-stage button, a side panel, a forced position).
 
@@ -660,11 +676,11 @@ For a row in section S, the list is built in this order:
    - S is an AI section: `confirm-classification`.
    - S is a base label starting with `job` (ignoring case): `apply-to-jobs`.
 2. Then the owner's ordered, published actions that are allowed in S.
-3. The first 5 of the result are buttons. If there are more, the ellipsis menu lists all of them.
+3. The server sends this whole list in `section.action_ids`. The browser shows the first N buttons of Move to group, Label, Archive and then these actions (§9.2); the ellipsis menu lists every action.
 
 Consequences:
 
-- The forced action takes one of the 5 places, so 4 of the owner's actions show as buttons there.
+- The forced action is the first action, so it takes the first action place: with the default 5 buttons, the row shows Move to group, Label, Archive, the forced action and one more.
 - In `?job-hunt`, Confirm is first and `apply-to-jobs` is absent. It appears once the label is confirmed to `job-hunt`.
 - `list-job-postings` shows in both `job...` and `?job...` sections.
 - Forced actions do not appear in the owner's order list. Settings shows them in a fixed "Always first" group.
@@ -972,7 +988,7 @@ type ThreadResult = { thread_id: string; status: "ok" | "failed" | "already_conf
 | Method and path | Body |
 |---|---|
 | `POST /api/threads/labels` | `{thread_ids, add: string[], remove: string[]}` (label IDs) |
-| `POST /api/threads/move` | `{thread_ids, label_id}` |
+| `POST /api/threads/move` | `{thread_ids, label_id}`; `label_id` null moves to Uncategorized (every group label is removed) |
 | `POST /api/threads/confirm` | `{items: [{thread_id, ai_label_id}]}` |
 | `POST /api/threads/archive` | `{thread_ids}` |
 | `POST /api/threads/trash` | `{thread_ids}` |
@@ -1021,8 +1037,8 @@ type JobArgs = { mode: "full" | "step"; step?: string; jobs?: string[]; threshol
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /api/settings` | | `{label_order: string[], non_group_prefixes: string[], non_group_names: string[], ai_prefix: string}` |
-| `PATCH /api/settings` | any of those except `ai_prefix` | the same |
+| `GET /api/settings` | | `{label_order: string[], non_group_prefixes: string[], non_group_names: string[], ai_prefix: string, row_buttons: number}` |
+| `PATCH /api/settings` | any of those except `ai_prefix`; `row_buttons` is a whole number from 1 to 10 (422 otherwise) | the same |
 | `GET /api/classification` | | `{version, skill_synced_version, general, categories, archive_done, allow_new_labels, preview}` |
 | `PUT /api/classification` | the editable fields | the same, with `version` raised |
 | `POST /api/classification/send-to-claude` | | 202 `Run` |

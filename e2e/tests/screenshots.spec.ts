@@ -3,7 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../helpers/app";
-import { openInbox, openPage, openThread, row, rowButton, section } from "../helpers/ui";
+import { openInbox, openPage, openRowMenu, openThread, row, rowButton, section } from "../helpers/ui";
 
 const dir = process.env.E2E_SCREENSHOTS_DIR ?? "";
 
@@ -67,4 +67,45 @@ test("@screenshots classification", async ({ page }, info) => {
   await openPage(page, "Classification");
   await page.getByRole("group", { name: "news" }).getByRole("textbox", { name: "Description" }).fill("Digests and headlines I read later.");
   await shot("08-classification", page, info.project.name);
+});
+
+test("@screenshots label menu", async ({ page }, info) => {
+  await openInbox(page);
+  const contract = row(section(page, "Uncategorized"), "Contract needs your signature");
+  await contract.getByRole("button", { name: "Label", exact: true }).click();
+  await expect(page.getByRole("group", { name: /^Labels for Contract/ })).toBeVisible();
+  await shot("09-label-menu", page, info.project.name, false);
+});
+
+test("@screenshots ellipsis menu", async ({ page }, info) => {
+  await openInbox(page);
+  await openRowMenu(page, row(section(page, "Uncategorized"), "Lunch on Thursday?"));
+  await shot("10-ellipsis-menu", page, info.project.name, false);
+});
+
+test("@screenshots move to group menu", async ({ page }, info) => {
+  await openInbox(page);
+  await row(section(page, "news"), "Weekly roundup: ten links worth your time").getByRole("button", { name: "Move to group" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await shot("11-move-menu", page, info.project.name, false);
+});
+
+test("@screenshots bulk label menu", async ({ page }, info) => {
+  await openInbox(page);
+  await row(section(page, "Uncategorized"), "Contract needs your signature").getByRole("checkbox").check();
+  await row(section(page, "Uncategorized"), "Lunch on Thursday?").getByRole("checkbox").check();
+  await page.getByRole("region", { name: "Bulk actions" }).getByRole("button", { name: "Label" }).click();
+  await expect(page.getByRole("group", { name: /^Labels for 2 emails/ })).toBeVisible();
+  await shot("12-bulk-label-menu", page, info.project.name, false);
+});
+
+test("@screenshots cut-down rows (3 buttons) and settings stepper", async ({ page }, info) => {
+  await openPage(page, "Settings");
+  await page.getByRole("group", { name: "Buttons on each row" }).getByRole("button", { name: "Fewer buttons" }).click();
+  await page.getByRole("group", { name: "Buttons on each row" }).getByRole("button", { name: "Fewer buttons" }).click();
+  await expect(page.getByRole("group", { name: "Buttons on each row" }).locator("output")).toHaveText("3");
+  await shot("13-settings-three-buttons", page, info.project.name, false);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inbox" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();
+  await shot("14-inbox-three-buttons", page, info.project.name, false);
 });

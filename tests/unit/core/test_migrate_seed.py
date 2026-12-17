@@ -32,10 +32,14 @@ async def snapshot(conn: Conn) -> dict[str, list[dict[str, Any]]]:
 async def test_migrations_apply_once(fresh_db: str) -> None:
     c = await connect(fresh_db)
     try:
-        assert await migrate(c) == ["0001_init.sql", "0002_thread_counterpart.sql"]
+        assert await migrate(c) == ["0001_init.sql", "0002_thread_counterpart.sql", "0003_fixed_row_buttons.sql"]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
-        assert [r["name"] for r in await cur.fetchall()] == ["0001_init.sql", "0002_thread_counterpart.sql"]
+        assert [r["name"] for r in await cur.fetchall()] == [
+            "0001_init.sql",
+            "0002_thread_counterpart.sql",
+            "0003_fixed_row_buttons.sql",
+        ]
     finally:
         await c.close()
 
@@ -80,9 +84,10 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
         assert sorted(name for r in results for name in r) == [
             "0001_init.sql",
             "0002_thread_counterpart.sql",
+            "0003_fixed_row_buttons.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 2}
+        assert await cur.fetchone() == {"n": 3}
     finally:
         for c in conns:
             await c.close()
@@ -95,16 +100,23 @@ async def test_seeded_actions_match_the_guide(conn: Conn) -> None:
     actions = await list_actions(conn)
     keys = [a.key for a in actions]
     assert keys == [
-        "confirm-classification", "classify-emails", "apply-to-jobs", "classify-all",
-        "archive", "trash", "list-job-postings", "organize-hierarchy", "reply", "forward",
-        "update-workflowy", "propose-workflowy-update",
-    ]  # fmt: skip
+        "confirm-classification",
+        "classify-emails",
+        "apply-to-jobs",
+        "classify-all",
+        "list-job-postings",
+        "organize-hierarchy",
+        "reply",
+        "forward",
+        "update-workflowy",
+        "propose-workflowy-update",
+    ]  # fmt: skip  (Archive and Delete are fixed row buttons, not seeded actions)
     by = {a.key: a for a in actions}
     assert [a.key for a in actions if a.forced] == keys[:4]
-    assert [by[k].position for k in keys[4:]] == list(range(1, 9))
+    assert [by[k].position for k in keys[4:]] == list(range(1, 7))
     assert {k for k, a in by.items() if a.locked} == {
         "confirm-classification", "classify-emails", "apply-to-jobs", "classify-all",
-        "archive", "trash", "organize-hierarchy", "reply", "forward",
+        "organize-hierarchy", "reply", "forward",
     }  # fmt: skip
     assert not by["list-job-postings"].locked
     assert {k for k, a in by.items() if a.draft} == {"update-workflowy", "propose-workflowy-update"}

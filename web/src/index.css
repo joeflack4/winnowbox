@@ -87,6 +87,8 @@
 
 @layer base {
   :root {
+    /* Height of the sticky navbar; the bulk bar on wide screens sits right under it. */
+    --app-header-h: 3.0625rem;
     color-scheme: dark;
   }
   html,

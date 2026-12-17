@@ -33,7 +33,7 @@ The routine reports through the agent API (`POST /api/agent/runs/{id}/result`). 
 
 Both share one flow. `classify-all-emails` gets every Uncategorized thread (up to 50 per run); `classify-emails` gets the selected rows.
 
-**Input.** `threads` holds the **last message only** (the app sends nothing older). `last_message_from_owner` is true only when the last message has Gmail's `SENT` label. `rules.text` holds the categories.
+**Input.** `threads` holds the **last message only** (the app sends nothing older). `last_message_from_owner` is true only when the last message has Gmail's `SENT` label. `rules.text` holds the categories: every label you may choose, each with the owner's description, keywords and examples where written, and the name alone where not. Judge a label with no details by its name. The list is never empty on a real run: the app refuses to start a classify run when the owner has no usable label.
 
 <!-- schema: JobSpec -->
 ```json

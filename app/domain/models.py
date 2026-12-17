@@ -23,6 +23,9 @@ from app.runner.base import ClassifyItem, JobSpec, Posting, RunKind
 
 __all__ = [
     "AI_PREFIX",
+    "DEFAULT_ROW_BUTTONS",
+    "MAX_ROW_BUTTONS",
+    "MIN_ROW_BUTTONS",
     "ActionDef",
     "ActionHandler",
     "ActionKind",
@@ -61,6 +64,11 @@ __all__ = [
 
 #: Default AI-label prefix. The live value is ``GroupingSettings.ai_prefix`` (seeded setting).
 AI_PREFIX = "?"
+
+#: Default and limits of the "Buttons on each row" setting.
+DEFAULT_ROW_BUTTONS = 5
+MIN_ROW_BUTTONS = 1
+MAX_ROW_BUTTONS = 10
 
 SectionKind = Literal["uncategorized", "base", "ai"]
 OrganizeStage = Literal["run", "copy"]
@@ -102,6 +110,8 @@ class GroupingSettings:
         "priority:low",
     )
     ai_prefix: str = AI_PREFIX
+    row_buttons: int = DEFAULT_ROW_BUTTONS
+    """Buttons on each inbox row (1 to 10): Move to group, Label, Archive and the actions. The browser splits them."""
 
 
 # ---------------------------------------------------------------- threads and sections

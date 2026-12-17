@@ -126,9 +126,9 @@ export function summarizeResults(results: readonly ThreadResult[]): ResultSummar
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The toast for a finished change: "Archived 3 threads", or what failed. `verb` is past tense. */
-export function resultToast(results: readonly ThreadResult[], verb: string): ToastOptions {
+export function resultToast(results: readonly ThreadResult[], verb: string, singleTitle?: string): ToastOptions {
   const { ok, failed, skipped, firstError } = summarizeResults(results);
-  if (failed === 0 && skipped === 0 && ok === 1) return { title: verb, tone: "ok" };
+  if (failed === 0 && skipped === 0 && ok === 1) return { title: singleTitle ?? verb, tone: "ok" };
   if (failed === 0) {
     const extra = skipped ? `, ${skipped} already up to date` : "";
     return { title: `${verb} ${plural(ok, "thread")}${extra}`, tone: skipped && !ok ? "info" : "ok" };
@@ -180,7 +180,7 @@ export function useChangeLabels() {
 
 /** Replace the threads' groupable labels with one (move to group). */
 export function useMoveThreads() {
-  return useThreadMutation<{ thread_ids: string[]; label_id: string }, ThreadChanges>({
+  return useThreadMutation<{ thread_ids: string[]; label_id: string | null }, ThreadChanges>({
     threadIds: (vars) => vars.thread_ids,
     send: (vars, ctx) => api.post("/api/threads/move", vars, { idempotencyKey: ctx.key }),
     errorTitle: "Couldn't move",

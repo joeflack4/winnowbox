@@ -43,10 +43,13 @@ function holdWrites() {
 describe("the list", () => {
   it("shows order, icon, label, skill, where it shows, and Locked and Draft badges", async () => {
     renderWithApp(<ActionsPage />);
-    const archive = await rowFor("Archive");
-    expect(within(archive).getByText("Locked")).toBeInTheDocument();
-    expect(archive).toHaveTextContent("Everywhere");
-    expect(archive).toHaveTextContent("Built in, no skill");
+    const organize = await rowFor("Organize hierarchy");
+    expect(within(organize).getByText("Locked")).toBeInTheDocument();
+    expect(organize).toHaveTextContent("Everywhere");
+    // Archive and Delete are fixed row buttons, never listed as actions to order
+    expect(screen.queryByRole("button", { name: "Edit Archive" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit Delete" })).toBeNull();
+    expect(screen.getByText(/Move to group, Label, Archive and Delete are always shown/)).toBeInTheDocument();
 
     const classify = await rowFor("Classify");
     expect(classify).toHaveTextContent("First");
@@ -62,7 +65,7 @@ describe("the list", () => {
 
     const mine = await rowFor("Summarize");
     expect(mine).toHaveTextContent("summarize");
-    expect(mine).toHaveTextContent("Order: 9");
+    expect(mine).toHaveTextContent("Order: 7");
     expect(mine.querySelector("svg")).not.toBeNull();
   });
 
@@ -90,8 +93,8 @@ describe("locked actions", () => {
   it("disables Edit with a reason a keyboard and a screen reader can reach", async () => {
     const user = userEvent.setup();
     renderWithApp(<ActionsPage />);
-    const row = await rowFor("Archive");
-    const edit = within(row).getByRole("button", { name: "Edit Archive" });
+    const row = await rowFor("Reply");
+    const edit = within(row).getByRole("button", { name: "Edit Reply" });
     expect(edit).toHaveAttribute("aria-disabled", "true");
     expect(edit).toHaveAccessibleDescription("Built in actions can't be edited.");
     // Reachable by Tab (not a disabled element), and the reason shows on focus, not only on hover.
@@ -111,13 +114,13 @@ describe("locked actions", () => {
   it("cannot be deleted, and says why", async () => {
     const user = userEvent.setup();
     renderWithApp(<ActionsPage />);
-    const row = await rowFor("Archive");
-    const del = within(row).getByRole("button", { name: "Delete Archive" });
+    const row = await rowFor("Reply");
+    const del = within(row).getByRole("button", { name: "Delete Reply" });
     expect(del).toHaveAttribute("aria-disabled", "true");
     expect(del).toHaveAccessibleDescription("Built in actions can't be deleted.");
     await user.click(del);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(writes("DELETE", `/api/actions/${ACTION_ID.archive}`)).toHaveLength(0);
+    expect(writes("DELETE", `/api/actions/${ACTION_ID.reply}`)).toHaveLength(0);
   });
 });
 
@@ -403,7 +406,7 @@ describe("icon picker", () => {
 describe("accessibility", () => {
   it("has no violations on the page", async () => {
     const { container } = renderWithApp(<ActionsPage />);
-    await rowFor("Archive");
+    await rowFor("Reply");
     expect(await axe(container)).toHaveNoViolations();
   });
 

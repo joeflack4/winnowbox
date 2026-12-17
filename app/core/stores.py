@@ -21,6 +21,8 @@ from app.api.schemas import ActionInput, ActionPatch, ClassificationInput, Pipel
 from app.core.errors import ApiError
 from app.core.seed import FORCED_HANDLERS
 from app.domain.models import (
+    MAX_ROW_BUTTONS,
+    MIN_ROW_BUTTONS,
     ActionDef,
     Category,
     ClassificationRules,
@@ -48,11 +50,18 @@ _FORCED = list(FORCED_HANDLERS)
 
 # ---------------------------------------------------------------- grouping settings
 
-_SETTING_KEYS = ("label_order", "non_group_prefixes", "non_group_names", "ai_prefix")
+_SETTING_KEYS = ("label_order", "non_group_prefixes", "non_group_names", "ai_prefix", "row_buttons")
 
 
 def _unique(values: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(values))
+
+
+def _row_buttons(value: Any, default: int) -> int:
+    """The stored button count, or the default when it is missing or not a whole number from 1 to 10."""
+    if isinstance(value, int) and not isinstance(value, bool) and MIN_ROW_BUTTONS <= value <= MAX_ROW_BUTTONS:
+        return value
+    return default
 
 
 async def get_grouping_settings(conn: AsyncConnection[Any]) -> GroupingSettings:
@@ -65,6 +74,7 @@ async def get_grouping_settings(conn: AsyncConnection[Any]) -> GroupingSettings:
         non_group_prefixes=tuple(values.get("non_group_prefixes", default.non_group_prefixes)),
         non_group_names=tuple(values.get("non_group_names", default.non_group_names)),
         ai_prefix=str(values.get("ai_prefix", default.ai_prefix)),
+        row_buttons=_row_buttons(values.get("row_buttons"), default.row_buttons),
     )
 
 
@@ -74,8 +84,23 @@ async def update_grouping_settings(
     label_order: Sequence[str] | None = None,
     non_group_prefixes: Sequence[str] | None = None,
     non_group_names: Sequence[str] | None = None,
+    row_buttons: int | None = None,
 ) -> GroupingSettings:
-    """Replace whichever lists are given (duplicates dropped, order kept); ``ai_prefix`` is not editable."""
+    """Replace whichever lists are given (duplicates dropped, order kept); ``ai_prefix`` is not editable.
+
+    ``row_buttons`` must be a whole number from 1 to 10 (``ApiError`` 422 otherwise)."""
+    if row_buttons is not None:
+        if isinstance(row_buttons, bool) or not MIN_ROW_BUTTONS <= row_buttons <= MAX_ROW_BUTTONS:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Buttons on each row: a whole number from {MIN_ROW_BUTTONS} to {MAX_ROW_BUTTONS}",
+            )
+        await conn.execute(
+            "insert into settings (key, value) values ('row_buttons', %s) "
+            "on conflict (key) do update set value = excluded.value, updated_at = now()",
+            (Jsonb(row_buttons),),
+        )
     for key, value in (
         ("label_order", label_order),
         ("non_group_prefixes", non_group_prefixes),
@@ -331,3 +356,14 @@ async def list_pipeline_steps(conn: AsyncConnection[Any]) -> list[PipelineStep]:
     """The job pipeline's steps in order."""
     cur = await conn.execute("select position, key, label, skill from pipeline_steps order by position")
     return [PipelineStep(**row) for row in await cur.fetchall()]
+
+
+async def cached_classify_labels(conn: AsyncConnection[Any]) -> list[str]:
+    """The labels Claude may choose, from ``labels_cache`` (real mode). Reads only; does not commit."""
+    from app.domain.classify import classify_label_names
+    from app.gmail.base import GmailLabel
+
+    settings = await get_grouping_settings(conn)
+    cur = await conn.execute("select id, name, type from labels_cache")
+    labels = [GmailLabel(r["id"], r["name"], "user" if r["type"] == "user" else "system") for r in await cur.fetchall()]
+    return classify_label_names(labels, settings)

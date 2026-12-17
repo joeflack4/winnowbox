@@ -70,26 +70,49 @@ describe("sections", () => {
 });
 
 describe("row actions", () => {
-  it("shows five icon buttons in the server's order and an ellipsis menu listing all actions", async () => {
+  it("shows five buttons in all (Move, Label, Archive, then two actions) and an ellipsis menu with every action and Delete", async () => {
     const user = userEvent.setup();
     renderWithApp(<InboxPage />);
     const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
     const group = within(invoice).getByRole("group", { name: /Actions for/ });
     const names = within(group).getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(names).toEqual(["Classify", "Archive", "Delete", "Organize hierarchy", "Reply", "More actions"]);
+    expect(names).toEqual(["Move to group", "Label", "Archive", "Classify", "Organize hierarchy", "More actions"]);
 
     await user.click(within(group).getByRole("button", { name: "More actions" }));
     const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(items).toEqual(["Classify", "Archive", "Delete", "Organize hierarchy", "Reply", "Forward"]);
+    expect(items).toEqual(["Classify", "Organize hierarchy", "Reply", "Forward", "Delete"]); // every action, then Delete last
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
   });
 
-  it("has no ellipsis when a row has five actions or fewer", async () => {
-    mockDb.actions = mockDb.actions.filter((action) => action.key !== "forward");
-    const inbox = (await import("@/mocks/fixtures")).buildSections(mockDb);
-    expect(inbox[0]?.action_ids.length).toBe(5);
+  it("cuts the buttons from the right when the setting is lower, and the menu takes the rest", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/settings", () =>
+        HttpResponse.json({ label_order: [], non_group_prefixes: [], non_group_names: [], ai_prefix: "?", row_buttons: 2 }),
+      ),
+    );
     renderWithApp(<InboxPage />);
     const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
-    expect(within(invoice).queryByRole("button", { name: "More actions" })).toBeNull();
+    const group = within(invoice).getByRole("group", { name: /Actions for/ });
+    await waitFor(() =>
+      expect(within(group).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Move to group", "Label", "More actions"]),
+    );
+    await user.click(within(group).getByRole("button", { name: "More actions" }));
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    // the cut-off Archive first, a line, every action, a line, then Delete
+    expect(items).toEqual(["Archive", "Classify", "Organize hierarchy", "Reply", "Forward", "Delete"]);
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+  });
+
+  it("always has the ellipsis, even when the row has no actions", async () => {
+    mockDb.actions = [];
+    renderWithApp(<InboxPage />);
+    const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
+    const group = within(invoice).getByRole("group", { name: /Actions for/ });
+    expect(within(group).getByRole("button", { name: "More actions" })).toBeInTheDocument();
+    expect(within(group).queryByRole("separator")).toBeNull();
+    await userEvent.setup().click(within(group).getByRole("button", { name: "More actions" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Delete"]);
   });
 
   it("confirms directly, disables the row until the server answers, then moves it", async () => {
@@ -175,13 +198,15 @@ describe("row actions", () => {
     );
     renderWithApp(<InboxPage />);
     const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
-    await user.click(within(invoice).getByRole("button", { name: "Delete" }));
+    await user.click(within(invoice).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(calls).toBe(0);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(calls).toBe(0);
 
-    await user.click(within(invoice).getByRole("button", { name: "Delete" }));
+    await user.click(within(invoice).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(calls).toBe(1));
   });
@@ -213,7 +238,8 @@ describe("row actions", () => {
     renderWithApp(<InboxPage />);
     const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
     expect(within(invoice).queryByRole("region", { name: /^Thread: / })).toBeNull();
-    await user.click(within(invoice).getByRole("button", { name: "Reply" }));
+    await user.click(within(invoice).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reply" }));
     expect(within(invoice).getByRole("region", { name: "Thread: Invoice 2041 is ready" })).toBeInTheDocument();
     const subject = within(invoice).getByRole("button", { name: "Invoice 2041 is ready" });
     expect(subject).toHaveAttribute("aria-expanded", "true");

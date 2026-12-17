@@ -1,5 +1,8 @@
-import { useId, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useId, useState, type SyntheticEvent } from "react";
 import { isRunnerReady, useClassification, useLabels, useSettings, useStatus } from "@/api/hooks";
+import { queryKeys } from "@/api/keys";
+import { useCreateLabel } from "@/api/mutations";
 import type { Classification } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { useMarkSynced, useSaveClassification, useSendToClaude } from "@/features/settings/hooks";
 import { Card, Gate, ListSkeleton, PageHeader } from "@/features/settings/parts";
 import { RunProgress } from "@/features/settings/RunProgress";
-import { mergeOrder } from "@/features/settings/reorder";
+import { labelNameProblem, mergeOrder } from "@/features/settings/reorder";
 import { Switch } from "@/features/settings/Switch";
 import { NavigationGuard } from "./NavigationGuard";
 import { EMPTY_CATEGORY, baseLabelNames, categoryNames, draftFrom, problemsIn, toInput, type CategoryDraft, type RulesDraft } from "./rules";
@@ -36,6 +39,7 @@ export function ClassificationPage() {
               data={data}
               labelNames={mergeOrder(settings.data?.label_order ?? [], baseLabelNames(labels.data ?? []))}
               labelsFailed={labels.isError}
+              allLabelNames={(labels.data ?? []).map((label) => label.name)}
             />
           )
         }
@@ -44,7 +48,7 @@ export function ClassificationPage() {
   );
 }
 
-function RulesForm({ data, labelNames, labelsFailed }: { data: Classification; labelNames: string[]; labelsFailed: boolean }) {
+function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Classification; labelNames: string[]; labelsFailed: boolean; allLabelNames: string[] }) {
   const names = categoryNames(labelNames, data.categories);
   const [draft, setDraft] = useState<RulesDraft>(() => draftFrom(data));
   const [tried, setTried] = useState(false);
@@ -101,15 +105,24 @@ function RulesForm({ data, labelNames, labelsFailed }: { data: Classification; l
             Couldn&rsquo;t load your labels, so only categories you already saved are shown.
           </p>
         ) : null}
-        {names.length === 0 ? (
-          <p className="text-sm text-muted">You have no labels yet. Create one in Settings, then come back to describe it.</p>
-        ) : (
-          <ul aria-label="Categories" className="space-y-3">
-            {names.map((name) => (
-              <CategoryEditor key={name} name={name} value={draft.categories[name] ?? EMPTY_CATEGORY} onChange={(patch) => setCategory(name, patch)} />
+        <LabelHelp
+          names={names}
+          undescribed={names.filter((name) => !(draft.categories[name]?.description ?? "").trim())}
+          existing={allLabelNames}
+        />
+        {names.length > 0 ? (
+          <ul aria-label="Categories" className="mt-3 space-y-3">
+            {names.map((name, index) => (
+              <CategoryEditor
+                key={name}
+                name={name}
+                descriptionId={descriptionId(index)}
+                value={draft.categories[name] ?? EMPTY_CATEGORY}
+                onChange={(patch) => setCategory(name, patch)}
+              />
             ))}
           </ul>
-        )}
+        ) : null}
       </Card>
 
       <Card id="switches-heading" title="Options">
@@ -160,7 +173,7 @@ function RulesForm({ data, labelNames, labelsFailed }: { data: Classification; l
   );
 }
 
-function CategoryEditor({ name, value, onChange }: { name: string; value: CategoryDraft; onChange: (patch: Partial<CategoryDraft>) => void }) {
+function CategoryEditor({ name, descriptionId: textId, value, onChange }: { name: string; descriptionId: string; value: CategoryDraft; onChange: (patch: Partial<CategoryDraft>) => void }) {
   const base = useId();
   return (
     <li>
@@ -168,10 +181,10 @@ function CategoryEditor({ name, value, onChange }: { name: string; value: Catego
         <legend className="px-1 font-mono text-sm text-text">{name}</legend>
         <div className="space-y-2.5">
           <div>
-            <label htmlFor={`${base}-d`} className="mb-1 block text-xs font-medium text-muted">
+            <label htmlFor={textId} className="mb-1 block text-xs font-medium text-muted">
               Description
             </label>
-            <Textarea id={`${base}-d`} value={value.description} maxLength={1000} onChange={(event) => onChange({ description: event.target.value })} className="min-h-16" />
+            <Textarea id={textId} value={value.description} maxLength={1000} onChange={(event) => onChange({ description: event.target.value })} className="min-h-16" />
           </div>
           <div>
             <label htmlFor={`${base}-k`} className="mb-1 block text-xs font-medium text-muted">
@@ -295,5 +308,96 @@ function SkillStatus({ data, dirty }: { data: Classification; dirty: boolean }) 
         }}
       />
     </Card>
+  );
+}
+
+const descriptionId = (index: number) => `category-${index}-description`;
+
+/**
+ * Help above the categories: what to do about labels that have no description yet (each with an "Add details"
+ * button that jumps to its box), and a way to create a label without leaving the page.
+ */
+function LabelHelp({ names, undescribed, existing }: { names: string[]; undescribed: string[]; existing: string[] }) {
+  const settings = useSettings();
+  const aiPrefix = settings.data?.ai_prefix ?? "?";
+  const create = useCreateLabel();
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const inputId = useId();
+
+  const add = async (event: SyntheticEvent) => {
+    event.preventDefault();
+    const found = labelNameProblem(draft, existing, aiPrefix);
+    setProblem(found);
+    if (found) return;
+    try {
+      const label = await create.mutateAsync({ name: draft.trim() });
+      toast({ title: `Created label ${label.name}`, description: "Claude can choose it from the next classify run.", tone: "ok" });
+      setDraft("");
+      void client.invalidateQueries({ queryKey: queryKeys.classification });
+    } catch {
+      // The toast already says why.
+    }
+  };
+
+  const jump = (name: string) => {
+    const box = document.getElementById(descriptionId(names.indexOf(name)));
+    box?.scrollIntoView({ block: "center" });
+    box?.focus();
+  };
+
+  return (
+    <div className="space-y-3">
+      {names.length === 0 ? (
+        <p className="text-sm text-muted">
+          You have no labels yet. Claude can only choose from your own labels, so create one below and classify again.
+        </p>
+      ) : undescribed.length > 0 ? (
+        <section aria-label="Labels without a description" className="rounded-xl border border-info/30 bg-info/10 p-3 text-sm">
+          <p>
+            Claude can only choose from your own labels, and until you describe a label it judges it by its name alone. Add a few
+            words about what belongs in each one so it picks well.
+          </p>
+          <ul className="mt-2 space-y-1">
+            {undescribed.map((name) => (
+              <li key={name} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
+                <Button size="sm" variant="ghost" aria-label={`Add details for ${name}`} onClick={() => jump(name)}>
+                  Add details
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {/* Not a <form>: this sits inside the rules form, and forms cannot nest. Enter in the box creates the label. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={inputId} className="sr-only">
+          New label name
+        </label>
+        <Input
+          id={inputId}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void add(event);
+          }}
+          placeholder="New label name"
+          aria-invalid={problem ? true : undefined}
+          className="max-w-xs"
+        />
+        <Button type="button" loading={create.isPending} onClick={(event) => void add(event)}>
+          Create label
+        </Button>
+        {problem ? (
+          <p role="alert" className="basis-full text-sm text-danger">
+            {problem}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }

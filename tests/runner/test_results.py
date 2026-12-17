@@ -579,3 +579,12 @@ async def test_proposal_result(conn: Conn, config: Config) -> None:
     bad = await make_run(conn, None, [], kind="propose_skill_update")
     run = await apply(conn, bad, RunResultPayload("completed", result=ProposalResult(False)), None, config)
     assert run.status == "failed" and run.error_code == "not_emailed"
+
+
+def test_classify_outcome_words_are_plain() -> None:
+    from app.runner.results import _classify_words
+
+    assert _classify_words(5, 0, 2) == "5 labelled, 2 emails had no fitting label."
+    assert _classify_words(0, 0, 1) == "1 email had no fitting label."
+    assert _classify_words(3, 1, 0) == "3 labelled, 1 could not be labelled."
+    assert _classify_words(0, 0, 0) == "Nothing to label."

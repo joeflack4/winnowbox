@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
-from app.core.stores import get_classification_rules
+from app.core.stores import cached_classify_labels, get_classification_rules
 from app.domain.classify import render_rules_text
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
 from app.gmail.base import GmailClient
@@ -173,12 +173,14 @@ async def start_runs(
     rules: ClassificationRules | None,
     config: Config,
     now: datetime,
+    label_names: Sequence[str] | None = None,
 ) -> list[Run]:
     """One run per chunk of 50 threads. Commits each run as ``firing`` before its fire request.
 
     A thread that already has an active run for this action returns that run (the database rule
     ``run_threads_one_active`` decides, not a check-then-insert). A run waiting in ``needs_input`` is
-    superseded by the new one. Raises ``ApiError`` 429 ``fire_limit`` over the hourly cap and 502
+    superseded by the new one. ``label_names`` are the labels a classify run may choose (see
+    ``classify_label_names``); they are written into the rules text. Raises ``ApiError`` 429 ``fire_limit`` over the hourly cap and 502
     ``runner_unavailable`` when the runner refuses; a timeout leaves the run ``unknown`` and returns it.
     """
     ids = list(dict.fromkeys(thread_ids))
@@ -228,7 +230,7 @@ async def start_runs(
     for chunk in chunks:
         for run in await _start_chunk(
             conn, runner, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, rules=rules,
-            config=config, now=now,
+            config=config, now=now, label_names=label_names,
         ):  # fmt: skip
             add(run)
     return runs
@@ -255,6 +257,7 @@ async def _start_chunk(
     rules: ClassificationRules | None,
     config: Config,
     now: datetime,
+    label_names: Sequence[str] | None = None,
 ) -> list[Run]:
     """Insert one run as ``firing`` (and its thread rows), commit, fire once, record the outcome."""
     fired_at = now if runner.name == "routine" else None
@@ -304,7 +307,7 @@ async def _start_chunk(
     )
     spec = build_job_spec(
         run_id=run_id, nonce=nonce, kind=kind, action=action, args=args, threads=threads,
-        rules=None if rules is None else JobRules(version=rules.version, text=render_rules_text(rules)),
+        rules=None if rules is None else JobRules(version=rules.version, text=render_rules_text(rules, label_names)),
         delivery=config.runner_delivery, public_base_url=config.public_base_url, on_multiple=on_multiple,
     )  # fmt: skip
     await _fire(conn, runner, spec, now)
@@ -406,7 +409,7 @@ async def next_queued_job(conn: AsyncConnection[Any], *, config: Config, now: da
     rules: JobRules | None = None
     if expected_result_kind(run.kind, handler, run.skill) == "classify":
         stored = await get_classification_rules(conn)
-        rules = JobRules(version=stored.version, text=render_rules_text(stored))
+        rules = JobRules(version=stored.version, text=render_rules_text(stored, await cached_classify_labels(conn)))
     raw: dict[str, Any] = dict(run.args)
     job_args = (
         JobArgs(

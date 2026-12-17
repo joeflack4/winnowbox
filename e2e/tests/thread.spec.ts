@@ -183,16 +183,18 @@ test("Forward this message on a card opens the forward box for that message", as
   await expect(forward(panel).getByRole("textbox", { name: "To" })).toBeFocused();
 });
 
-test("the Reply button on a row opens the thread with the cursor in the message box", async ({ page }) => {
+test("Reply in a row's menu opens the thread with the cursor in the message box", async ({ page }) => {
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await rowButton(lunch, "Reply").click();
+  await rowButton(lunch, "More actions").click();
+  await page.getByRole("menuitem", { name: "Reply" }).click();
   const panel = lunch.getByRole("region", { name: `Thread: ${LUNCH}` });
   await expect(reply(panel).getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
-test("the Forward button on a row opens the forward box with the cursor in To", async ({ page }) => {
+test("Forward in a row's menu opens the forward box with the cursor in To", async ({ page }) => {
   const news = row(section(page, "news"), "Weekly roundup: ten links worth your time");
-  await rowButton(news, "Forward").click();
+  await rowButton(news, "More actions").click();
+  await page.getByRole("menuitem", { name: "Forward" }).click();
   const panel = news.getByRole("region", { name: /^Thread: / });
   await expect(forward(panel).getByRole("textbox", { name: "To" })).toBeFocused();
 });

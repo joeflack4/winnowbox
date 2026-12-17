@@ -1,4 +1,4 @@
-import type { Action, RunSummary, Section, ThreadSummary } from "@/api/models";
+import type { Action, Label, RunSummary, Section, ThreadSummary } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { chipView, formatRowDate, senderView } from "./format";
+import { anchorValue } from "./LabelMenuHost";
 import { RowActions } from "./RowActions";
 import type { ThreadFocus } from "./slots";
 
@@ -26,6 +27,13 @@ export interface ThreadRowProps {
   onToggleOpen: () => void;
   onInvoke: (action: Action) => void;
   onOpenRun: (runId: string) => void;
+  /** Every label (for Move to group and the Label menu), and how many buttons the row may show. */
+  labels: readonly Label[];
+  places: number;
+  onArchive: () => void;
+  onDelete: () => void;
+  onMove: (label: Label | null) => void;
+  onToggleLabels: () => void;
 }
 
 /** One row (guide 9.2): checkbox, subject, sender, chips, working badge, action buttons; the thread opens under it. */
@@ -43,6 +51,12 @@ export function ThreadRow({
   onToggleOpen,
   onInvoke,
   onOpenRun,
+  labels,
+  places,
+  onArchive,
+  onDelete,
+  onMove,
+  onToggleLabels,
 }: ThreadRowProps) {
   const subject = thread.subject.trim() || "(no subject)";
   const sender = senderView(thread);
@@ -61,7 +75,7 @@ export function ThreadRow({
       ref={itemRef}
       data-testid={`row-${section.key}-${thread.id}`}
       aria-busy={pending || undefined}
-      className={cn("animate-rise relative scroll-mt-20 border-b border-border/60 last:border-b-0", selected && "bg-accent/[0.06]")}
+      className={cn("animate-rise relative scroll-mt-[calc(var(--app-header-h)+1rem)] sm:scroll-mt-[calc(var(--app-header-h)+5rem)] border-b border-border/60 last:border-b-0", selected && "bg-accent/[0.06]")}
     >
       {selected ? <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
       <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2.5 transition-colors hover:bg-surface-2/60", pending && "opacity-70")}>
@@ -141,7 +155,20 @@ export function ThreadRow({
           ) : null}
         </div>
         <div className="ml-auto max-sm:basis-full max-sm:pl-[1.875rem]">
-          <RowActions thread={thread} actions={actions} runnerReady={runnerReady} pending={pending} onInvoke={onInvoke} />
+          <RowActions
+            thread={thread}
+            rowKey={anchorValue(section.key, thread.id)}
+            actions={actions}
+            labels={labels}
+            runnerReady={runnerReady}
+            pending={pending}
+            places={places}
+            onInvoke={onInvoke}
+            onArchive={onArchive}
+            onDelete={onDelete}
+            onMove={onMove}
+            onToggleLabels={onToggleLabels}
+          />
         </div>
       </div>
       {open ? (

@@ -63,6 +63,10 @@ async def test_classify_reads_only_the_last_message_and_the_callback_refreshes_t
     (run,) = r.json()["runs"]
     job = await job_for(wb, run["id"])
     assert [t["id"] for t in job["threads"]] == [T["uncategorized_plain"]]  # the local queue never holds text
+    rules_text = job["rules"]["text"]  # the real client's labels come from the cache: every one is offered
+    assert "- finance\n" in rules_text and "(none defined)" not in rules_text and "?news" not in rules_text
+    assert "priority:" not in rules_text
+    assert rules_text == (await wb.get("/api/classification")).json()["preview"]
     posted = await wb.agent(
         "POST",
         f"/api/agent/runs/{run['id']}/result",

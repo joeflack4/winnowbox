@@ -130,7 +130,7 @@ test("every row has a checkbox first, then the subject, then its buttons", async
     return [before(box, title), before(title, group)];
   });
   expect(order).toEqual([true, true]);
-  expect(await buttonNames(r)).toHaveLength(5);
+  expect(await buttonNames(r)).toHaveLength(2); // the actions; Move, Label, Archive and the ellipsis make up the rest
 });
 
 test("an empty Uncategorized section says there is nothing to sort", async ({ page }) => {

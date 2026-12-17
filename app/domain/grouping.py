@@ -136,14 +136,17 @@ def chips_for(header: ThreadHeader, labels: Sequence[GmailLabel], settings: Grou
 
 def move_labels(
     header: ThreadHeader,
-    target_label_id: str,
+    target_label_id: str | None,
     labels: Sequence[GmailLabel],
     settings: GroupingSettings,
 ) -> tuple[list[str], list[str]]:
-    """``(add, remove)`` label IDs that move a thread to one group: every other groupable label goes."""
+    """``(add, remove)`` label IDs that move a thread to one group: every other groupable label goes.
+
+    ``None`` moves it to Uncategorized: nothing is added and every groupable label goes. Priority and other
+    non-group labels are never touched."""
     remove = sorted(
         label.id
         for label in labels
         if label.id in header.label_ids and label.id != target_label_id and is_groupable(label, settings)
     )
-    return [target_label_id], remove
+    return ([] if target_label_id is None else [target_label_id]), remove

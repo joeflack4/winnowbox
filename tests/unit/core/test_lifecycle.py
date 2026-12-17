@@ -65,8 +65,8 @@ def test_startup_migrates_seeds_and_sets_state(fresh_db: str, monkeypatch: pytes
     import psycopg
 
     with psycopg.connect(fresh_db) as c:
-        assert c.execute("select count(*) from actions").fetchone() == (12,)
-        assert c.execute("select count(*) from schema_migrations").fetchone() == (2,)
+        assert c.execute("select count(*) from actions").fetchone() == (10,)  # Archive and Delete are fixed buttons
+        assert c.execute("select count(*) from schema_migrations").fetchone() == (3,)
 
 
 def test_a_second_start_changes_nothing(fresh_db: str, monkeypatch: pytest.MonkeyPatch, web_dist: Path) -> None:
@@ -76,14 +76,14 @@ def test_a_second_start_changes_nothing(fresh_db: str, monkeypatch: pytest.Monke
     with TestClient(create_app(web_dist=web_dist)):
         pass
     with psycopg.connect(fresh_db) as c:
-        c.execute("update actions set label = 'Edited' where seed_key = 'archive'")
+        c.execute("update actions set label = 'Edited' where seed_key = 'reply'")
         c.execute("update actions set deleted_at = now() where seed_key = 'forward'")
     with TestClient(create_app(web_dist=web_dist)):
         pass
     with psycopg.connect(fresh_db) as c:
-        assert c.execute("select label from actions where seed_key = 'archive'").fetchone() == ("Edited",)
+        assert c.execute("select label from actions where seed_key = 'reply'").fetchone() == ("Edited",)
         assert c.execute("select count(*) from actions where deleted_at is not null").fetchone() == (1,)
-        assert c.execute("select count(*) from actions").fetchone() == (12,)
+        assert c.execute("select count(*) from actions").fetchone() == (10,)
 
 
 def test_real_gmail_with_demo_runner_refuses_to_start(

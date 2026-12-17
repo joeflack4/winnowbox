@@ -43,11 +43,10 @@ export function rowButton(rowLocator: Locator, name: string | RegExp): Locator {
   return rowLocator.getByRole("group", { name: /^Actions for / }).getByRole("button", { name, exact: typeof name === "string" });
 }
 
-/** The names of the buttons of a row's action group, in order. */
+/** The names of a row's ACTION buttons, in order (not Move to group, Label, Archive or the ellipsis). */
 export async function buttonNames(rowLocator: Locator): Promise<string[]> {
-  const buttons = rowLocator.getByRole("group", { name: /^Actions for / }).getByRole("button");
-  await expect(buttons.first()).toBeVisible();
-  return buttons.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
+  const all = await rowButtonNames(rowLocator);
+  return all.filter((name) => !["Move to group", "Label", "Archive", "More actions"].includes(name));
 }
 
 /** The subjects of the rows of a section, in order. */
@@ -125,4 +124,45 @@ export async function allSubjectsBySection(page: Page): Promise<Record<string, s
     out[title.replace(/ AI, unconfirmed/, "").replace(/ \d+ emails?$/, "").replace(/ \d+$/, "")] = names;
   }
   return out;
+}
+
+/** The names of every button in a row's right-hand group, in order ("Move to group", "Label", "Archive", actions, "More actions"). */
+export async function rowButtonNames(rowLocator: Locator): Promise<string[]> {
+  const buttons = rowLocator.getByRole("group", { name: /^Actions for / }).getByRole("button");
+  await expect(buttons.first()).toBeVisible();
+  return buttons.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
+}
+
+/** Open a row's ellipsis menu; returns the menu. */
+export async function openRowMenu(page: Page, rowLocator: Locator): Promise<Locator> {
+  await rowLocator.getByRole("group", { name: /^Actions for / }).getByRole("button", { name: "More actions" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** The labels of a menu's items, in order. */
+export async function menuItemNames(menu: Locator): Promise<string[]> {
+  return (await menu.getByRole("menuitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+}
+
+/** Set "Buttons on each row" in Settings to `n` with the stepper, as the owner would. */
+export async function setRowButtons(page: Page, n: number): Promise<void> {
+  await openPage(page, "Settings");
+  const group = page.getByRole("group", { name: "Buttons on each row" });
+  await expect(group).toBeVisible();
+  const value = group.locator("output");
+  for (let guard = 0; guard < 12; guard += 1) {
+    const now = Number(await value.innerText());
+    if (now === n) return;
+    await group.getByRole("button", { name: now < n ? "More buttons" : "Fewer buttons" }).click();
+    await expect(value).not.toHaveText(String(now));
+  }
+  throw new Error(`could not set the row buttons to ${n}`);
+}
+
+/** Back to the inbox without a page load (the settings stay in the page's cache, as they do when the owner clicks Inbox). */
+export async function goToInbox(page: Page): Promise<void> {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inbox" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();
 }

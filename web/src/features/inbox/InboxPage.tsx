@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { isRunnerReady, useActions, useInbox, useStatus } from "@/api/hooks";
+import { isRunnerReady, useActions, useInbox, useSettings, useStatus } from "@/api/hooks";
 import type { Action, RunSummary, Section } from "@/api/models";
 import { usePendingThreads } from "@/api/pending";
 import { Banner } from "@/components/ui/banner";
@@ -15,7 +15,10 @@ import { useRunDetails } from "./runs";
 import { SectionView } from "./SectionView";
 import { useSelection } from "./selection";
 import type { ThreadFocus } from "./slots";
+import { LabelMenuHost, type OpenLabelMenu } from "./LabelMenuHost";
 import { ThreadRow } from "./ThreadRow";
+import { useRowPlaces } from "./useRowPlaces";
+import { useWide } from "./useWide";
 
 const rowKey = (sectionKey: string, threadId: string) => `${sectionKey}\u0000${threadId}`;
 
@@ -28,6 +31,10 @@ export function InboxPage() {
   const selection = useSelection();
   const { collapsed, toggle } = useCollapsedSections();
   const { openRun } = useRunDetails();
+  const settings = useSettings();
+  const places = useRowPlaces(settings.data?.row_buttons);
+  const wide = useWide();
+  const [labelMenu, setLabelMenu] = useState<OpenLabelMenu | null>(null);
 
   // Which copies of a thread are open. `null` means open without a focus request.
   const [open, setOpen] = useState<ReadonlyMap<string, ThreadFocus | null>>(new Map());
@@ -50,7 +57,7 @@ export function InboxPage() {
     if (data) prune((id) => id in data.threads);
   }, [data, prune]);
 
-  const { invoke, deleteThread } = useInboxCommands({
+  const { invoke, deleteThread, archiveRow, moveRow } = useInboxCommands({
     openThread: ({ thread, section }, focus) =>
       setOpen((previous) => new Map(previous).set(rowKey(section.key, thread.id), focus)),
     openJobPanel: (context, action) => setJobPanel({ context, action }),
@@ -108,6 +115,18 @@ export function InboxPage() {
           onToggleOpen={() => toggleOpen(section.key, id)}
           onInvoke={(action) => invoke(action, { thread, section })}
           onOpenRun={openRun}
+          labels={data.labels}
+          places={places}
+          onArchive={() => void archiveRow(thread)}
+          onDelete={() => setDeleting({ thread, section })}
+          onMove={(label) => void moveRow(thread, label?.id ?? null, label?.name ?? "")}
+          onToggleLabels={() =>
+            setLabelMenu((current) =>
+              current && current.sectionKey === section.key && current.threadId === id
+                ? null
+                : { sectionKey: section.key, threadId: id, subject: thread.subject.trim() || "(no subject)" },
+            )
+          }
         />
       );
     });
@@ -115,11 +134,38 @@ export function InboxPage() {
   return (
     <div className="space-y-4 pb-24">
       <h1 className="sr-only">Inbox</h1>
+      {wide ? (
+        // Tablet and desktop: one sticky strip under the navbar. It holds the summary line until something is
+        // checked, and the bulk bar after, at the same height, so the list below never jumps.
+        <div className="sticky top-[var(--app-header-h)] z-30 -mx-1 flex min-h-14 flex-col justify-center">
+          {selection.items.length > 0 ? (
+          <BulkBar
+            items={selection.items}
+            sections={data.sections}
+            labels={data.labels}
+            actions={allActions ?? []}
+            threads={data.threads}
+            runnerReady={runnerReady}
+            onClear={selection.clear}
+            onRetain={selection.retain}
+          />
+          ) : (
+            <div className="px-2">
+      <p className="text-sm text-muted">
+        <span className="tabular-nums">{totalThreads}</span> {totalThreads === 1 ? "email" : "emails"} in your inbox
+        {data.synced_at ? <> · synced {formatSyncedAt(data.synced_at)}</> : null}
+        {!data.complete && data.synced_at ? <> · still loading</> : null}
+      </p>
+            </div>
+          )}
+        </div>
+      ) : (
       <p className="px-1 text-sm text-muted">
         <span className="tabular-nums">{totalThreads}</span> {totalThreads === 1 ? "email" : "emails"} in your inbox
         {data.synced_at ? <> · synced {formatSyncedAt(data.synced_at)}</> : null}
         {!data.complete && data.synced_at ? <> · still loading</> : null}
       </p>
+      )}
 
       {data.sections.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border-strong px-6 py-14 text-center">
@@ -142,7 +188,7 @@ export function InboxPage() {
         ))
       )}
 
-      {selection.items.length > 0 ? (
+      {!wide && selection.items.length > 0 ? (
         <div className="sticky bottom-3 z-30">
           <BulkBar
             items={selection.items}
@@ -156,6 +202,14 @@ export function InboxPage() {
           />
         </div>
       ) : null}
+
+      <LabelMenuHost
+        menu={labelMenu}
+        onClose={() => setLabelMenu(null)}
+        labels={data.labels}
+        thread={labelMenu ? data.threads[labelMenu.threadId] : undefined}
+        layoutKey={data}
+      />
 
       {jobPanel ? (
         <JobPanel

@@ -153,18 +153,19 @@ async def change_labels(
 async def move_threads(
     request: Request, body: s.MoveRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
 ) -> Response:
-    """Replace each thread's groupable labels with one label."""
+    """Replace each thread's groupable labels with one label (or with none: ``label_id`` null is Uncategorized)."""
 
     async def handler() -> StoredResponse:
         labels, settings = await _context(conn, gmail, request)
-        target = next((lb for lb in labels if lb.id == body.label_id), None)
-        if target is None or target.type != "user":
-            raise ApiError(422, "validation_error", "Choose a label that exists")
-        is_ai, _, groupable = to_label_view(target, settings)
-        if is_ai or target.name.startswith(settings.ai_prefix):
-            raise ApiError(422, "label_reserved", "AI labels are added only by the classifier")
-        if not groupable:
-            raise ApiError(422, "validation_error", "That label is not a group")
+        target = None if body.label_id is None else next((lb for lb in labels if lb.id == body.label_id), None)
+        if body.label_id is not None:
+            if target is None or target.type != "user":
+                raise ApiError(422, "validation_error", "Choose a label that exists")
+            is_ai, _, groupable = to_label_view(target, settings)
+            if is_ai or target.name.startswith(settings.ai_prefix):
+                raise ApiError(422, "label_reserved", "AI labels are added only by the classifier")
+            if not groupable:
+                raise ApiError(422, "validation_error", "That label is not a group")
         order = _unique(body.thread_ids)
 
         async def one(thread_id: str) -> Outcome:
@@ -172,7 +173,7 @@ async def move_threads(
                 header = header_from_thread(await gmail.get_thread(thread_id, full=False))
             except GmailError as exc:
                 return Outcome(thread_id, error=failure_text(request, exc))
-            add, remove = move_labels(header, target.id, labels, settings)
+            add, remove = move_labels(header, None if target is None else target.id, labels, settings)
             return await safe_modify(request, gmail, thread_id, add, remove)
 
         outcomes = await run_budgeted(order, one)

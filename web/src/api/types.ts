@@ -927,7 +927,8 @@ export type components = {
         };
         MoveRequest: {
             thread_ids: string[];
-            label_id: string;
+            /** @description The group label to move to. Null moves the emails to Uncategorized (every group label is removed; priority and other non-group labels stay). */
+            label_id: string | null;
         };
         ConfirmItem: {
             thread_id: string;
@@ -1166,11 +1167,15 @@ export type components = {
             non_group_prefixes: string[];
             non_group_names: string[];
             ai_prefix: string;
+            /** @description Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5. */
+            row_buttons: number;
         };
         SettingsPatch: {
             label_order?: string[];
             non_group_prefixes?: string[];
             non_group_names?: string[];
+            /** @description Whole number from 1 to 10. */
+            row_buttons?: number;
         };
         Category: {
             /** @description A base label name, no AI prefix. */

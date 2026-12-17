@@ -1,6 +1,6 @@
 import { useCallback, useRef } from "react";
 import type { Action, RunsStarted, Section, ThreadSummary } from "@/api/models";
-import { resultToast, useArchive, useConfirmClassification, useRunAction, useTrash } from "@/api/mutations";
+import { resultToast, useArchive, useConfirmClassification, useMoveThreads, useRunAction, useTrash } from "@/api/mutations";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
 import type { ThreadFocus } from "./slots";
 
@@ -15,7 +15,7 @@ export interface CommandHandlers {
   openThread: (context: RowContext, focus: ThreadFocus | null) => void;
   /** Open the Apply to jobs side panel. */
   openJobPanel: (context: RowContext, action: Action) => void;
-  /** Ask "Delete this email?"; the page calls `deleteThread` on yes. */
+  /** Ask "Delete this email?"; the page calls `deleteThread` on yes. The row's Delete (ellipsis menu) calls it. */
   askDelete: (context: RowContext) => void;
 }
 
@@ -57,6 +57,7 @@ export function useInboxCommands(handlers: CommandHandlers) {
   const archive = useArchive();
   const trash = useTrash();
   const confirm = useConfirmClassification();
+  const move = useMoveThreads();
   const runAction = useRunAction();
   const focusNonce = useRef(0);
 
@@ -80,15 +81,6 @@ export function useInboxCommands(handlers: CommandHandlers) {
             .then((data) => toast(resultToast(data.results, "Confirmed")), () => undefined);
           return;
         }
-        case "archive": {
-          void archive
-            .mutateAsync({ thread_ids: [thread.id] })
-            .then((data) => toast(resultToast(data.results, "Archived")), () => undefined);
-          return;
-        }
-        case "trash":
-          handlers.askDelete(context);
-          return;
         case "apply_to_jobs":
           handlers.openJobPanel(context, action);
           return;
@@ -115,7 +107,27 @@ export function useInboxCommands(handlers: CommandHandlers) {
           if (action.kind === "skill") void startRun(action, context);
       }
     },
-    [archive, confirm, handlers, startRun, toast],
+    [confirm, handlers, startRun, toast],
+  );
+
+  /** The fixed Archive button of a row: acts at once. */
+  const archiveRow = useCallback(
+    (thread: ThreadSummary) =>
+      archive.mutateAsync({ thread_ids: [thread.id] }).then(
+        (data) => toast(resultToast(data.results, "Archived")),
+        () => undefined,
+      ),
+    [archive, toast],
+  );
+
+  /** Move to group from a row: `labelId` null is Uncategorized. */
+  const moveRow = useCallback(
+    (thread: ThreadSummary, labelId: string | null, name: string) =>
+      move.mutateAsync({ thread_ids: [thread.id], label_id: labelId }).then(
+        (data) => toast(resultToast(data.results, "Moved", labelId ? `Moved to ${name}` : "Moved to Uncategorized")),
+        () => undefined,
+      ),
+    [move, toast],
   );
 
   /** Called by the page after the owner said yes to the delete dialog. */
@@ -128,5 +140,5 @@ export function useInboxCommands(handlers: CommandHandlers) {
     [toast, trash],
   );
 
-  return { invoke, deleteThread };
+  return { invoke, deleteThread, archiveRow, moveRow };
 }

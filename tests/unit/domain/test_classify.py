@@ -6,6 +6,7 @@ import pytest
 
 from app.domain.classify import (
     chunk_threads,
+    classify_label_names,
     is_done_text,
     partition_for_classify,
     render_rules_text,
@@ -210,3 +211,46 @@ def test_render_rules_text() -> None:
     assert render_rules_text(rules) == text  # deterministic
     on = render_rules_text(ClassificationRules(1, 1, "", (), allow_new_labels=True))
     assert "(none defined)" in on and "suggest a new" in on and "General instructions" not in on
+
+
+def test_classify_label_names_are_the_groupable_base_labels_in_the_owners_order() -> None:
+    labels = [
+        label("news"),
+        label("?news"),  # an AI label is never offered
+        label("priority:high"),  # excluded by the settings' prefixes
+        label("Travel"),
+        label("receipts"),
+        label("INBOX", type="system"),
+    ]
+    settings = GroupingSettings(label_order=("receipts",), non_group_prefixes=("priority:",), non_group_names=())
+    assert classify_label_names(labels, settings) == ["receipts", "news", "Travel"]
+    assert classify_label_names([], settings) == []
+
+
+def test_rules_text_lists_every_label_even_when_the_owner_wrote_nothing() -> None:
+    empty = ClassificationRules(1, 0, "", ())
+    text = render_rules_text(empty, ["news", "Travel"])
+    assert "(none defined)" not in text
+    assert "- news\n- Travel\n" in text
+    assert "judge it by its name" in text
+    assert "Use only the category labels above" in text
+
+
+def test_rules_text_mixes_written_details_with_bare_labels_and_drops_labels_that_are_gone() -> None:
+    rules = ClassificationRules(
+        2,
+        0,
+        "",
+        (
+            Category(label="news", description="Headlines", keywords=("press",), examples=("Morning brief",)),
+            Category(label="deleted-label", description="Gone"),
+        ),
+    )
+    text = render_rules_text(rules, ["Travel", "NEWS"])  # a saved category matches ignoring case
+    assert (
+        "- Travel\n" in text and "Headlines" in text and "Keywords: press" in text and "Example: Morning brief" in text
+    )
+    assert "deleted-label" not in text
+    full = render_rules_text(ClassificationRules(1, 0, "", (Category(label="a", description="x"),)), ["a"])
+    assert "judge it by its name" not in full  # every label has details: no hint needed
+    assert "(none defined)" in render_rules_text(ClassificationRules(1, 0, "", ()), [])

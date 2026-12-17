@@ -1,12 +1,17 @@
-import { Copy, Ellipsis } from "lucide-react";
+import { Archive, Copy, Ellipsis, FolderInput, Tag, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { Action, ThreadSummary } from "@/api/models";
+import type { Action, Label, ThreadSummary } from "@/api/models";
 import { iconForAction } from "@/components/ui/action-icons";
 import { IconButton } from "@/components/ui/icon-button";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
-
-/** Buttons shown on a row before the rest go into the ellipsis menu (guide 9.2). */
-export const MAX_ROW_BUTTONS = 5;
+import {
+  Menu,
+  MenuCheckItem,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/components/ui/menu";
+import { splitRowButtons } from "./rowlayout";
 
 export const CLAUDE_OFF_REASON = "Claude is not connected";
 
@@ -29,22 +34,116 @@ export function actionView(action: Action, thread: ThreadSummary, runnerReady: b
   };
 }
 
+const byName = (a: Label, b: Label) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+
+/** The group labels a thread can be moved to (not AI labels, not priorities), by name. */
+export const groupChoices = (labels: readonly Label[]) => labels.filter((label) => label.groupable && !label.is_ai).sort(byName);
+
+export interface MoveItemsProps {
+  labels: readonly Label[];
+  /** The thread's current group label IDs (several when it sits in several groups). Empty: Uncategorized. */
+  currentIds: ReadonlySet<string>;
+  /** Mark the groups and the Uncategorized choice; a bulk selection has no single current group. */
+  marked: boolean;
+  onMove: (label: Label | null) => void;
+}
+
+/** The choices of the Move to group menu: every group, and Uncategorized (removes the group labels). */
+export function MoveItems({ labels, currentIds, marked, onMove }: MoveItemsProps) {
+  const groups = groupChoices(labels);
+  return (
+    <>
+      <MenuCheckItem checked={marked && currentIds.size === 0} onSelect={() => onMove(null)}>
+        Uncategorized
+      </MenuCheckItem>
+      {groups.length > 0 ? <MenuSeparator /> : null}
+      {groups.map((label) => (
+        <MenuCheckItem key={label.id} checked={marked && currentIds.has(label.id)} onSelect={() => onMove(label)}>
+          {label.name}
+        </MenuCheckItem>
+      ))}
+    </>
+  );
+}
+
 export interface RowActionsProps {
   thread: ThreadSummary;
-  /** In the server's order (`section.action_ids`). */
+  /** A key for this copy of the row; the Label menu finds its anchor with it. */
+  rowKey: string;
+  /** In the server's order (`section.action_ids`), forced one first. */
   actions: readonly Action[];
+  labels: readonly Label[];
   runnerReady: boolean;
   /** True while a write on this row is in flight. */
   pending: boolean;
+  /** How many buttons the row may show in all (the setting, cut down on a narrow phone). */
+  places: number;
   onInvoke: (action: Action) => void;
+  onArchive: () => void;
+  onDelete: () => void;
+  onMove: (label: Label | null) => void;
+  /** Open or close the Label menu of this row. */
+  onToggleLabels: () => void;
 }
 
-/** Up to 5 icon buttons in the server's order, then an ellipsis menu listing every action. */
-export function RowActions({ thread, actions, runnerReady, pending, onInvoke }: RowActionsProps) {
-  const shown = actions.slice(0, MAX_ROW_BUTTONS);
+/** Phone only: hide button number `index` of the actions on the narrowest screens (they stay in the ellipsis). */
+const BUTTON = "max-sm:size-9";
+
+/**
+ * Right side of a row (guide 9.2): Move to group, Label, Archive, a divider, then the actions, then an ellipsis
+ * menu that is always there. `places` buttons are shown in all; whatever does not fit is in the ellipsis menu:
+ * the cut-off fixed buttons first, then every action, a line, and Delete.
+ */
+export function RowActions({
+  thread,
+  rowKey,
+  actions,
+  labels,
+  runnerReady,
+  pending,
+  places,
+  onInvoke,
+  onArchive,
+  onDelete,
+  onMove,
+  onToggleLabels,
+}: RowActionsProps) {
+  const split = splitRowButtons(places, actions);
+  const labelShown = split.fixed.includes("label");
+  const current = new Set(thread.label_ids.filter((id) => groupChoices(labels).some((label) => label.id === id)));
+  const subject = thread.subject || "(no subject)";
+  const moveMenu = (
+    <MenuContent className="max-h-72 overflow-y-auto">
+      <MoveItems labels={labels} currentIds={current} marked onMove={onMove} />
+    </MenuContent>
+  );
+
   return (
-    <div role="group" aria-label={`Actions for ${thread.subject || "(no subject)"}`} className="flex items-center gap-0.5">
-      {shown.map((action) => {
+    <div role="group" aria-label={`Actions for ${subject}`} className="flex items-center gap-0.5">
+      {split.fixed.includes("move") ? (
+        <Menu>
+          <MenuTrigger asChild>
+            <IconButton icon={FolderInput} label="Move to group" disabled={pending} className={BUTTON} />
+          </MenuTrigger>
+          {moveMenu}
+        </Menu>
+      ) : null}
+      {labelShown ? (
+        <IconButton
+          icon={Tag}
+          label="Label"
+          disabled={pending}
+          className={BUTTON}
+          aria-haspopup="dialog"
+          data-label-anchor={rowKey}
+          onClick={onToggleLabels}
+        />
+      ) : null}
+      {split.fixed.includes("archive") ? (
+        <IconButton icon={Archive} label="Archive" disabled={pending} className={BUTTON} onClick={onArchive} />
+      ) : null}
+      {split.fixed.length > 0 && split.actions.length > 0 ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" /> : null}
+      {split.actions.map((action) => {
         const view = actionView(action, thread, runnerReady);
         return (
           <IconButton
@@ -53,34 +152,53 @@ export function RowActions({ thread, actions, runnerReady, pending, onInvoke }: 
             label={view.label}
             unavailableReason={view.unavailableReason}
             disabled={pending}
+            className={BUTTON}
             onClick={() => onInvoke(action)}
           />
         );
       })}
-      {actions.length > MAX_ROW_BUTTONS ? (
-        <Menu>
-          <MenuTrigger asChild>
-            <IconButton icon={Ellipsis} label="More actions" disabled={pending} />
-          </MenuTrigger>
-          <MenuContent>
-            {actions.map((action) => {
-              const view = actionView(action, thread, runnerReady);
-              return (
-                <MenuItem
-                  key={action.id}
-                  icon={view.icon}
-                  disabled={Boolean(view.unavailableReason)}
-                  hint={view.unavailableReason}
-                  tone={action.handler === "trash" ? "danger" : "default"}
-                  onSelect={() => onInvoke(action)}
-                >
-                  {view.label}
-                </MenuItem>
-              );
-            })}
-          </MenuContent>
-        </Menu>
-      ) : null}
+      <Menu>
+        <MenuTrigger asChild>
+          <IconButton
+            icon={Ellipsis}
+            label="More actions"
+            disabled={pending}
+            className={BUTTON}
+            data-label-anchor={labelShown ? undefined : rowKey}
+          />
+        </MenuTrigger>
+        <MenuContent className="max-h-80 overflow-y-auto">
+          {split.hiddenFixed.includes("label") ? (
+            <MenuItem icon={Tag} onSelect={onToggleLabels}>
+              Label&hellip;
+            </MenuItem>
+          ) : null}
+          {split.hiddenFixed.includes("archive") ? (
+            <MenuItem icon={Archive} onSelect={onArchive}>
+              Archive
+            </MenuItem>
+          ) : null}
+          {split.hiddenFixed.length > 0 && actions.length > 0 ? <MenuSeparator /> : null}
+          {actions.map((action) => {
+            const view = actionView(action, thread, runnerReady);
+            return (
+              <MenuItem
+                key={action.id}
+                icon={view.icon}
+                disabled={Boolean(view.unavailableReason)}
+                hint={view.unavailableReason}
+                onSelect={() => onInvoke(action)}
+              >
+                {view.label}
+              </MenuItem>
+            );
+          })}
+          {split.hiddenFixed.length > 0 || actions.length > 0 ? <MenuSeparator /> : null}
+          <MenuItem icon={Trash2} tone="danger" onSelect={onDelete}>
+            Delete
+          </MenuItem>
+        </MenuContent>
+      </Menu>
     </div>
   );
 }

@@ -84,7 +84,9 @@ async def test_action_list_has_forced_first_drafts_and_locked(wb: Wb) -> None:
     ]
     assert all(a["forced"] for a in actions[:4]) and not any(a["forced"] for a in actions[4:])
     assert {a["key"] for a in actions if a["draft"]} == {"update-workflowy", "propose-workflowy-update"}
-    assert next(a for a in actions if a["key"] == "archive")["locked"] is True
+    assert next(a for a in actions if a["key"] == "reply")["locked"] is True
+    # Archive and Delete are fixed row buttons now: they are not actions to order
+    assert not {"archive", "trash"} & {a["handler"] for a in actions}
 
 
 async def test_action_create_edit_draft_delete(wb: Wb) -> None:
@@ -126,9 +128,9 @@ async def test_action_validation(wb: Wb) -> None:
 
 
 async def test_locked_actions_cannot_be_edited_or_deleted(wb: Wb) -> None:
-    archive = await wb.action_id("archive")
-    assert code(await wb.send("PATCH", f"/api/actions/{archive}", {"label": "x"})) == (403, "action_locked")
-    assert code(await wb.send("DELETE", f"/api/actions/{archive}")) == (403, "action_locked")
+    reply = await wb.action_id("reply")
+    assert code(await wb.send("PATCH", f"/api/actions/{reply}", {"label": "x"})) == (403, "action_locked")
+    assert code(await wb.send("DELETE", f"/api/actions/{reply}")) == (403, "action_locked")
 
 
 async def test_reorder_actions_changes_rows_and_keeps_forced_first(wb: Wb) -> None:
@@ -161,6 +163,23 @@ async def test_settings_roundtrip_and_effect_on_the_inbox(wb: Wb) -> None:
     assert titles.index("news") < titles.index("finance")
     assert code(await wb.send("PATCH", "/api/settings", {"label_order": [" "]})) == (422, "validation_error")
     assert code(await wb.send("PATCH", "/api/settings", {"ai_prefix": "!"})) == (422, "validation_error")
+
+
+async def test_buttons_on_each_row_setting_is_seeded_saved_and_checked(wb: Wb) -> None:
+    assert (await wb.get("/api/settings")).json()["row_buttons"] == 5
+    for value in (1, 3, 10):
+        r = await wb.send("PATCH", "/api/settings", {"row_buttons": value})
+        assert r.status_code == 200 and r.json()["row_buttons"] == value
+        assert (await wb.get("/api/settings")).json()["row_buttons"] == value
+    other = (await wb.get("/api/settings")).json()
+    assert other["label_order"] is not None and other["ai_prefix"] == "?"  # nothing else changed
+    for bad in (0, 11, -1, 5.5, "5", None, True, [5]):
+        r = await wb.send("PATCH", "/api/settings", {"row_buttons": bad})
+        if bad is None:
+            assert r.status_code == 200  # null means "leave it": the field is optional like the others
+        else:
+            assert code(r) == (422, "validation_error"), bad
+    assert (await wb.get("/api/settings")).json()["row_buttons"] == 10  # the refused values changed nothing
 
 
 async def test_classification_version_preview_send_and_mark_synced(wb: Wb) -> None:

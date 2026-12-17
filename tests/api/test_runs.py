@@ -138,7 +138,7 @@ async def test_classify_is_refused_outside_uncategorized_and_for_foreign_threads
 
 
 async def test_builtin_draft_deleted_and_top_bar_actions_are_refused(wb: Wb) -> None:
-    for key in ("archive", "trash", "reply", "forward", "confirm-classification", "classify-all"):
+    for key in ("reply", "forward", "confirm-classification", "classify-all"):
         r = await run_action(wb, key, [T["uncategorized_plain"]], "uncategorized")
         assert error_code(r) == (422, "action_not_allowed_here"), key
     r = await run_action(wb, "update-workflowy", [T["uncategorized_plain"]], "uncategorized")  # a draft
@@ -519,3 +519,38 @@ async def test_local_runner_job_queue(make_wb: WbFactory) -> None:
         "POST", f"/api/agent/runs/{run['id']}/result", classify_result(nonce, (T["uncategorized_plain"], "news"))
     )
     assert r.status_code == 204
+
+
+# ---------------------------------------------------------------- what Claude may choose (issue: nothing could ever be picked)
+
+
+async def test_classification_preview_and_run_rules_list_every_label_with_no_rules_written(wb: Wb) -> None:
+    got = (await wb.get("/api/classification")).json()
+    assert got["categories"] == []  # the owner has written nothing
+    preview = got["preview"]
+    assert "(none defined)" not in preview
+    for name in ("news", "job-hunt", "finance", "receipts", "travel", "Family", "projects/alpha"):
+        assert f"- {name}\n" in preview or f"- {name}:" in preview
+    assert "?news" not in preview and "priority:" not in preview  # no AI labels, no excluded ones
+    assert "judge it by its name" in preview
+    rec = install_recorder(wb)
+    r = await run_action(wb, "classify-emails", [T["uncategorized_plain"]], "uncategorized")
+    assert r.status_code == 202, r.text
+    assert rec.jobs[0].rules is not None and rec.jobs[0].rules.text == preview  # exactly what the page shows
+
+
+async def test_written_details_appear_next_to_their_label(wb: Wb) -> None:
+    cats = [{"label": "news", "description": "Headlines and briefings", "keywords": ["brief"], "examples": []}]
+    body = {"general": "", "categories": cats, "archive_done": True, "allow_new_labels": False}
+    preview = (await wb.send("PUT", "/api/classification", body)).json()["preview"]
+    assert "- news: Headlines and briefings" in preview and "Keywords: brief" in preview and "- finance\n" in preview
+
+
+async def test_classify_with_no_usable_label_starts_no_run_and_says_what_to_do(wb: Wb) -> None:
+    assert wb.gmail is not None
+    wb.gmail._labels = [lb for lb in wb.gmail._labels if lb.type == "system"]
+    rec = install_recorder(wb)
+    r = await run_action(wb, "classify-emails", [T["uncategorized_plain"]], "uncategorized")
+    assert error_code(r) == (422, "validation_error")
+    assert "Create a label first" in r.json()["error"]["message"]
+    assert rec.jobs == []

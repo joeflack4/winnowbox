@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { Check, type LucideIcon } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
@@ -52,3 +52,30 @@ export function MenuItem({ icon: Icon, children, onSelect, disabled, hint, tone 
 }
 
 export const MenuSeparator = () => <DropdownMenu.Separator className="my-1 h-px bg-border" />;
+
+/** A checkable choice (announced as checked or not). Selecting it runs `onSelect` and closes the menu. */
+export function MenuCheckItem({
+  checked,
+  children,
+  onSelect,
+  icon: Icon,
+}: {
+  checked: boolean;
+  children: ReactNode;
+  onSelect?: () => void;
+  icon?: LucideIcon;
+}) {
+  return (
+    <DropdownMenu.CheckboxItem
+      checked={checked}
+      onSelect={onSelect}
+      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-text outline-none select-none data-[highlighted]:bg-surface-3"
+    >
+      {Icon ? <Icon aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} /> : null}
+      <span className="flex-1">{children}</span>
+      <DropdownMenu.ItemIndicator>
+        <Check aria-hidden className="size-4 text-accent" strokeWidth={2.25} />
+      </DropdownMenu.ItemIndicator>
+    </DropdownMenu.CheckboxItem>
+  );
+}

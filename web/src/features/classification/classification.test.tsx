@@ -332,3 +332,40 @@ describe("states", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+describe("help for labels with no description", () => {
+  it("explains what to do, lists the labels with no description and jumps to each one's box", async () => {
+    const user = userEvent.setup();
+    renderWithApp(<ClassificationPage />);
+    await ready();
+    const help = screen.getByRole("region", { name: "Labels without a description" });
+    expect(help).toHaveTextContent("Claude can only choose from your own labels");
+    expect(within(help).getByText("job-hunt")).toBeInTheDocument();
+    expect(within(help).queryByText("news")).toBeNull(); // news already has a description
+    await user.click(within(help).getByRole("button", { name: "Add details for job-hunt" }));
+    const group = screen.getByRole("group", { name: "job-hunt" });
+    expect(within(group).getByLabelText("Description")).toHaveFocus();
+  });
+
+  it("creates a label without leaving the page, and refuses a bad name before asking the server", async () => {
+    const user = userEvent.setup();
+    renderWithApp(<ClassificationPage />);
+    await ready();
+    const before = mockDb.labels.length;
+    await user.click(screen.getByRole("button", { name: "Create label" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(mockDb.labels).toHaveLength(before);
+    await user.type(screen.getByRole("textbox", { name: "New label name" }), "taxes");
+    await user.click(screen.getByRole("button", { name: "Create label" }));
+    await waitFor(() => expect(mockDb.labels.map((label) => label.name)).toContain("taxes"));
+  });
+
+  it("with no labels at all, says to create one", async () => {
+    mockDb.labels = [];
+    mocks.classification = { ...mocks.classification, categories: [] };
+    renderWithApp(<ClassificationPage />);
+    expect(await screen.findByText(/You have no labels yet/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "New label name" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Categories" })).toBeNull();
+  });
+});

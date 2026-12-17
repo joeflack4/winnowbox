@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Inbox, ListChecks, LogOut, RefreshCw, Settings, Tags, WandSparkles } from "lucide-react";
+import { BrainCircuit, Inbox, ListChecks, LogOut, RefreshCw, Settings, Tags } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, request, setCsrfToken } from "@/api/client";
 import { isRunnerReady, useActions, useInbox, useSession, useStatus } from "@/api/hooks";
@@ -163,7 +163,7 @@ function TopBar() {
               onClick={runnerReady ? () => void startClassifyAll() : undefined}
               aria-label={classifyLabel}
             >
-              {classifyAll.isPending ? <Spinner className="text-current" /> : <WandSparkles aria-hidden className="size-4" />}
+              {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}
               <span className="hidden sm:inline">
                 {classifyAll.isPending && classifyAll.remaining ? `${classifyLabel}: ${classifyAll.remaining} left` : classifyLabel}
               </span>

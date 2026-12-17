@@ -55,11 +55,9 @@ type Seed = Pick<Action, "key" | "label" | "icon" | "kind" | "handler" | "skill"
 
 const SEED: [string, Seed][] = [
   [ACTION_ID.confirm, { key: "confirm-classification", label: "Confirm classification", icon: "check-check", kind: "builtin", handler: "confirm_classification", skill: null, locked: true, forced: true, visibility: { type: "ai" } }],
-  [ACTION_ID.classify, { key: "classify", label: "Classify", icon: "sparkles", kind: "skill", handler: "classify", skill: "classify-emails", locked: true, forced: true, visibility: { type: "uncategorized" } }],
+  [ACTION_ID.classify, { key: "classify", label: "Classify", icon: "brain-circuit", kind: "skill", handler: "classify", skill: "classify-emails", locked: true, forced: true, visibility: { type: "uncategorized" } }],
   [ACTION_ID.apply, { key: "apply-to-jobs", label: "Apply to jobs", icon: "briefcase", kind: "skill", handler: "apply_to_jobs", skill: "apply-to-jobs-in-email", locked: true, forced: true, visibility: { type: "label_prefix", prefix: "job" } }],
-  [ACTION_ID.classifyAll, { key: "classify-all", label: "Classify all", icon: "wand-sparkles", kind: "skill", handler: "classify_all", skill: "classify-all-emails", locked: true, forced: true, visibility: { type: "top_bar" } }],
-  [ACTION_ID.archive, { key: "archive", label: "Archive", icon: "archive", kind: "builtin", handler: "archive", skill: null, locked: true, forced: false, visibility: { type: "all" } }],
-  [ACTION_ID.trash, { key: "trash", label: "Delete", icon: "trash-2", kind: "builtin", handler: "trash", skill: null, locked: true, forced: false, visibility: { type: "all" } }],
+  [ACTION_ID.classifyAll, { key: "classify-all", label: "Classify all", icon: "brain-circuit", kind: "skill", handler: "classify_all", skill: "classify-all-emails", locked: true, forced: true, visibility: { type: "top_bar" } }],
   [ACTION_ID.listPostings, { key: "list-job-postings", label: "List job postings", icon: "list-ordered", kind: "skill", handler: null, skill: "list-job-postings-from-email", locked: false, forced: false, visibility: { type: "label_prefix", prefix: "job" } }],
   [ACTION_ID.organize, { key: "organize-hierarchy", label: "Organize hierarchy", icon: "list-tree", kind: "skill", handler: "organize_hierarchy", skill: "personal-skills:organize-hierarchy", locked: true, forced: false, visibility: { type: "all" } }],
   [ACTION_ID.reply, { key: "reply", label: "Reply", icon: "reply", kind: "builtin", handler: "reply", skill: null, locked: true, forced: false, visibility: { type: "all" } }],

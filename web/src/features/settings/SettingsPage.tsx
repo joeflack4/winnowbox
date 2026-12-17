@@ -1,8 +1,12 @@
+import { Minus, Plus } from "lucide-react";
+import { useId } from "react";
 import { useSession, usePipelineSteps, useSettings, useStatus, useLabels } from "@/api/hooks";
 import type { Status } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { formatSyncedAt } from "@/features/inbox/format";
+import { MAX_ROW_BUTTONS, MIN_ROW_BUTTONS } from "@/features/inbox/rowlayout";
 import { ActionOrder } from "./ActionOrder";
 import { useUpdateSettings } from "./hooks";
 import { LabelManager } from "./LabelManager";
@@ -29,6 +33,13 @@ export function SettingsPage() {
         intro="These are tags on an email, not places it lives. They never make a section. Matching ignores upper and lower case."
       >
         <NonGroups />
+      </Card>
+      <Card
+        id="row-buttons-heading"
+        title="Buttons on each row"
+        intro="The first N of Move to group, Label, Archive, then your actions. Anything cut is in the row's ellipsis menu, which is always there."
+      >
+        <RowButtons />
       </Card>
       <Card id="action-order-heading" title="Action order">
         <ActionOrder />
@@ -81,6 +92,42 @@ function SectionOrder() {
           }}
         </Gate>
       )}
+    </Gate>
+  );
+}
+
+/** A stepper for how many buttons a row shows, 1 to 10. Each step is saved at once and the inbox follows. */
+function RowButtons() {
+  const settings = useSettings();
+  const update = useUpdateSettings();
+  const valueId = useId();
+  return (
+    <Gate query={settings} what="the settings" rows={1}>
+      {(saved) => {
+        const set = (next: number) => void update.mutateAsync({ row_buttons: next }).catch(() => undefined);
+        return (
+          <div role="group" aria-label="Buttons on each row" className="flex items-center gap-2">
+            <IconButton
+              icon={Minus}
+              label="Fewer buttons"
+              disabled={update.isPending || saved.row_buttons <= MIN_ROW_BUTTONS}
+              className="size-9 border border-border"
+              onClick={() => set(saved.row_buttons - 1)}
+            />
+            <output id={valueId} aria-live="polite" className="w-8 text-center text-lg font-medium tabular-nums text-text">
+              {saved.row_buttons}
+            </output>
+            <IconButton
+              icon={Plus}
+              label="More buttons"
+              disabled={update.isPending || saved.row_buttons >= MAX_ROW_BUTTONS}
+              className="size-9 border border-border"
+              onClick={() => set(saved.row_buttons + 1)}
+            />
+            <span className="text-sm text-muted">of {MAX_ROW_BUTTONS} at most. On a narrow phone, fewer may fit.</span>
+          </div>
+        );
+      }}
     </Gate>
   );
 }

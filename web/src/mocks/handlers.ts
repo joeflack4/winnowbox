@@ -93,11 +93,11 @@ export const handlers: RequestHandler[] = [
     return changes(body.thread_ids.map(ok), body.thread_ids, []);
   }),
   http.post("/api/threads/move", async ({ request }) => {
-    const body = (await request.json()) as ThreadIdsBody & { label_id: string };
+    const body = (await request.json()) as ThreadIdsBody & { label_id: string | null };
     const groups = groupable();
     for (const id of body.thread_ids) {
       const entry = mockDb.threads.get(id);
-      if (entry) entry.summary.label_ids = [...entry.summary.label_ids.filter((l) => !groups.has(l)), body.label_id];
+      if (entry) entry.summary.label_ids = [...entry.summary.label_ids.filter((l) => !groups.has(l)), ...(body.label_id ? [body.label_id] : [])];
     }
     return changes(body.thread_ids.map(ok), body.thread_ids, []);
   }),
@@ -148,7 +148,7 @@ export const handlers: RequestHandler[] = [
   http.get("/api/pipeline-steps", () => HttpResponse.json(pipelineSteps())),
   http.get("/api/skills", () => HttpResponse.json({ skills: [], refreshed_at: null })),
   http.get("/api/settings", () =>
-    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?" }),
+    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5 }),
   ),
   http.get("/api/classification", () =>
     HttpResponse.json({

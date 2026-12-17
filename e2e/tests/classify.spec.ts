@@ -155,3 +155,22 @@ test("the run's details open from the working badge, and Stop waiting ends the w
   await expect(lunch.getByRole("button", { name: "Working: show run details" })).toHaveCount(0, SLOW);
   await expect(lunch).toBeVisible();
 });
+
+test("when no label fits, the run says so in words and points to the Classification page", async ({ page, hooks }) => {
+  await rowButton(row(section(page, "Uncategorized"), LUNCH), "Classify").click();
+  await hooks.completeRun((await onlyRun(hooks, page)).id, { result: { items: [] } });
+  const toast = toasts(page);
+  await expect(toast).toContainText("No label fitted 1 email. It stays in Uncategorized.", SLOW);
+  await expect(toast).not.toContainText("applied");
+  await toast.getByRole("button", { name: "Classification" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Classification" })).toBeVisible();
+});
+
+test("run details word a mixed result plainly", async ({ page, hooks }) => {
+  await page.getByRole("button", { name: "Classify all" }).click();
+  const run = await onlyRun(hooks, page);
+  await hooks.completeRun(run.id, { result: { items: [{ thread_id: "t09", label: "finance", reason: "a contract" }] } });
+  const toast = toasts(page);
+  await expect(toast).toContainText("1 labelled, 6 had no fitting label.", SLOW);
+  await expect(toast.getByRole("button", { name: "Classification" })).toBeVisible();
+});

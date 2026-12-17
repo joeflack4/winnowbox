@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from app.domain.grouping import to_label_view
 from app.domain.models import (
+    Category,
     ClassificationRules,
     ClassifyItem,
     ClassifyPartition,
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "chunk_threads",
+    "classify_label_names",
     "is_done_text",
     "partition_for_classify",
     "render_rules_text",
@@ -129,15 +131,41 @@ def validate_classify_result(
     return ClassifyValidation(accepted=tuple(accepted), rejected=tuple(rejected), create_base=tuple(new_names.values()))
 
 
-def render_rules_text(rules: ClassificationRules) -> str:
-    """The rules as plain text, for the preview on the Classification page and ``JobSpec.rules.text``."""
+def classify_label_names(labels: Sequence[GmailLabel], settings: GroupingSettings) -> list[str]:
+    """Every label Claude may choose: the groupable base labels (no AI ``?labels``, no excluded ones such as
+    ``priority:``), in the owner's saved order, the rest alphabetically ignoring case."""
+    names = {
+        base: None
+        for is_ai, base, groupable in (to_label_view(x, settings) for x in labels if x.type == "user")
+        if groupable and not is_ai
+    }
+    order = {name.casefold(): i for i, name in enumerate(settings.label_order)}
+    return sorted(names, key=lambda n: (order.get(n.casefold(), len(order)), n.casefold()))
+
+
+def render_rules_text(rules: ClassificationRules, label_names: Sequence[str] | None = None) -> str:
+    """The rules as plain text, for the preview on the Classification page and ``JobSpec.rules.text``.
+
+    With ``label_names`` (see ``classify_label_names``) every one of those labels is listed, with what the owner
+    wrote about it (description, keywords, examples) or its name alone, so Claude can always choose. Without,
+    only the saved categories are listed.
+    """
     lines = ["Classify each email into exactly one of the categories below."]
     if rules.general.strip():
         lines += ["", "General instructions:", rules.general.strip()]
     lines += ["", "Categories:"]
-    if not rules.categories:
+    saved = {c.label.casefold(): c for c in rules.categories}
+    categories = (
+        list(rules.categories)
+        if label_names is None
+        else [
+            saved.get(n.casefold()) or Category(label=n, description="", keywords=(), examples=()) for n in label_names
+        ]
+    )
+    if not categories:
         lines.append("(none defined)")
-    for category in rules.categories:
+    bare = False
+    for category in categories:
         entry = f"- {category.label}"
         if category.description.strip():
             entry += f": {category.description.strip()}"
@@ -146,7 +174,10 @@ def render_rules_text(rules: ClassificationRules) -> str:
             lines.append("  Keywords: " + ", ".join(category.keywords))
         for example in category.examples:
             lines.append(f"  Example: {example}")
+        bare = bare or not (category.description.strip() or category.keywords or category.examples)
     lines.append("")
+    if bare:
+        lines.append("A category with no details after its name has none written yet: judge it by its name.")
     if rules.allow_new_labels:
         lines.append("If no category fits, you may suggest a new short label name.")
     else:

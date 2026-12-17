@@ -58,7 +58,7 @@ const menuItems = () => screen.getAllByRole("menuitem").map((entry) => entry.tex
 
 async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
   await user.click(button(name));
-  await screen.findAllByRole("menuitem");
+  await screen.findByRole("menu");
 }
 
 describe("count and buttons", () => {
@@ -66,7 +66,9 @@ describe("count and buttons", () => {
     const user = userEvent.setup();
     const { onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U), item(THREAD.invoice, LABEL.news)]);
     expect(within(bar()).getByText("2 selected")).toBeInTheDocument();
-    for (const name of ["Move to group", "Add label", "Remove label", "Archive", "Delete", "Clear"]) expect(button(new RegExp(`^${name}`))).toBeEnabled();
+    const names = within(bar()).getAllByRole("button").map((b) => b.textContent?.trim());
+    expect(names).toEqual(["Move to group", "Label", "Archive", "Actions", "Delete", "Clear"]); // Delete last, then Clear
+    for (const name of ["Move to group", "Label", "Archive", "Actions", "Delete", "Clear"]) expect(button(new RegExp(`^${name}`))).toBeEnabled();
     await user.click(button("Clear"));
     expect(onClear).toHaveBeenCalledTimes(1);
   });
@@ -80,86 +82,91 @@ describe("count and buttons", () => {
   });
 });
 
-describe("move to group, add label, remove label", () => {
-  it("moves the selection to a group: only groupable, non-AI labels are offered", async () => {
+describe("move to group and label", () => {
+  it("moves the selection to a group: Uncategorized and the groupable, non-AI labels are offered", async () => {
     const user = userEvent.setup();
     const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
     await openMenu(user, /^Move to group/);
-    expect(menuItems()).toEqual(["job-hunt", "news"]);
-    await user.click(screen.getByRole("menuitem", { name: "news" }));
+    expect(screen.getAllByRole("menuitemcheckbox").map((entry) => entry.textContent)).toEqual(["Uncategorized", "job-hunt", "news"]);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "news" }));
     await waitFor(() => expect(onClear).toHaveBeenCalled());
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ path: "/api/threads/move", body: { thread_ids: [THREAD.invoice, THREAD.lunch], label_id: LABEL.news } });
     expect(await screen.findByText("Moved 2 emails to news")).toBeInTheDocument();
   });
 
-  it("adds an existing label, never an AI label", async () => {
+  it("moves the selection to Uncategorized with a null label", async () => {
     const user = userEvent.setup();
-    const { requests } = setup([item(THREAD.invoice, U)]);
-    await openMenu(user, /^Add label/);
-    expect(menuItems()).toEqual(["job-hunt", "news", "priority:high", "Create new label…"]);
-    await user.click(screen.getByRole("menuitem", { name: "priority:high" }));
-    await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0]).toMatchObject({ path: "/api/threads/labels", body: { thread_ids: [THREAD.invoice], add: [LABEL.priorityHigh], remove: [] } });
-  });
-
-  it("removes a label that the selection has, with how many have it", async () => {
-    const user = userEvent.setup();
-    const { requests } = setup([item(THREAD.planning, U), item(THREAD.invoice, U)]);
-    await openMenu(user, /^Remove label/);
-    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
-    expect(screen.getByRole("menuitem")).toHaveTextContent("priority:highon 1 of 2");
-    await user.click(screen.getByRole("menuitem"));
-    await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0]).toMatchObject({ path: "/api/threads/labels", body: { add: [], remove: [LABEL.priorityHigh] } });
-  });
-
-  it("offers nothing to remove when the selection has no removable label", async () => {
-    const user = userEvent.setup();
-    setup([item(THREAD.roundup, LABEL.aiNews)]);
-    await openMenu(user, /^Remove label/);
-    expect(screen.getByRole("menuitem", { name: "No labels to remove" })).toHaveAttribute("data-disabled");
-  });
-
-  it("creates a new label and adds it, checking the name first", async () => {
-    const user = userEvent.setup();
-    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
-    await openMenu(user, /^Add label/);
-    await user.click(screen.getByRole("menuitem", { name: "Create new label…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Create new label" });
-    const name = within(dialog).getByLabelText("Label name");
-
-    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a name.");
-    await user.type(name, "NEWS");
-    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("already exists");
-    await user.clear(name);
-    await user.type(name, "?mine");
-    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("can't start with ?");
-    expect(requests).toHaveLength(0);
-
-    await user.clear(name);
-    await user.type(name, "  Receipts  ");
-    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    const { requests, onClear } = setup([item(THREAD.digest, LABEL.news)]);
+    await openMenu(user, /^Move to group/);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Uncategorized" }));
     await waitFor(() => expect(onClear).toHaveBeenCalled());
-    expect(requests.map((request) => request.path)).toEqual(["/api/labels", "/api/threads/labels"]);
+    expect(requests[0]).toMatchObject({ path: "/api/threads/move", body: { thread_ids: [THREAD.digest], label_id: null } });
+  });
+
+  const openLabels = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(button(/^Label/));
+    return screen.findByRole("group", { name: /^Labels for/ });
+  };
+
+  it("shows three states for several emails: all, some, none", async () => {
+    const user = userEvent.setup();
+    setup([item(THREAD.planning, U), item(THREAD.invoice, U)]); // planning has priority:high, invoice has nothing
+    const group = await openLabels(user);
+    const high = within(group).getByRole("checkbox", { name: /priority:high/ }) as HTMLInputElement;
+    expect(high.indeterminate).toBe(true); // some
+    expect(high).toHaveAttribute("aria-checked", "mixed");
+    expect(within(group).getByRole("checkbox", { name: "news" })).not.toBeChecked(); // none
+  });
+
+  it("clicking 'some' applies the label to all of them at once; the bar stays and nothing is cleared", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.planning, U), item(THREAD.invoice, U)]);
+    const group = await openLabels(user);
+    await user.click(within(group).getByRole("checkbox", { name: /priority:high/ }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({
+      path: "/api/threads/labels",
+      body: { thread_ids: [THREAD.planning, THREAD.invoice], add: [LABEL.priorityHigh], remove: [] },
+    });
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: /^Labels for/ })).toBeInTheDocument(); // the menu stays open
+  });
+
+  it("a ?label some of the selection has can only be removed from them", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.digest, LABEL.news)]);
+    const group = await openLabels(user);
+    await user.click(within(group).getByRole("checkbox", { name: /\?news/ }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ path: "/api/threads/labels", body: { add: [], remove: [LABEL.aiNews] } });
+  });
+
+  it("makes a new label from the menu and adds it to the selection", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
+    const group = await openLabels(user);
+    await user.type(within(group).getByRole("textbox", { name: "New label name" }), "  Receipts  {Enter}");
+    await waitFor(() => expect(requests.map((request) => request.path)).toEqual(["/api/labels", "/api/threads/labels"]));
     expect(requests[0]!.body).toEqual({ name: "Receipts" });
     expect(requests[1]!.body).toEqual({ thread_ids: [THREAD.invoice, THREAD.lunch], add: ["Label_Receipts"], remove: [] });
-    expect(requests[0]!.key).not.toEqual(requests[1]!.key);
   });
 
-  it("shows the server's refusal of a name in the dialog", async () => {
+  it("checks a new name before asking the server, and shows the server's refusal", async () => {
     const user = userEvent.setup();
     server.use(http.post("/api/labels", () => apiError(409, "label_exists", "That label exists.")));
     const { requests } = setup([item(THREAD.invoice, U)]);
-    await openMenu(user, /^Add label/);
-    await user.click(screen.getByRole("menuitem", { name: "Create new label…" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Label name"), "Fresh");
-    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
-    expect(await within(dialog).findByText("A label with that name already exists.")).toBeInTheDocument();
+    const group = await openLabels(user);
+    const name = within(group).getByRole("textbox", { name: "New label name" });
+    await user.type(name, "NEWS{Enter}");
+    expect(within(group).getByRole("alert")).toHaveTextContent("already exists");
+    await user.clear(name);
+    await user.type(name, "?mine{Enter}");
+    expect(within(group).getByRole("alert")).toHaveTextContent("can't start with ?");
+    expect(requests).toHaveLength(0);
+    await user.clear(name);
+    await user.type(name, "Fresh{Enter}");
+    expect(await within(group).findByText("That label exists.")).toBeInTheDocument();
     expect(requests.map((request) => request.path)).toEqual(["/api/labels"]);
   });
 });
@@ -363,7 +370,7 @@ describe("one click, one request", () => {
     const { requests, onClear } = setup([item(THREAD.invoice, U)]);
     await user.dblClick(button("Archive"));
     expect(within(bar()).getByText("Working")).toBeInTheDocument();
-    for (const name of [/^Move to group/, /^Add label/, /^Remove label/, "Archive", "Delete", "Clear"]) expect(button(name)).toBeDisabled();
+    for (const name of [/^Move to group/, /^Label/, "Archive", "Delete", "Clear"]) expect(button(name)).toBeDisabled();
     expect(onClear).not.toHaveBeenCalled();
     await act(async () => release?.());
     await waitFor(() => expect(onClear).toHaveBeenCalled());
@@ -409,7 +416,7 @@ describe("rules and accessibility", () => {
     const user = userEvent.setup();
     const { container } = setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.opening, LABEL.aiJob)]);
     expect(await axe(container)).toHaveNoViolations();
-    await openMenu(user, /^Add label/);
+    await openMenu(user, /^Move to group/);
     // A portalled menu sits outside any page landmark: that rule is about the page, not the menu.
     expect(await axe(document.body, { rules: { region: { enabled: false } } })).toHaveNoViolations();
   });

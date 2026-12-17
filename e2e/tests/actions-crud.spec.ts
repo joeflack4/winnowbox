@@ -1,5 +1,5 @@
 import { expect, test } from "../helpers/app";
-import { buttonNames, openPage, row, section, toasts } from "../helpers/ui";
+import { rowButtonNames, openPage, row, section, toasts } from "../helpers/ui";
 
 type Page = import("@playwright/test").Page;
 
@@ -24,9 +24,11 @@ test.beforeEach(async ({ page }) => {
 
 test("the list shows every action in order, with Locked and Draft marked", async ({ page }) => {
   const list = page.getByRole("list", { name: "Actions" });
-  await expect(list.getByRole("listitem")).toHaveCount(12);
+  await expect(list.getByRole("listitem")).toHaveCount(10); // Archive and Delete are fixed row buttons, not actions
   await expect(actionItem(page, "List job postings")).not.toContainText("Locked");
-  await expect(actionItem(page, "Archive")).toContainText("Locked");
+  await expect(actionItem(page, "Organize hierarchy")).toContainText("Locked");
+  await expect(page.getByRole("button", { name: "Edit Archive" })).toHaveCount(0);
+  await expect(page.getByText(/Move to group, Label, Archive and Delete are always shown/)).toBeVisible();
   await expect(actionItem(page, "Update WorkFlowy")).toContainText("Draft");
   // the forced ones come first and say so
   await expect(list.getByRole("listitem").first()).toContainText("Confirm classification");
@@ -34,12 +36,12 @@ test("the list shows every action in order, with Locked and Draft marked", async
 });
 
 test("a locked action's Edit and Delete are disabled and say why", async ({ page }) => {
-  const archive = actionItem(page, "Archive");
-  await expect(archive.getByRole("button", { name: "Edit Archive" })).toBeDisabled();
-  await expect(archive.getByRole("button", { name: "Delete Archive" })).toBeDisabled();
-  await expect(archive).toContainText("Built in actions can't be edited.");
-  await expect(archive).toContainText("Built in actions can't be deleted.");
-  for (const label of ["Confirm classification", "Classify", "Apply to jobs", "Classify all", "Delete", "Organize hierarchy", "Reply", "Forward"]) {
+  const reply = actionItem(page, "Reply");
+  await expect(reply.getByRole("button", { name: "Edit Reply" })).toBeDisabled();
+  await expect(reply.getByRole("button", { name: "Delete Reply" })).toBeDisabled();
+  await expect(reply).toContainText("Built in actions can't be edited.");
+  await expect(reply).toContainText("Built in actions can't be deleted.");
+  for (const label of ["Confirm classification", "Classify", "Apply to jobs", "Classify all", "Organize hierarchy", "Reply", "Forward"]) {
     await expect(page.getByRole("button", { name: `Edit ${label}`, exact: true })).toBeDisabled();
   }
 });
@@ -63,11 +65,11 @@ test("the new action becomes a button once the owner moves it up, and a click st
   await createAction(page, { label: "Summarize", skill: "summarize-email" });
   await expect(toasts(page)).toContainText("Created Summarize");
   await openPage(page, "Settings");
-  for (let i = 0; i < 8; i++) await page.getByRole("button", { name: "Move Summarize up" }).click();
+  for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "Move Summarize up" }).click();
   await expect(page.getByRole("list", { name: "Action order" }).getByRole("listitem").first()).toContainText("Summarize");
   await openPage(page, "Inbox");
   const lunch = row(section(page, "Uncategorized"), "Lunch on Thursday?");
-  expect((await buttonNames(lunch)).slice(0, 2)).toEqual(["Classify", "Summarize"]); // the forced action is still first
+  expect((await rowButtonNames(lunch)).slice(3, 5)).toEqual(["Classify", "Summarize"]); // the forced action is still the first action
   await lunch.getByRole("button", { name: "Summarize", exact: true }).click();
   await expect(toasts(page)).toContainText("Summarize started");
   await expect(lunch.getByRole("button", { name: "Working: show run details" })).toBeVisible();
@@ -80,9 +82,9 @@ test("an action with a prefix shows only in sections whose label starts with it"
   await openPage(page, "Settings");
   for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "Move File it up" }).click();
   await openPage(page, "Inbox");
-  expect(await buttonNames(row(section(page, "finance"), "Budget notes"))).toContain("File it");
-  expect(await buttonNames(row(section(page, "news"), "Weekly roundup: ten links worth your time"))).not.toContain("File it");
-  expect(await buttonNames(row(section(page, "Uncategorized"), "Lunch on Thursday?"))).not.toContain("File it");
+  expect(await rowButtonNames(row(section(page, "finance"), "Budget notes"))).toContain("File it");
+  expect(await rowButtonNames(row(section(page, "news"), "Weekly roundup: ten links worth your time"))).not.toContain("File it");
+  expect(await rowButtonNames(row(section(page, "Uncategorized"), "Lunch on Thursday?"))).not.toContain("File it");
 });
 
 test("an action for Uncategorized only shows nowhere else", async ({ page }) => {
@@ -91,8 +93,8 @@ test("an action for Uncategorized only shows nowhere else", async ({ page }) => 
   await openPage(page, "Settings");
   for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "Move Triage up" }).click();
   await openPage(page, "Inbox");
-  expect(await buttonNames(row(section(page, "Uncategorized"), "Lunch on Thursday?"))).toContain("Triage");
-  expect(await buttonNames(row(section(page, "finance"), "Budget notes"))).not.toContain("Triage");
+  expect(await rowButtonNames(row(section(page, "Uncategorized"), "Lunch on Thursday?"))).toContain("Triage");
+  expect(await rowButtonNames(row(section(page, "finance"), "Budget notes"))).not.toContain("Triage");
 });
 
 test("the form checks the label, the skill and the prefix before it sends anything", async ({ page }) => {
@@ -109,7 +111,7 @@ test("the form checks the label, the skill and the prefix before it sends anythi
   await dialog.getByRole("button", { name: "Create action" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Type the text the label names start with.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(12); // nothing was created
+  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(10); // nothing was created
 });
 
 test("the skill box suggests the known skills, and any name can be typed", async ({ page }) => {
@@ -244,7 +246,7 @@ test("delete asks first; Cancel keeps it, and Delete action removes it everywher
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete action" }).click();
   await expect(toasts(page)).toContainText("Deleted Summarize");
   await expect(page.getByRole("button", { name: "Edit Summarize" })).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(12);
+  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(10);
   await openPage(page, "Settings");
   await expect(page.getByRole("list", { name: "Action order" })).not.toContainText("Summarize");
 });
@@ -256,7 +258,7 @@ test("a seeded action that is deleted stays deleted", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: "Edit List job postings" })).toHaveCount(0);
   await openPage(page, "Inbox");
-  expect(await buttonNames(section(page, "job-hunt").getByRole("listitem").first())).not.toContain("List job postings");
+  expect(await rowButtonNames(section(page, "job-hunt").getByRole("listitem").first())).not.toContain("List job postings");
 });
 
 test("Refresh skills asks Claude for the list and adds it to the suggestions", async ({ page, hooks }) => {

@@ -19,7 +19,7 @@ async function select(page: import("@playwright/test").Page, ...subjects: string
 test("the bar appears with the first checked email and goes with the last", async ({ page }) => {
   await expect(bar(page)).toHaveCount(0);
   await select(page, LUNCH);
-  for (const name of ["Move to group", "Add label", "Remove label", "Actions", "Archive", "Delete", "Clear"]) {
+  for (const name of ["Move to group", "Label", "Actions", "Archive", "Delete", "Clear"]) {
     await expect(bar(page).getByRole("button", { name })).toBeVisible();
   }
   await checkbox(row(section(page, "Uncategorized"), LUNCH)).uncheck();
@@ -36,7 +36,7 @@ test("Clear unchecks everything", async ({ page }) => {
 test("Move to group replaces the groups of every checked email with one", async ({ page }) => {
   await select(page, LUNCH, PARKING);
   await bar(page).getByRole("button", { name: "Move to group" }).click();
-  await page.getByRole("menuitem", { name: "news", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "news", exact: true }).click();
   await expect(toasts(page)).toContainText("Moved 2 emails to news");
   await expect(row(section(page, "news"), LUNCH)).toBeVisible();
   await expect(row(section(page, "news"), PARKING)).toBeVisible();
@@ -48,7 +48,7 @@ test("Move to group on an email with two groups leaves it in the one chosen only
   const subject = "Invoice 77 and its receipt";
   await checkbox(row(section(page, "finance"), subject)).check();
   await bar(page).getByRole("button", { name: "Move to group" }).click();
-  await page.getByRole("menuitem", { name: "travel", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "travel", exact: true }).click();
   await expect(row(section(page, "travel"), subject)).toBeVisible();
   await expect(row(section(page, "finance"), subject)).toHaveCount(0);
   await expect(row(section(page, "receipts"), subject)).toHaveCount(0);
@@ -124,7 +124,7 @@ test("when the whole request fails, nothing changes and the selection is kept", 
   await hooks.failNext("list_labels", "unavailable"); // moving needs the labels first
   await hooks.failNext("modify_thread", "unavailable");
   await bar(page).getByRole("button", { name: "Move to group" }).click();
-  await page.getByRole("menuitem", { name: "news", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "news", exact: true }).click();
   await expect(bar(page).getByRole("alert")).toBeVisible();
   await expect(row(section(page, "Uncategorized"), LUNCH)).toBeVisible();
   await expect(bar(page)).toContainText("1 selected");

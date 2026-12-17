@@ -6,7 +6,7 @@ import pytest
 
 from app.api.schemas import ActionInput, ActionPatch
 from app.domain.actions import (
-    MAX_BUTTON_ACTIONS,
+    FIXED_ROW_HANDLERS,
     intersect_actions,
     is_action_allowed,
     resolve_actions,
@@ -21,7 +21,7 @@ def keys(actions: list[ActionDef]) -> list[str | None]:
 
 
 ACTIONS = seeded_actions()
-COMMON = ["archive", "trash", "organize", "reply", "forward"]
+COMMON = ["organize", "reply", "forward"]
 
 
 @pytest.mark.parametrize(
@@ -30,9 +30,9 @@ COMMON = ["archive", "trash", "organize", "reply", "forward"]
         ("uncategorized", None, ["classify", *COMMON]),
         ("base", "Receipts", COMMON),
         ("ai", "Receipts", ["confirm", *COMMON]),
-        ("base", "job-hunt", ["apply", "archive", "trash", "list-job-postings", "organize", "reply", "forward"]),
-        ("base", "JOBS", ["apply", "archive", "trash", "list-job-postings", "organize", "reply", "forward"]),
-        ("ai", "job-hunt", ["confirm", "archive", "trash", "list-job-postings", "organize", "reply", "forward"]),
+        ("base", "job-hunt", ["apply", "list-job-postings", "organize", "reply", "forward"]),
+        ("base", "JOBS", ["apply", "list-job-postings", "organize", "reply", "forward"]),
+        ("ai", "job-hunt", ["confirm", "list-job-postings", "organize", "reply", "forward"]),
         ("base", "jo", COMMON),
         ("base", "my-job", COMMON),
     ],
@@ -51,13 +51,22 @@ def test_classify_all_never_shows_on_rows() -> None:
         assert "classify-all" not in keys(resolve_actions(section(kind, base), ACTIONS, SETTINGS))
 
 
-def test_five_buttons_and_the_menu_lists_all() -> None:
+def test_the_list_is_the_full_ordered_list_with_the_forced_action_first() -> None:
+    """The server sends every action; the browser decides how many get a button (the "Buttons on each row" setting)."""
     result = resolve_actions(section("base", "job-hunt"), ACTIONS, SETTINGS)
-    buttons, menu = result[:MAX_BUTTON_ACTIONS], result
-    assert keys(buttons) == ["apply", "archive", "trash", "list-job-postings", "organize"]
-    assert len(menu) == 7
-    # the forced action takes one of the five places
-    assert len(resolve_actions(section("base", "Receipts"), ACTIONS, SETTINGS)[:MAX_BUTTON_ACTIONS]) == 5
+    assert keys(result) == ["apply", "list-job-postings", "organize", "reply", "forward"]
+    assert result[0].forced
+
+
+def test_archive_and_delete_are_fixed_buttons_never_ordered_actions() -> None:
+    """Rows from before migration 0003 (or a missed one) must not bring Archive and Delete back into the order."""
+    legacy = [
+        action("archive", handler="archive", position=1, locked=True),
+        action("trash", handler="trash", position=2, locked=True),
+    ]
+    result = resolve_actions(section("base", "Receipts"), [*legacy, *ACTIONS], SETTINGS)
+    assert keys(result) == COMMON
+    assert {"archive", "trash"} == FIXED_ROW_HANDLERS
 
 
 def test_drafts_and_deleted_are_hidden() -> None:
@@ -126,7 +135,7 @@ def test_intersection_of_rows() -> None:
     jobs = resolve_actions(section("base", "job"), ACTIONS, SETTINGS)
     assert keys(intersect_actions([uncategorized, plain])) == COMMON
     assert keys(intersect_actions([ai, ai])) == ["confirm", *COMMON]
-    assert keys(intersect_actions([jobs, plain])) == ["archive", "trash", "organize", "reply", "forward"]
+    assert keys(intersect_actions([jobs, plain])) == ["organize", "reply", "forward"]
     assert keys(intersect_actions([uncategorized])) == ["classify", *COMMON]
     assert keys(intersect_actions([uncategorized, uncategorized, plain])) == COMMON
 

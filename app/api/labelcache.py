@@ -12,6 +12,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.config import Config
+from app.core.stores import cached_classify_labels, get_grouping_settings
+from app.domain.classify import classify_label_names
 from app.gmail.base import GmailClient, GmailError
 
 logger = logging.getLogger("winnowbox.labelcache")
@@ -33,3 +35,13 @@ async def refresh_label_cache(conn: AsyncConnection[Any], gmail: GmailClient, co
     except (GmailError, OSError) as exc:
         logger.warning("label cache not refreshed: %s", type(exc).__name__)
         await conn.rollback()
+
+
+async def classify_labels(conn: AsyncConnection[Any], gmail: GmailClient | None, config: Config) -> list[str]:
+    """The labels Claude may choose when classifying. Demo: the fake mailbox's labels. Real: ``labels_cache``
+    (no Gmail call). Only reads: it never ends the caller's transaction."""
+    if config.gmail_mode == "demo" and gmail is not None:
+        names = classify_label_names(await gmail.list_labels(), await get_grouping_settings(conn))
+    else:
+        names = await cached_classify_labels(conn)
+    return names

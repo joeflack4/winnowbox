@@ -26,7 +26,7 @@ from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_classification_rules, list_actions, list_pipeline_steps
 from app.domain.actions import is_action_allowed, resolve_actions
-from app.domain.classify import partition_for_classify
+from app.domain.classify import classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
 from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
 from app.domain.text import last_message_text
@@ -359,6 +359,13 @@ async def _classify(
     if (await runner.status()).state == "disabled":
         raise ApiError(502, "runner_unavailable", "Claude is not connected")
     now = clock.now()
+    label_names = classify_label_names(view.labels, view.settings)
+    if not label_names:
+        raise ApiError(
+            422,
+            "validation_error",
+            "You have no labels for Claude to choose from. Create a label first (Settings, or the Classification page), then classify.",
+        )
     await precheck_fire_cap(conn, config, now)
     rules = await get_classification_rules(conn)
     cur = await conn.execute(
@@ -411,6 +418,7 @@ async def _classify(
         rules=rules,
         config=config,
         now=clock.now(),
+        label_names=label_names,
     )
     merged = list({r.id: r for r in [*existing, *runs]}.values())
     return await _answer(request, conn, config, merged, archived, changes, (), remaining)

@@ -276,7 +276,8 @@ class ChangeLabelsRequest(StrictModel):
 
 class MoveRequest(StrictModel):
     thread_ids: ThreadIdList
-    label_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    #: The group label to move to, or null for Uncategorized (every group label is removed).
+    label_id: Annotated[str, StringConstraints(min_length=1, max_length=128)] | None
 
 
 class ConfirmItem(StrictModel):
@@ -466,6 +467,7 @@ class Settings(Model):
     non_group_prefixes: list[str]
     non_group_names: list[str]
     ai_prefix: str
+    row_buttons: int
 
 
 _Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
@@ -475,6 +477,7 @@ class SettingsPatch(StrictModel):
     label_order: Annotated[list[_Name100], Field(max_length=500)] | None = None
     non_group_prefixes: Annotated[list[_Name100], Field(max_length=100)] | None = None
     non_group_names: Annotated[list[_Name100], Field(max_length=500)] | None = None
+    row_buttons: Annotated[int, Field(ge=1, le=10, strict=True)] | None = None
 
 
 class Category(StrictModel):

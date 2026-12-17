@@ -20,6 +20,7 @@ def _view(settings: GroupingSettings) -> s.Settings:
         non_group_prefixes=list(settings.non_group_prefixes),
         non_group_names=list(settings.non_group_names),
         ai_prefix=settings.ai_prefix,
+        row_buttons=settings.row_buttons,
     )
 
 
@@ -46,6 +47,7 @@ async def update_settings(request: Request, body: s.SettingsPatch, conn: Conn, k
             label_order=_cleaned(body.label_order),
             non_group_prefixes=_cleaned(body.non_group_prefixes),
             non_group_names=_cleaned(body.non_group_names),
+            row_buttons=body.row_buttons,
         )
         return stored(_view(updated))
 

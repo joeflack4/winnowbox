@@ -175,3 +175,9 @@ def test_chips_are_non_group_user_labels() -> None:
 )
 def test_move_labels(have: set[str], target: str, add: list[str], remove: list[str]) -> None:
     assert move_labels(header("t1", have), target, LABELS, SETTINGS) == (add, remove)
+
+
+def test_move_to_uncategorized_removes_every_group_label_and_keeps_priority() -> None:
+    have = {"L_Receipts", "L_?Travel", "L_priority:high", "INBOX"}
+    assert move_labels(header("t1", have), None, LABELS, SETTINGS) == ([], ["L_?Travel", "L_Receipts"])
+    assert move_labels(header("t1", {"L_priority:high"}), None, LABELS, SETTINGS) == ([], [])

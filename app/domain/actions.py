@@ -12,15 +12,12 @@ if TYPE_CHECKING:
     from app.api.schemas import ActionInput, ActionPatch
 
 __all__ = [
-    "MAX_BUTTON_ACTIONS",
     "intersect_actions",
     "is_action_allowed",
     "resolve_actions",
     "validate_action_input",
 ]
 
-#: The first this many actions of a row are buttons; the ellipsis menu lists all of them.
-MAX_BUTTON_ACTIONS = 5
 #: Handlers of the actions that are forced first (and ``classify_all``, which lives in the top bar).
 FORCED_HANDLERS: frozenset[str] = frozenset({"confirm_classification", "classify", "apply_to_jobs", "classify_all"})
 #: Section base labels starting with this (ignoring case) get ``apply-to-jobs``.
@@ -64,6 +61,10 @@ def is_action_allowed(action: ActionDef, section: Section, settings: GroupingSet
     return False  # top_bar: not a row action
 
 
+#: Archive and Delete are fixed row buttons, never ordered actions (migration 0003 retires their seeded rows).
+FIXED_ROW_HANDLERS = frozenset({"archive", "trash"})
+
+
 def resolve_actions(section: Section, actions: Sequence[ActionDef], settings: GroupingSettings) -> list[ActionDef]:
     """Forced action first, then the owner's published actions allowed here, in the owner's order."""
     live = sorted((a for a in actions if not a.deleted), key=lambda a: a.position)
@@ -73,7 +74,11 @@ def resolve_actions(section: Section, actions: Sequence[ActionDef], settings: Gr
         forced = next((a for a in live if a.handler == wanted and not a.draft), None)
         if forced is not None:
             result.append(forced)
-    result.extend(a for a in live if not _is_forced(a) and is_action_allowed(a, section, settings))
+    result.extend(
+        a
+        for a in live
+        if not _is_forced(a) and a.handler not in FIXED_ROW_HANDLERS and is_action_allowed(a, section, settings)
+    )
     return result
 
 

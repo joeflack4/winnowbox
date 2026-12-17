@@ -6,6 +6,7 @@ from fastapi import Request, Response
 
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, release, runner_of, session_router, stored
+from app.api.labelcache import classify_labels
 from app.api.views import run_view
 from app.core import clock
 from app.core.idempotency import StoredResponse
@@ -17,7 +18,7 @@ from app.runner.service import start_runs
 router = session_router()
 
 
-def _view(rules: ClassificationRules) -> s.Classification:
+def _view(rules: ClassificationRules, label_names: list[str]) -> s.Classification:
     return s.Classification(
         general=rules.general,
         categories=[
@@ -28,25 +29,27 @@ def _view(rules: ClassificationRules) -> s.Classification:
         allow_new_labels=rules.allow_new_labels,
         version=rules.version,
         skill_synced_version=rules.skill_synced_version,
-        preview=render_rules_text(rules),
+        preview=render_rules_text(rules, label_names),
     )
 
 
 @router.get(
     "/classification", operation_id="getClassification", tags=["classification"], response_model=s.Classification
 )
-async def get_classification(conn: Conn) -> Response:
-    return answer(_view(await get_classification_rules(conn)))
+async def get_classification(request: Request, conn: Conn, config: Cfg) -> Response:
+    rules = await get_classification_rules(conn)
+    return answer(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
 
 
 @router.put(
     "/classification", operation_id="updateClassification", tags=["classification"], response_model=s.Classification
 )
 async def update_classification(
-    request: Request, body: s.ClassificationInput, conn: Conn, key: IdemKey = None
+    request: Request, body: s.ClassificationInput, conn: Conn, config: Cfg, key: IdemKey = None
 ) -> Response:
     async def handler() -> StoredResponse:
-        return stored(_view(await put_classification_rules(conn, body)))
+        rules = await put_classification_rules(conn, body)
+        return stored(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
 
     return await idempotent(request, conn, key, handler)
 
@@ -63,6 +66,7 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
 
     async def handler() -> StoredResponse:
         rules = await get_classification_rules(conn)
+        names = await classify_labels(conn, request.app.state.gmail, config)
         await release(conn)
         runs = await start_runs(
             conn,
@@ -75,6 +79,7 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
             rules=rules,
             config=config,
             now=clock.now(),
+            label_names=names,
         )
         return stored(run_view(runs[0]), 202)
 
@@ -87,8 +92,9 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
     tags=["classification"],
     response_model=s.Classification,
 )
-async def mark_synced(request: Request, conn: Conn, key: IdemKey = None) -> Response:
+async def mark_synced(request: Request, conn: Conn, config: Cfg, key: IdemKey = None) -> Response:
     async def handler() -> StoredResponse:
-        return stored(_view(await mark_classification_synced(conn)))
+        rules = await mark_classification_synced(conn)
+        return stored(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
 
     return await idempotent(request, conn, key, handler)

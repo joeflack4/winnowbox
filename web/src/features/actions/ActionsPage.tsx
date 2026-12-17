@@ -45,7 +45,7 @@ export function ActionsPage() {
         title="Actions"
         intro={
           <>
-            Buttons that appear on your emails. Built in actions are locked. To change which ones show first, use{" "}
+            Buttons that appear on your emails. Move to group, Label, Archive and Delete are always shown, so they are not listed here. Built in actions are locked. To change which ones show first, use{" "}
             <Link to="/settings" className="text-accent hover:underline">
               Settings
             </Link>
@@ -67,7 +67,8 @@ export function ActionsPage() {
   );
 }
 
-function ActionList({ actions, onEdit }: { actions: Action[]; onEdit: (action: Action) => void }) {
+function ActionList({ actions: everything, onEdit }: { actions: Action[]; onEdit: (action: Action) => void }) {
+  const actions = everything.filter((action) => action.handler !== "archive" && action.handler !== "trash");
   const forced = actions.filter((action) => action.forced).sort((a, b) => a.position - b.position);
   const owned = actions.filter((action) => !action.forced).sort((a, b) => a.position - b.position);
   const [deleting, setDeleting] = useState<Action | null>(null);

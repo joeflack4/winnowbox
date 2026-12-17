@@ -32,6 +32,7 @@ SETTING_SEEDS: dict[str, Any] = {
     "non_group_prefixes": list(_DEFAULT_SETTINGS.non_group_prefixes),
     "non_group_names": list(_DEFAULT_SETTINGS.non_group_names),
     "ai_prefix": AI_PREFIX,
+    "row_buttons": _DEFAULT_SETTINGS.row_buttons,
 }
 
 
@@ -72,7 +73,7 @@ ACTION_SEEDS: tuple[ActionSeed, ...] = (
     ActionSeed(
         "classify-emails",
         "Classify",
-        "tags",
+        "brain-circuit",
         "skill",
         "classify",
         "classify-emails",
@@ -98,7 +99,7 @@ ACTION_SEEDS: tuple[ActionSeed, ...] = (
     ActionSeed(
         "classify-all",
         "Classify all",
-        "sparkles",
+        "brain-circuit",
         "skill",
         "classify_all",
         "classify-all-emails",
@@ -108,9 +109,7 @@ ACTION_SEEDS: tuple[ActionSeed, ...] = (
         False,
         4,
     ),
-    # The owner's order, 1 to 8.
-    ActionSeed("archive", "Archive", "archive", "builtin", "archive", None, "ref", _ALL, True, False),
-    ActionSeed("trash", "Delete", "trash-2", "builtin", "trash", None, "ref", _ALL, True, False),
+    # The owner's order. Archive and Delete are fixed row buttons, not seeded actions (migration 0003).
     ActionSeed(
         "list-job-postings",
         "List job postings",

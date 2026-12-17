@@ -75,7 +75,7 @@ async def test_settings_fall_back_to_defaults_when_rows_are_missing(conn: Conn) 
 
 async def test_list_is_forced_first_then_position(conn: Conn) -> None:
     actions = await list_actions(conn)
-    assert [a.forced for a in actions] == [True] * 4 + [False] * 8
+    assert [a.forced for a in actions] == [True] * 4 + [False] * 6
     assert [a.position for a in actions[4:]] == sorted(a.position for a in actions[4:])
 
 
@@ -83,7 +83,7 @@ async def test_create_appends_an_owner_action(conn: Conn) -> None:
     a = await create_action(conn, new_input(visibility=VisibilityLabelPrefix(type="label_prefix", prefix="job")))
     assert (a.key, a.kind, a.handler, a.locked, a.forced, a.deleted) == (None, "skill", None, False, False, False)
     assert (a.visibility.type, a.visibility.prefix) == ("label_prefix", "job")
-    assert a.position == 9 and a.skill == "my-skill" and a.extra_prompt == "be brief" and a.input_mode == "last_message"
+    assert a.position == 7 and a.skill == "my-skill" and a.extra_prompt == "be brief" and a.input_mode == "last_message"
     assert (await list_actions(conn))[-1].id == a.id
     assert (await get_action(conn, a.id)) == a
 
@@ -160,8 +160,8 @@ async def test_reorder(conn: Conn) -> None:
     new_order = [a.id for a in reversed(owners)]
     result = await reorder_actions(conn, new_order)
     assert [a.id for a in result if not a.forced] == new_order
-    assert [a.position for a in result if not a.forced] == list(range(1, 9))
-    assert [a.forced for a in result] == [True] * 4 + [False] * 8
+    assert [a.position for a in result if not a.forced] == list(range(1, 7))
+    assert [a.forced for a in result] == [True] * 4 + [False] * 6
 
 
 async def test_reorder_rejects_anything_but_the_exact_set(conn: Conn) -> None:
@@ -188,7 +188,7 @@ async def test_reorder_ignores_deleted_actions(conn: Conn) -> None:
     a = await create_action(conn, new_input())
     await delete_action(conn, a.id)
     owners = [x.id for x in await list_actions(conn) if not x.forced]
-    assert len(await reorder_actions(conn, owners)) == 12
+    assert len(await reorder_actions(conn, owners)) == 10
 
 
 # ---------------------------------------------------------------- classification rules

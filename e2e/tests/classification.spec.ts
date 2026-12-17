@@ -17,7 +17,14 @@ test("a fresh page shows version 1, nothing to save, and a preview with no categ
   await expect(page.getByRole("status").filter({ hasText: "Saved. Version 1." })).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await expect(discard(page)).toBeDisabled();
-  await expect(preview(page)).toContainText("Categories: (none defined)");
+  // nothing written yet, but every label Claude may choose is listed by name
+  await expect(preview(page)).not.toContainText("(none defined)");
+  for (const name of ["Family", "finance", "job-hunt", "news", "projects/alpha", "receipts", "travel"]) {
+    await expect(preview(page)).toContainText(`- ${name}`);
+  }
+  await expect(preview(page)).toContainText("judge it by its name");
+  await expect(preview(page)).not.toContainText("- ?news");
+  await expect(preview(page)).not.toContainText("priority:");
   await expect(page.getByRole("switch", { name: /Archive when the latest message is only/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: /Allow the classifier to suggest a label/ })).not.toBeChecked();
 });
@@ -143,4 +150,27 @@ test("too much text is refused before saving", async ({ page }) => {
   await save(page).click();
   await expect(page.getByRole("alert")).toContainText("news: use 50 keywords or fewer.");
   await expect(page.getByRole("status").filter({ hasText: "You have unsaved changes." })).toBeVisible();
+});
+
+test("the empty page explains itself, lists labels with no description and jumps to each one's box", async ({ page }) => {
+  const help = page.getByRole("region", { name: "Labels without a description" });
+  await expect(help).toContainText("Claude can only choose from your own labels");
+  await expect(help.getByRole("listitem")).toHaveCount(8);
+  await help.getByRole("button", { name: "Add details for news" }).click();
+  await expect(category(page, "news").getByRole("textbox", { name: "Description" })).toBeFocused();
+  // once described, the label leaves the list
+  await category(page, "news").getByRole("textbox", { name: "Description" }).fill("Digests I read later.");
+  await expect(help.getByRole("listitem")).toHaveCount(7);
+});
+
+test("a label can be made on this page; it is then offered to Claude", async ({ page }) => {
+  await page.getByRole("textbox", { name: "New label name" }).fill("taxes");
+  await page.getByRole("button", { name: "Create label" }).click();
+  await expect(toasts(page)).toContainText("Created label taxes");
+  await expect(category(page, "taxes")).toBeVisible();
+  await expect(preview(page)).toContainText("- taxes");
+  // a name that is already taken is refused before the server is asked
+  await page.getByRole("textbox", { name: "New label name" }).fill("News");
+  await page.getByRole("button", { name: "Create label" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "already exists" })).toBeVisible();
 });

@@ -1,6 +1,12 @@
 // The Archive and Delete buttons on one row (the bulk bar versions are in bulk.spec.ts).
 import { expect, httpError, test } from "../helpers/app";
-import { checkbox, openInbox, row, rowButton, section, toasts } from "../helpers/ui";
+import { checkbox, openInbox, openRowMenu, row, rowButton, section, toasts } from "../helpers/ui";
+
+/** Delete is the last item of the row's ellipsis menu. */
+async function deleteFromMenu(page: import("@playwright/test").Page, lunch: import("@playwright/test").Locator): Promise<void> {
+  const menu = await openRowMenu(page, lunch);
+  await menu.getByRole("menuitem", { name: "Delete" }).click();
+}
 
 const LUNCH = "Lunch on Thursday?";
 
@@ -24,7 +30,7 @@ test("the row waits for Gmail: marked as updating and locked until the answer ar
   await expect(lunch).toBeVisible(); // Gmail has archived it, but the page has not been told
   await expect(lunch.getByRole("status")).toContainText("Updating");
   await expect(rowButton(lunch, "Archive")).toBeDisabled();
-  await expect(rowButton(lunch, "Delete")).toBeDisabled();
+  await expect(rowButton(lunch, "More actions")).toBeDisabled();
   await expect(checkbox(lunch)).toBeDisabled();
   await held.release();
   await expect(row(page, LUNCH)).toHaveCount(0);
@@ -48,7 +54,7 @@ test("when Gmail refuses, the row is exactly as it was, and says why", async ({ 
 
 test("Delete asks first and the question names what it does", async ({ page }) => {
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await rowButton(lunch, "Delete").click();
+  await deleteFromMenu(page, lunch);
   const ask = page.getByRole("alertdialog", { name: "Delete this email?" });
   await expect(ask).toContainText("It moves to Gmail's trash");
   await ask.getByRole("button", { name: "Cancel" }).click();
@@ -62,7 +68,7 @@ test("Delete after the question moves it to the trash, once, even on a double cl
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/api/threads/trash")) posts.push(r.url());
   });
-  await rowButton(row(section(page, "Uncategorized"), LUNCH), "Delete").click();
+  await deleteFromMenu(page, row(section(page, "Uncategorized"), LUNCH));
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).dblclick();
   await expect(toasts(page)).toContainText("Moved to trash");
   await expect(row(page, LUNCH)).toHaveCount(0);
@@ -73,7 +79,7 @@ test("Delete after the question moves it to the trash, once, even on a double cl
 test("Delete that Gmail refuses leaves the row and says so", async ({ page, hooks, allowConsole }) => {
   allowConsole(httpError(502, "/api/threads/trash"));
   const lunch = row(section(page, "Uncategorized"), LUNCH);
-  await rowButton(lunch, "Delete").click();
+  await deleteFromMenu(page, lunch);
   await hooks.failNext("trash_thread", "unavailable");
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(toasts(page)).toContainText(/Could not change 1 thread/);
