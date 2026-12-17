@@ -1,12 +1,119 @@
-"""Routes: actions. Owner: WP5.
+"""Routes: actions (list, create, edit, delete, reorder) and starting runs. Owner: WP5."""
 
-Routes to implement here (paths are relative to the ``/api`` prefix that ``app/main.py`` adds):
-GET /actions, POST /actions, PUT /actions/order, PATCH /actions/{id}, DELETE /actions/{id}, POST /actions/{id}/run, POST /classify-all. Declare /actions/order before /actions/{id}.
+from __future__ import annotations
 
-Contract: ``docs/api/openapi.yaml``. Models: ``app.api.schemas``. Do not edit ``app/main.py``;
-this router is already included.
-"""
+from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import Request, Response
 
-router = APIRouter()
+from app.api import schemas as s
+from app.api.common import Cfg, Conn, Gm, IdemKey, answer, idempotent, release, session_router, stored
+from app.api.runflow import classify_all as _classify_all
+from app.api.runflow import run_action
+from app.api.views import action_view
+from app.core.errors import ApiError
+from app.core.idempotency import StoredResponse
+from app.core.stores import (
+    create_action,
+    delete_action,
+    get_action,
+    list_actions,
+    reorder_actions,
+    update_action,
+)
+from app.domain.actions import validate_action_input
+
+router = session_router()
+
+
+def _invalid(errors: list[str]) -> ApiError:
+    return ApiError(422, "validation_error", "; ".join(errors))
+
+
+@router.get("/actions", operation_id="listActions", tags=["actions"], response_model=list[s.Action])
+async def list_all(conn: Conn) -> Response:
+    """Every action that is not deleted: drafts and forced ones included."""
+    return answer([action_view(a) for a in await list_actions(conn)])
+
+
+@router.post("/actions", operation_id="createAction", tags=["actions"], status_code=201, response_model=s.Action)
+async def create(request: Request, body: s.ActionInput, conn: Conn, key: IdemKey = None) -> Response:
+    async def handler() -> StoredResponse:
+        errors = validate_action_input(body, None)
+        if errors:
+            raise _invalid(errors)
+        return stored(action_view(await create_action(conn, body)), 201)
+
+    return await idempotent(request, conn, key, handler)
+
+
+@router.put("/actions/order", operation_id="reorderActions", tags=["actions"], response_model=list[s.Action])
+async def reorder(request: Request, body: s.ActionOrderRequest, conn: Conn, key: IdemKey = None) -> Response:
+    async def handler() -> StoredResponse:
+        return stored([action_view(a) for a in await reorder_actions(conn, body.ids)])
+
+    return await idempotent(request, conn, key, handler)
+
+
+@router.patch("/actions/{id}", operation_id="updateAction", tags=["actions"], response_model=s.Action)
+async def update(id: UUID, request: Request, body: s.ActionPatch, conn: Conn, key: IdemKey = None) -> Response:
+    async def handler() -> StoredResponse:
+        current = await get_action(conn, id)
+        if current is None or current.deleted:
+            raise ApiError(404, "not_found", "No such action")
+        if current.locked:
+            raise ApiError(403, "action_locked", "This action is built in and cannot be edited")
+        errors = validate_action_input(body, current)
+        if errors:
+            raise _invalid(errors)
+        return stored(action_view(await update_action(conn, id, body)))
+
+    return await idempotent(request, conn, key, handler)
+
+
+@router.delete("/actions/{id}", operation_id="deleteAction", tags=["actions"], status_code=204, response_class=Response)
+async def delete(id: UUID, request: Request, conn: Conn, key: IdemKey = None) -> Response:
+    async def handler() -> StoredResponse:
+        current = await get_action(conn, id)
+        if current is None or current.deleted:
+            raise ApiError(404, "not_found", "No such action")
+        await delete_action(conn, id)
+        return StoredResponse(204, None)
+
+    return await idempotent(request, conn, key, handler)
+
+
+@router.post(
+    "/actions/{id}/run", operation_id="runAction", tags=["actions"], status_code=202, response_model=s.RunsStarted
+)
+async def run(
+    id: UUID,
+    request: Request,
+    body: s.RunActionRequest,
+    conn: Conn,
+    config: Cfg,
+    gmail: Gm,
+    key: IdemKey = None,
+) -> Response:
+    """Start a skill action on threads, after the server re-checks section, action and inbox."""
+
+    async def handler() -> StoredResponse:
+        action = await get_action(conn, id)
+        if action is None or action.deleted:
+            raise ApiError(404, "not_found", "No such action")
+        await release(conn)
+        return await run_action(request, conn, config, gmail, action, body)
+
+    return await idempotent(request, conn, key, handler)
+
+
+@router.post(
+    "/classify-all", operation_id="classifyAll", tags=["actions"], status_code=202, response_model=s.RunsStarted
+)
+async def classify_all(request: Request, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None) -> Response:
+    """Classify every Uncategorized inbox thread (the app archives ``done`` threads itself first)."""
+
+    async def handler() -> StoredResponse:
+        return await _classify_all(request, conn, config, gmail)
+
+    return await idempotent(request, conn, key, handler)

@@ -1,0 +1,248 @@
+"""Helpers every route module shares: the router class, dependencies, JSON answers and Gmail error mapping.
+
+``WbRoute`` is the safety net: a Gmail error nobody handled becomes 502 ``gmail_unavailable`` (or
+429, 404) and any other unexpected exception becomes 500 ``internal_error``. Only the exception's
+type is logged, because messages can hold mail content.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
+from contextlib import contextmanager
+from typing import Annotated, Any, cast
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from psycopg import AsyncConnection
+from pydantic import BaseModel
+
+from app.api.schemas import GmailState
+from app.core import clock
+from app.core.auth import require_agent, require_session
+from app.core.config import Config, get_config
+from app.core.csrf import require_csrf, require_origin
+from app.core.db import get_conn
+from app.core.errors import ApiError
+from app.core.idempotency import StoredResponse, run_idempotent
+from app.gmail.base import (
+    GmailAuthError,
+    GmailClient,
+    GmailError,
+    GmailNotFound,
+    GmailRateLimited,
+)
+from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
+from app.runner.base import SkillRunner
+
+logger = logging.getLogger("winnowbox.api")
+
+Conn = Annotated[AsyncConnection[dict[str, Any]], Depends(get_conn, scope="function")]
+Cfg = Annotated[Config, Depends(get_config)]
+IdemKey = Annotated[UUID | None, Header(alias="Idempotency-Key")]
+CSRF = Depends(require_csrf)
+
+# ---------------------------------------------------------------- Gmail state
+
+
+def gmail_of(request: Request) -> GmailClient | None:
+    """The Gmail client on the app, or ``None`` when Gmail is not connected."""
+    client: GmailClient | None = getattr(request.app.state, "gmail", None)
+    return client
+
+
+def runner_of(request: Request) -> SkillRunner:
+    """The runner on the app. Start-up always builds one; a missing one is a server fault."""
+    runner: SkillRunner | None = getattr(request.app.state, "runner", None)
+    if runner is None:
+        raise ApiError(502, "runner_unavailable", "Claude is not connected")
+    return runner
+
+
+def mark_disconnected(request: Request) -> None:
+    """Remember that Gmail refused our token (real mode shows "Gmail is disconnected")."""
+    request.app.state.gmail_disconnected = True
+
+
+def mark_connected(request: Request) -> None:
+    request.app.state.gmail_disconnected = False
+
+
+def gmail_state(request: Request, config: Config) -> GmailState:
+    """The state ``GET /api/status`` reports for Gmail."""
+    if getattr(request.app.state, "gmail", None) is None:
+        return "demo" if config.gmail_mode == "demo" else "not_connected"
+    if config.gmail_mode == "demo":
+        return "demo"
+    return "disconnected" if getattr(request.app.state, "gmail_disconnected", False) else "connected"
+
+
+def require_gmail(request: Request, config: Cfg) -> GmailClient:
+    """Dependency: the Gmail client, or 502 ``gmail_unavailable`` when it is missing or disconnected."""
+    client = gmail_of(request)
+    if client is None:
+        raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
+    if gmail_state(request, config) == "disconnected":
+        raise ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+    return client
+
+
+Gm = Annotated[GmailClient, Depends(require_gmail)]
+
+
+def gmail_api_error(request: Request, exc: GmailError) -> ApiError:
+    """Map a Gmail error nobody handled to an API error. Subclasses are tested before their parents."""
+    if isinstance(exc, SendOutcomeUnknown):
+        return ApiError(502, "gmail_unavailable", "Gmail did not answer. Check your Sent mail before trying again.")
+    if isinstance(exc, ChangedButUnread):
+        return ApiError(502, "gmail_unavailable", "Gmail applied the change but could not be re-read. Sync to refresh.")
+    if isinstance(exc, GmailAuthError):
+        mark_disconnected(request)
+        return ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+    if isinstance(exc, GmailRateLimited):
+        wait = max(1, math.ceil(exc.retry_after)) if exc.retry_after else 30
+        return ApiError(429, "rate_limited", "Gmail is busy. Try again shortly.", headers={"Retry-After": str(wait)})
+    if isinstance(exc, GmailNotFound):
+        return ApiError(404, "not_found", "Gmail does not have that")
+    return ApiError(502, "gmail_unavailable", "Gmail could not be reached")
+
+
+# ---------------------------------------------------------------- router
+
+
+class WbRoute(APIRoute):
+    """A route that turns unexpected failures into the standard error shape."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super().get_route_handler()
+        path = self.path
+
+        async def handler(request: Request) -> Response:
+            try:
+                return await original(request)
+            except (ApiError, HTTPException, RequestValidationError):
+                raise
+            except GmailError as exc:
+                logger.warning("gmail error in %s: %s", path, type(exc).__name__)
+                raise gmail_api_error(request, exc) from None
+            except Exception as exc:
+                logger.error("unhandled error in %s: %s", path, type(exc).__name__)
+                raise ApiError(500, "internal_error", "Something went wrong") from None
+
+        return handler
+
+
+class WbRouter(APIRouter):
+    """A router that protects every route by default.
+
+    A route gets ``require_session`` first, and ``require_csrf`` (token and Origin) when it changes
+    state, unless it names its own authentication (``require_origin`` for login, ``require_agent`` for
+    the agent API). A route added later is therefore never open by accident.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(route_class=WbRoute)
+
+    def add_api_route(
+        self, path: str, endpoint: Callable[..., Any], *, dependencies: Sequence[Any] | None = None, **kwargs: Any
+    ) -> None:
+        deps = list(dependencies or [])
+        own = any(getattr(d, "dependency", None) in OWN_AUTH for d in deps)
+        if not own:
+            methods = {m.upper() for m in kwargs.get("methods") or ()}
+            deps = [Depends(require_session), *deps]
+            if methods - {"GET", "HEAD", "OPTIONS"}:
+                deps.append(CSRF)
+        super().add_api_route(path, endpoint, dependencies=deps, **kwargs)
+
+
+OWN_AUTH: frozenset[Any] = frozenset({require_origin, require_agent})
+
+
+def session_router() -> WbRouter:
+    """A router whose routes need a session, and a CSRF token when they change state."""
+    return WbRouter()
+
+
+# ---------------------------------------------------------------- JSON
+
+
+def dump(value: Any) -> Any:
+    """Plain JSON data of a model or a list of models. ``organize_text`` is left out when empty."""
+    data: Any
+    if isinstance(value, BaseModel):
+        data = value.model_dump(mode="json", by_alias=True)
+    elif isinstance(value, Sequence) and not isinstance(value, str):
+        data = [v.model_dump(mode="json", by_alias=True) if isinstance(v, BaseModel) else v for v in value]
+    else:
+        data = value
+    return _strip(data)
+
+
+def _strip(data: Any) -> Any:
+    """Drop keys the contract makes optional (not nullable) when they are empty."""
+    if isinstance(data, dict):
+        optional = {"organize_text"}
+        if "thread_id" in data and "status" in data:  # a ThreadResult
+            optional |= {"error", "thread"}
+        if "number" in data and "url" in data:  # a Posting
+            optional.add("company")
+        return {k: _strip(v) for k, v in data.items() if not (k in optional and v is None)}
+    if isinstance(data, list):
+        return [_strip(v) for v in data]
+    return data
+
+
+def answer(value: Any, status: int = 200, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(dump(value), status_code=status, headers=headers)
+
+
+def stored(value: Any, status: int = 200) -> StoredResponse:
+    """A body-free answer in the form ``run_idempotent`` keeps (lists are stored as they are)."""
+    return StoredResponse(status_code=status, body=cast(Any, dump(value)))
+
+
+@contextmanager
+def gmail_guard(request: Request) -> Iterator[None]:
+    """Inside a handler: turn any Gmail error into the API error for it (so the idempotency key is freed)."""
+    try:
+        yield
+    except GmailError as exc:
+        raise gmail_api_error(request, exc) from None
+
+
+async def idempotent(
+    request: Request,
+    conn: AsyncConnection[Any],
+    key: UUID | None,
+    handler: Callable[[], Awaitable[StoredResponse]],
+    *,
+    live: dict[str, Any] | None = None,
+) -> Response:
+    """Run ``handler`` at most once per Idempotency-Key and send its (first) answer.
+
+    ``live`` lets a handler store a body-free answer but send a richer one the first time: when it
+    holds ``body`` after the handler ran, that is sent instead (it is never stored).
+    """
+    result = await run_idempotent(
+        conn,
+        key=key,
+        route=f"{request.method} {request.url.path}",
+        request_body=await request.body(),
+        handler=handler,
+        now=clock.now(),
+    )
+    if live and "body" in live:
+        return JSONResponse(live["body"], status_code=result.status_code)
+    if result.body is None:
+        return Response(status_code=result.status_code)
+    return JSONResponse(result.body, status_code=result.status_code)
+
+
+async def release(conn: AsyncConnection[Any]) -> None:
+    """End the open transaction before a Gmail or Claude call (never hold one across an outside request)."""
+    await conn.commit()

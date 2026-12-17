@@ -1,12 +1,55 @@
-"""Routes: agent API (bearer token, no cookie). Owner: WP5.
+"""Routes: the agent API used by the Claude session or the local runner. Owner: WP5.
 
-Routes to implement here (paths are relative to the ``/api`` prefix that ``app/main.py`` adds):
-POST /agent/runs/{id}/result, GET /agent/jobs/next.
-
-Contract: ``docs/api/openapi.yaml``. Models: ``app.api.schemas``. Do not edit ``app/main.py``;
-this router is already included.
+No cookie: ``Authorization: Bearer`` is checked against a stored hash, and the run's one-time nonce is in
+the body. The agent can only report on an active run. It cannot reach any session route.
 """
 
-from fastapi import APIRouter
+from __future__ import annotations
 
-router = APIRouter()
+from fastapi import Depends, Request, Response
+from fastapi.responses import JSONResponse
+
+from app.api import schemas as s
+from app.api.common import Cfg, Conn, gmail_of, session_router
+from app.api.runafter import refresh_after_run, to_payload
+from app.core import clock
+from app.core.auth import require_agent
+from app.runner.results import apply_run_result, claim_run_for_result
+from app.runner.service import next_queued_job
+
+router = session_router()
+
+
+@router.post(
+    "/agent/runs/{id}/result",
+    operation_id="postRunResult",
+    tags=["agent"],
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_agent)],
+)
+async def post_run_result(id: str, body: s.AgentResultRequest, request: Request, conn: Conn, config: Cfg) -> Response:
+    """Report a run's result. The app checks it, makes the Gmail change itself, and only then completes the run."""
+    now = clock.now()
+    run = await claim_run_for_result(conn, id, body.nonce, now=now)
+    payload = to_payload(body.status, body.result, body.question, body.postings, body.message)
+    gmail = gmail_of(request)
+    applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
+    await refresh_after_run(conn, gmail, config, applied)
+    return Response(status_code=204)
+
+
+@router.get(
+    "/agent/jobs/next",
+    operation_id="getNextJob",
+    tags=["agent"],
+    response_model=s.JobSpec,
+    responses={204: {"description": "No queued job."}},
+    dependencies=[Depends(require_agent)],
+)
+async def get_next_job(conn: Conn, config: Cfg) -> Response:
+    """The next queued job for the local runner, or 204."""
+    job = await next_queued_job(conn, config=config, now=clock.now())
+    if job is None:
+        return Response(status_code=204)
+    return JSONResponse(job.to_dict())

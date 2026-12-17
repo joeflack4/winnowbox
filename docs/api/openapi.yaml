@@ -574,8 +574,10 @@ paths:
       operationId: runAction
       summary: Run an action on threads from one section.
       description: |
-        Checks the action is allowed for every thread in `section_key` (`resolve_actions`), else 422
-        `action_not_allowed_here`. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
+        Re-checks the request against the inbox as the server sees it now, else 422
+        `action_not_allowed_here` and nothing starts. One thread: it must be in `section_key` and the
+        action allowed there (`resolve_actions`). Several threads (a bulk selection may mix sections):
+        each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
         else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
         and action that already has an active run returns that run instead of starting another.
         Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
@@ -1539,7 +1541,7 @@ components:
       additionalProperties: false
       properties:
         thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
-        section_key: {type: string, minLength: 1, maxLength: 128}
+        section_key: {type: string, minLength: 1, maxLength: 128, description: 'The section of the row clicked (the first checked row in a bulk selection). With several threads it is not required to hold all of them; see the operation description.'}
         args: {allOf: [{$ref: '#/components/schemas/JobArgs'}], nullable: true, description: 'Only for apply-to-jobs; one thread only.'}
     RunKind:
       type: string

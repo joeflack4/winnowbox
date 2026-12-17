@@ -1,12 +1,52 @@
-"""Routes: settings. Owner: WP5.
+"""Routes: grouping settings (section order and non-group labels). Owner: WP5."""
 
-Routes to implement here (paths are relative to the ``/api`` prefix that ``app/main.py`` adds):
-GET /settings, PATCH /settings.
+from __future__ import annotations
 
-Contract: ``docs/api/openapi.yaml``. Models: ``app.api.schemas``. Do not edit ``app/main.py``;
-this router is already included.
-"""
+from fastapi import Request, Response
 
-from fastapi import APIRouter
+from app.api import schemas as s
+from app.api.common import Conn, IdemKey, answer, idempotent, session_router, stored
+from app.core.errors import ApiError
+from app.core.idempotency import StoredResponse
+from app.core.stores import get_grouping_settings, update_grouping_settings
+from app.domain.models import GroupingSettings
 
-router = APIRouter()
+router = session_router()
+
+
+def _view(settings: GroupingSettings) -> s.Settings:
+    return s.Settings(
+        label_order=list(settings.label_order),
+        non_group_prefixes=list(settings.non_group_prefixes),
+        non_group_names=list(settings.non_group_names),
+        ai_prefix=settings.ai_prefix,
+    )
+
+
+def _cleaned(values: list[str] | None) -> list[str] | None:
+    """Trimmed entries; a blank one is refused."""
+    if values is None:
+        return None
+    out = [v.strip() for v in values]
+    if any(not v for v in out):
+        raise ApiError(422, "validation_error", "Entries cannot be blank")
+    return out
+
+
+@router.get("/settings", operation_id="getSettings", tags=["settings"], response_model=s.Settings)
+async def get_settings(conn: Conn) -> Response:
+    return answer(_view(await get_grouping_settings(conn)))
+
+
+@router.patch("/settings", operation_id="updateSettings", tags=["settings"], response_model=s.Settings)
+async def update_settings(request: Request, body: s.SettingsPatch, conn: Conn, key: IdemKey = None) -> Response:
+    async def handler() -> StoredResponse:
+        updated = await update_grouping_settings(
+            conn,
+            label_order=_cleaned(body.label_order),
+            non_group_prefixes=_cleaned(body.non_group_prefixes),
+            non_group_names=_cleaned(body.non_group_names),
+        )
+        return stored(_view(updated))
+
+    return await idempotent(request, conn, key, handler)

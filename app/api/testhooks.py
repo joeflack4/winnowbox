@@ -1,12 +1,113 @@
-"""Routes: test hooks (mounted only when TEST_HOOKS=1). Owner: WP5.
+"""Test hooks. Owner: WP5. Mounted by ``app/main.py`` only when ``TEST_HOOKS=1`` (never with real Gmail).
 
-Routes to implement here (paths are relative to the ``/api`` prefix that ``app/main.py`` adds):
-POST /test/reset, /test/gmail/fail-next, /test/gmail/add-message, /test/runner/complete, /test/clock.
-
-Contract: ``docs/api/openapi.yaml``. Models: ``app.api.schemas``. Do not edit ``app/main.py``;
-this router is already included.
+They need no session, CSRF token or idempotency key. They drive the fake mailbox, the fake runner and the
+clock for end-to-end tests.
 """
 
-from fastapi import APIRouter
+from __future__ import annotations
 
-router = APIRouter()
+from fastapi import APIRouter, Request, Response
+
+from app.api import schemas as s
+from app.api.common import Cfg, Conn, WbRoute, answer, gmail_of
+from app.api.runafter import refresh_after_run, to_payload
+from app.api.views import run_view
+from app.core import clock
+from app.core.errors import ApiError
+from app.core.seed import seed
+from app.gmail.base import FakeGmailControls
+from app.runner.fake import FakeRunner
+from app.runner.results import apply_run_result
+from app.runner.service import get_run
+
+router = APIRouter(route_class=WbRoute)
+
+_RESET_TABLES = (
+    "runs",  # cascades to run_threads
+    "idempotency_keys",
+    "login_failures",
+    "threads_cache",
+    "labels_cache",
+    "skills",
+    "actions",
+    "settings",
+    "classification_rules",
+)
+
+
+def _fake(request: Request) -> FakeGmailControls:
+    gmail = gmail_of(request)
+    if not isinstance(gmail, FakeGmailControls):
+        raise ApiError(422, "validation_error", "Test hooks need the fake mailbox")
+    return gmail
+
+
+@router.post("/test/reset", operation_id="testReset", tags=["test hooks"], status_code=204, response_class=Response)
+async def reset(request: Request, conn: Conn) -> Response:
+    """Back to a fresh start: fixture mailbox, reseeded settings and actions, no runs, real clock."""
+    gmail = gmail_of(request)
+    if isinstance(gmail, FakeGmailControls):
+        gmail.reset()
+    clock.set_now(None)
+    request.app.state.gmail_disconnected = False
+    for table in _RESET_TABLES:
+        await conn.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
+    await conn.execute(
+        "update sync_state set history_id = null, full_synced_at = null, synced_at = null, complete = false, "
+        "phase = 'idle', total = 0, done = 0, pending_thread_ids = '{}', target_history_id = null, "
+        "started_at = null, lease_until = null, mailbox_hash = null"
+    )
+    await seed(conn)
+    return Response(status_code=204)
+
+
+@router.post(
+    "/test/gmail/fail-next",
+    operation_id="testGmailFailNext",
+    tags=["test hooks"],
+    status_code=204,
+    response_class=Response,
+)
+async def fail_next(request: Request, body: s.FailNextRequest) -> Response:
+    _fake(request).fail_next(body.op, body.error)
+    return Response(status_code=204)
+
+
+@router.post(
+    "/test/gmail/add-message",
+    operation_id="testGmailAddMessage",
+    tags=["test hooks"],
+    response_model=s.AddMessageResult,
+)
+async def add_message(request: Request, body: s.AddMessageRequest) -> Response:
+    message = _fake(request).add_message(
+        body.thread_id,
+        from_owner=body.from_owner,
+        text=body.text,
+        subject=body.subject,
+        label_names=body.label_names,
+    )
+    return answer(s.AddMessageResult(thread_id=message.thread_id, message_id=message.id))
+
+
+@router.post("/test/runner/complete", operation_id="testRunnerComplete", tags=["test hooks"], response_model=s.Run)
+async def runner_complete(request: Request, body: s.RunnerCompleteRequest, conn: Conn, config: Cfg) -> Response:
+    """Report a run's result as the session would. With no result, the fake runner's canned answer is used."""
+    now = clock.now()
+    gmail = gmail_of(request)
+    run = await get_run(conn, body.run_id, config=config, now=now, gmail=gmail)
+    if run is None:
+        raise ApiError(404, "not_found", "No such run")
+    if body.status == "completed" and body.result is None and body.question is None:
+        payload = FakeRunner().canned_result(run)
+    else:
+        payload = to_payload(body.status, body.result, body.question, body.postings)
+    applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
+    await refresh_after_run(conn, gmail, config, applied)
+    return answer(run_view(applied))
+
+
+@router.post("/test/clock", operation_id="testClock", tags=["test hooks"], status_code=204, response_class=Response)
+async def set_clock(body: s.ClockRequest) -> Response:
+    clock.set_now(body.now)
+    return Response(status_code=204)
