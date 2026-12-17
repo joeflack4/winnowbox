@@ -99,6 +99,8 @@ async def runner_complete(request: Request, body: s.RunnerCompleteRequest, conn:
     if run is None:
         raise ApiError(404, "not_found", "No such run")
     if body.status == "completed" and body.result is None and body.question is None:
+        if config.gmail_mode != "demo":
+            raise ApiError(409, "validation_error", "Canned answers exist only in demo mode")
         payload = FakeRunner().canned_result(run)
     else:
         payload = to_payload(body.status, body.result, body.question, body.postings)

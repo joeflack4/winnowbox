@@ -33,6 +33,7 @@ from app.runner.store import fetch_run
 from tests.runner.conftest import NOW, Connect, job_threads, load_action, make_run
 
 T1 = THREAD_IDS["uncategorized_plain"]
+DEMO_T = THREAD_IDS["priority_only"]  # the demo classifier files this one under finance
 T2 = THREAD_IDS["priority_only"]
 BODY = "SECRET BODY TEXT"
 
@@ -350,16 +351,27 @@ async def test_demo_run_completes_after_the_delay_through_apply_run_result(
     conn: Conn, make_config: Callable[..., Config], gmail: FakeGmail
 ) -> None:
     config = make_config(RUNNER_MODE="demo")
-    [run] = await start(conn, FakeRunner(), config, thread_ids=[T1])
+    [run] = await start(conn, FakeRunner(), config, thread_ids=[DEMO_T])
     assert run.status == "running"
     too_soon = await get_run(conn, run.id, config=config, now=NOW + timedelta(seconds=2), gmail=gmail)
     assert too_soon is not None and too_soon.status == "running" and gmail.calls() == []
     done = await get_run(conn, run.id, config=config, now=NOW + timedelta(seconds=3), gmail=gmail)
     assert done is not None and done.status == "completed" and done.outcome is not None and done.outcome.applied == 1
     labels = {x.id: x.name for x in await gmail.list_labels()}
-    assert {labels[i] for i in (await gmail.get_thread(T1, full=False)).label_ids} >= {"?news"}
+    assert {labels[i] for i in (await gmail.get_thread(DEMO_T, full=False)).label_ids} >= {"?finance"}
     again = await get_run(conn, run.id, config=config, now=NOW + timedelta(seconds=9), gmail=gmail)
     assert again is not None and again.status == "completed" and gmail.calls().count("modify_thread") == 1
+
+
+async def test_canned_answers_are_never_applied_with_a_real_mailbox(
+    conn: Conn, make_config: Callable[..., Config], gmail: FakeGmail
+) -> None:
+    """Start-up refuses GMAIL_MODE=real with RUNNER_MODE=demo; even if a config got through, reading applies nothing."""
+    config = make_config(RUNNER_MODE="demo")
+    [run] = await start(conn, FakeRunner(), config, thread_ids=[DEMO_T])
+    real = config.model_copy(update={"gmail_mode": "real"})
+    seen = await get_run(conn, run.id, config=real, now=NOW + timedelta(seconds=9), gmail=gmail)
+    assert seen is not None and seen.status == "running" and "modify_thread" not in gmail.calls()
 
 
 async def test_demo_polls_at_once_change_gmail_once(
@@ -367,7 +379,7 @@ async def test_demo_polls_at_once_change_gmail_once(
 ) -> None:
     config = make_config(RUNNER_MODE="demo")
     one, two = await connect(), await connect()
-    [run] = await start(one, FakeRunner(), config, thread_ids=[T1])
+    [run] = await start(one, FakeRunner(), config, thread_ids=[DEMO_T])
     later = NOW + timedelta(seconds=5)
     a, b = await asyncio.gather(
         get_run(one, run.id, config=config, now=later, gmail=gmail),

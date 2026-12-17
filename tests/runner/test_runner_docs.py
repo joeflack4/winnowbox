@@ -122,6 +122,22 @@ def test_postings_reply_example_is_what_the_app_parses_and_writes() -> None:
     assert format_postings_reply(tuple(postings)) == match.group(1)
 
 
+def test_skill_format_example_is_what_the_app_parses() -> None:
+    match = re.search(r"<!-- postings-reply-skill -->\n```text\n(.*?)\n```", CONTRACT_DOC, re.DOTALL)
+    assert match
+    postings = parse_job_postings_reply(match.group(1))
+    assert postings is not None
+    assert [(p.number, p.title, p.url) for p in postings] == [
+        (1, "Data Engineer", "https://jobs.example.com/data-engineer"),
+        (2, "Platform Engineer - Core: Team - Remote", ""),
+    ]
+
+
+def test_contract_says_the_prompt_wins_and_callback_skills_skip_their_own_changes() -> None:
+    assert "The routine prompt wins over a skill" in CONTRACT_DOC
+    assert "skip every step of their own that would label, create a label, archive, send or reply" in CONTRACT_DOC
+
+
 # ---------------------------------------------------------------- the prompt's rules
 
 

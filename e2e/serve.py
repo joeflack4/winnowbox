@@ -70,16 +70,16 @@ def main() -> int:
         for name in ("SIGTERM", "SIGINT"):
             signal.signal(getattr(signal, name), lambda *_: None)
         config = uvicorn.Config(create_app(), host="127.0.0.1", port=port, access_log=False, log_level="warning")
-        server = uvicorn.Server(config)
+        web_server = uvicorn.Server(config)
         parent = os.getppid()
 
         def stop_when_orphaned() -> None:
             while os.getppid() == parent:
                 time.sleep(1)
-            server.should_exit = True
+            web_server.should_exit = True
 
         threading.Thread(target=stop_when_orphaned, daemon=True).start()
-        server.run()
+        web_server.run()
     finally:
         server.close()  # type: ignore[attr-defined]
     return 0

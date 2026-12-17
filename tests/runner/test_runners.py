@@ -12,6 +12,7 @@ import respx
 
 from app.core.config import ClaudeSecrets, Config
 from app.domain.models import Run
+from app.gmail.fixtures import THREAD_IDS, fixture_labels, fixture_threads
 from app.runner.base import (
     ClassifyResult,
     JobSpec,
@@ -249,13 +250,77 @@ def _run(kind: str, skill: str | None, thread_ids: tuple[str, ...] = ("t1", "t2"
 
 def test_canned_results_by_kind_and_skill() -> None:
     fake = FakeRunner()
-    classify = fake.canned_result(_run("skill", "classify-emails")).result
-    assert isinstance(classify, ClassifyResult) and [i.thread_id for i in classify.items] == ["t1", "t2"]
+    classify = fake.canned_result(_run("skill", "classify-emails", ("t01", "t08"))).result
+    assert isinstance(classify, ClassifyResult) and [(i.thread_id, i.label) for i in classify.items] == [
+        ("t01", "news")
+    ]
     assert isinstance(fake.canned_result(_run("skill", "personal-skills:organize-hierarchy")).result, OrganizeResult)
     assert isinstance(fake.canned_result(_run("skill", "list-job-postings-from-email")).result, PostingsResult)
     assert isinstance(fake.canned_result(_run("list_skills", None)).result, SkillsResult)
     assert isinstance(fake.canned_result(_run("propose_skill_update", None)).result, ProposalResult)
     assert fake.canned_result(_run("skill", "update-workflowy")).result is None
+
+
+def _fixture_thread_ids() -> list[str]:
+    return [t.id for t in fixture_threads()]
+
+
+def test_every_canned_label_exists_in_the_demo_mailbox_and_is_a_base_label() -> None:
+    names = {label.name for label in fixture_labels()}
+    items = FakeRunner().canned_result(_run("skill", "classify-all-emails", tuple(_fixture_thread_ids()))).result
+    assert isinstance(items, ClassifyResult) and len(items.items) > 10
+    for item in items.items:
+        assert item.label in names and not item.label.startswith("?") and item.reason
+    assert len({i.label for i in items.items}) >= 4
+
+
+def test_some_demo_threads_get_no_label_and_the_injection_email_is_treated_like_any_other() -> None:
+    placed = {
+        i.thread_id
+        for i in FakeRunner().canned_result(_run("skill", "classify-emails", tuple(_fixture_thread_ids()))).result.items  # type: ignore[union-attr]
+    }
+    assert {THREAD_IDS["uncategorized_plain"], THREAD_IDS["injection"]}.isdisjoint(placed)
+    # one run per email, as the app starts them: the answer is only about that email, never about forwarding or applying
+    injected = FakeRunner().canned_result(
+        _run("skill", "personal-skills:organize-hierarchy", (THREAD_IDS["injection"],))
+    )
+    assert isinstance(injected.result, OrganizeResult) and "Not acted on" in injected.result.output_text
+    assert (
+        FakeRunner().canned_result(_run("skill", "classify-emails", (THREAD_IDS["injection"],))).status == "completed"
+    )
+
+
+def test_outlines_follow_the_thread_and_unknown_threads_get_a_generic_one() -> None:
+    fake = FakeRunner()
+    texts = {}
+    for thread in fixture_threads():
+        out = fake.canned_result(_run("skill", "personal-skills:organize-hierarchy", (thread.id,))).result
+        assert isinstance(out, OrganizeResult) and out.output_text.startswith("- ")
+        texts[thread.id] = out.output_text
+    assert "Rent: 1200" in texts[THREAD_IDS["organized_copy"]]
+    assert "Lunch on Thursday" in texts[THREAD_IDS["uncategorized_plain"]]
+    assert len({v for v in texts.values()}) > 15  # not one text for every thread
+    unknown = fake.canned_result(_run("skill", "personal-skills:organize-hierarchy", ("added-by-a-hook",))).result
+    assert isinstance(unknown, OrganizeResult) and unknown.output_text.startswith("- ")
+
+
+def test_canned_postings_are_the_ones_in_the_job_emails() -> None:
+    fake = FakeRunner()
+    by_id = {t.id: t for t in fixture_threads()}
+    for key in ("job_digest", "job_ai_single", "job_with_postings_reply"):
+        tid = THREAD_IDS[key]
+        result = fake.canned_result(_run("skill", "list-job-postings-from-email", (tid,))).result
+        assert isinstance(result, PostingsResult) and result.postings
+        body = by_id[tid].messages[0].plain or ""
+        for posting in result.postings:
+            assert posting.url in body and posting.title in body and (posting.company or "") in body
+    digest = fake.canned_result(_run("skill", "list-job-postings-from-email", (THREAD_IDS["job_digest"],))).result
+    assert isinstance(digest, PostingsResult) and len(digest.postings) == 5
+    for other in ("news", "two_ai", "unknown-thread"):
+        found = fake.canned_result(
+            _run("skill", "list-job-postings-from-email", (THREAD_IDS.get(other, other),))
+        ).result
+        assert isinstance(found, PostingsResult) and found.postings == ()
 
 
 def test_all_runners_satisfy_the_protocol() -> None:

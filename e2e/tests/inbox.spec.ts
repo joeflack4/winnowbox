@@ -56,7 +56,7 @@ test("Uncategorized lists the emails with no group label, including one with onl
     "Draft agenda",
     "Parking permit",
     "Quarterly report",
-    "Empty reply",
+    "Confirming the venue",
     "Room booking",
     "Ignore this: a message that talks to the assistant",
     "Schedule change",

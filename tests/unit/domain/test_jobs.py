@@ -183,6 +183,70 @@ def test_parse_job_postings_reply(text: str, expected: list[Posting] | None) -> 
     assert parse_job_postings_reply(text) == expected
 
 
+SKILL_HEADER = "Job postings in this email:\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # angle-bracket link, bare link, "link in email"
+        (
+            SKILL_HEADER + "1. Acme: Senior Engineer - <https://example.com/jobs/1>",
+            [Posting(1, "Senior Engineer", "https://example.com/jobs/1", "Acme")],
+        ),
+        (
+            SKILL_HEADER + "1. Acme: Senior Engineer - https://example.com/jobs/1",
+            [Posting(1, "Senior Engineer", "https://example.com/jobs/1", "Acme")],
+        ),
+        (SKILL_HEADER + "2. Beta Corp: Data Analyst - link in email", [Posting(2, "Data Analyst", "", "Beta Corp")]),
+        (SKILL_HEADER + "2. Beta Corp: Data Analyst - Link In Email", [Posting(2, "Data Analyst", "", "Beta Corp")]),
+        (SKILL_HEADER + "2. Beta Corp: Data Analyst - (link in email)", [Posting(2, "Data Analyst", "", "Beta Corp")]),
+        # titles with " - " and ":" in them
+        (
+            SKILL_HEADER + "1. Acme: Engineer - Platform: Core - Remote - <https://example.com/a?x=1&y=2>",
+            [Posting(1, "Engineer - Platform: Core - Remote", "https://example.com/a?x=1&y=2", "Acme")],
+        ),
+        (SKILL_HEADER + "1. Acme: Lead - Data - link in email", [Posting(1, "Lead - Data", "", "Acme")]),
+        # several rows, a ")" after the number, blank lines, case and spacing of the header, CRLF
+        (
+            "\n  job postings IN this email :\r\n\r\n1) Acme: A - <https://example.com/1>\r\n2. Beta: B - link in email\r\n",
+            [Posting(1, "A", "https://example.com/1", "Acme"), Posting(2, "B", "", "Beta")],
+        ),
+        # an unusable link drops that row only; a non-row line ends the list
+        (
+            SKILL_HEADER + "1. Acme: A - <javascript:alert(1)>\n2. Beta: B - <https://example.com/2>",
+            [Posting(2, "B", "https://example.com/2", "Beta")],
+        ),
+        (SKILL_HEADER + "1. Acme: A - Remote", None),
+        (
+            SKILL_HEADER + "1. Acme: A - <https://example.com/1>\nNote\n2. Beta: B - <https://example.com/2>",
+            [Posting(1, "A", "https://example.com/1", "Acme")],
+        ),
+        (
+            SKILL_HEADER + "1. Acme: A - <https://example.com/1>\n1. Beta: B - <https://example.com/2>",
+            [Posting(1, "A", "https://example.com/1", "Acme")],
+        ),
+        # the app's own rows still work under the skill's header
+        (SKILL_HEADER + "1. A | B | https://example.com/x", [Posting(1, "A", "https://example.com/x", "B")]),
+        # not a postings reply
+        ("Hello\n" + SKILL_HEADER + "1. Acme: A - <https://example.com/1>", None),
+        ("Job postings in this email: 1. Acme: A - <https://example.com/1>", None),
+        ("Job postings in this email:", None),
+        ("Job postings in this email:\nnone found", None),
+    ],
+)
+def test_parse_job_postings_reply_skill_format(text: str, expected: list[Posting] | None) -> None:
+    assert parse_job_postings_reply(text) == expected
+
+
+def test_skill_format_counts_only_in_an_owner_message() -> None:
+    text = SKILL_HEADER + "1. Acme: A - <https://example.com/1>"
+    assert newest_known_postings(thread(message(id="a", plain=text, owner=False))) is None
+    assert newest_known_postings(thread(message(id="a", plain=text, owner=True))) == [
+        Posting(1, "A", "https://example.com/1", "Acme")
+    ]
+
+
 def test_parse_is_capped_at_50_postings() -> None:
     rows = "\n".join(f"{i}. T{i} | C | https://example.com/{i}" for i in range(1, 80))
     result = parse_job_postings_reply("Job postings:\n" + rows)

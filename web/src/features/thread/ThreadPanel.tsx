@@ -133,7 +133,7 @@ export function ThreadPanel({ thread, focus, onClose }: ThreadPanelProps) {
 
       {detail.data ? (
         <>
-          <ol className="m-0 list-none space-y-2 p-0" aria-label="Messages, oldest first">
+          <ol className="mx-0 mt-0 mb-2 list-none space-y-2 p-0" aria-label="Messages, oldest first">
             {messages.map((message, index) => (
               <MessageCard
                 key={message.id}

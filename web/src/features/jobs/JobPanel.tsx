@@ -157,7 +157,7 @@ export function JobPanel({ thread, sectionKey, action, listPostingsAction, runne
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()} title="Apply to jobs" description={subject}>
-      <form onSubmit={(event) => void start(event)} noValidate className="space-y-5">
+      <form onSubmit={(event) => void start(event)} noValidate className="flex flex-col gap-6">
         {waiting ? (
           <section aria-label="Claude needs your choice" className="rounded-xl border border-warn/30 bg-warn/10 px-3 py-2.5 text-sm">
             <p className="font-medium text-text">Claude needs your choice</p>
@@ -182,8 +182,8 @@ export function JobPanel({ thread, sectionKey, action, listPostingsAction, runne
         ) : null}
 
         <fieldset className="m-0 min-w-0 border-0 p-0">
-          <legend className="mb-1.5 text-sm font-medium text-text">What to run</legend>
-          <div className="space-y-1">
+          <legend className="mb-2 text-sm font-medium text-text">What to run</legend>
+          <div className="flex flex-col gap-1">
             <RadioRow id={`${ids.choice}-full`} name={ids.choice} value={FULL} checked={choice === FULL} onSelect={setChoice} label="Full pipeline" />
             <RadioRow id={`${ids.choice}-fit`} name={ids.choice} value={FIT} checked={choice === FIT} onSelect={setChoice} label="Fit analysis only" />
             {orderedSteps.map((step) => (
@@ -203,7 +203,7 @@ export function JobPanel({ thread, sectionKey, action, listPostingsAction, runne
         </fieldset>
 
         <fieldset className="m-0 min-w-0 border-0 p-0">
-          <legend className="mb-1.5 text-sm font-medium text-text">Jobs</legend>
+          <legend className="mb-2 text-sm font-medium text-text">Jobs</legend>
           {postings && postings.length > 0 ? (
             <ul aria-label="Job postings found in this email" className="m-0 mb-3 list-none space-y-1.5 p-0">
               {postings.map((posting) => {
@@ -271,7 +271,7 @@ export function JobPanel({ thread, sectionKey, action, listPostingsAction, runne
         </fieldset>
 
         <div>
-          <label htmlFor={ids.threshold} className="mb-1 block text-sm font-medium text-text">
+          <label htmlFor={ids.threshold} className="mb-2 block text-sm font-medium text-text">
             Minimum fit <span className="font-normal text-muted">(1 to 10, optional)</span>
           </label>
           <Input

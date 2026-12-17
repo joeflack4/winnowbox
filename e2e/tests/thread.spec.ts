@@ -178,7 +178,7 @@ test("Forward: the switch changes the recipients and sends the chosen message on
 test("Forward this message on a card opens the forward box for that message", async ({ page }) => {
   const subject = "Meeting notes";
   const panel = await openThread(page, row(section(page, "finance"), subject), subject);
-  await panel.getByRole("button", { name: /^Forward message from/ }).first().click();
+  await panel.getByRole("button", { name: /^Forward this message from/ }).first().click();
   await expect(forward(panel)).toBeVisible();
   await expect(forward(panel).getByRole("textbox", { name: "To" })).toBeFocused();
 });
@@ -248,7 +248,7 @@ test("an unsent draft is kept when the thread is closed and opened again", async
 test("Escape closes the open thread", async ({ page }) => {
   const lunch = row(section(page, "Uncategorized"), LUNCH);
   const panel = await openThread(page, lunch, LUNCH);
-  await panel.getByRole("button", { name: /^Forward message from/ }).focus();
+  await panel.getByRole("button", { name: /^Forward this message from/ }).focus();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
 });

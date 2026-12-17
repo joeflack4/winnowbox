@@ -451,7 +451,7 @@ describe("forward", () => {
     setMessages([message(1), message(2)]);
     const sent = captureSends("forward");
     await openPanel();
-    await user.click(screen.getByRole("button", { name: "Forward message from Person 1 <p1@example.com>" }));
+    await user.click(screen.getByRole("button", { name: "Forward this message from Person 1 <p1@example.com>" }));
     expect(screen.getByRole("switch", { name: "Forward" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByLabelText("Message to forward")).toHaveValue("m1");
     await waitFor(() => expect(toField()).toHaveFocus());

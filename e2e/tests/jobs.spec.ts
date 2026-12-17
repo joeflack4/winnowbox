@@ -152,8 +152,10 @@ test("List job postings first makes the list, and its postings can be ticked", a
   await expect(panel(page).getByRole("status")).toContainText("Listing the postings");
   await hooks.completeRun((await onlyRun(hooks, page)).id);
   const postings = panel(page).getByRole("list", { name: "Job postings found in this email" });
-  await expect(postings).toContainText("Demo Engineer", SLOW);
-  await expect(postings).toContainText("Demo Analyst");
+  await expect(postings).toContainText("Staff Data Engineer", SLOW);
+  await expect(postings).toContainText("Northwind Labs");
+  await expect(postings).toContainText("https://jobs.example.com/p/1001");
+  await expect(postings.getByRole("listitem")).toHaveCount(5); // the five postings really in that email
   await expect(panel(page).getByRole("status")).toContainText("The list is ready");
 });
 

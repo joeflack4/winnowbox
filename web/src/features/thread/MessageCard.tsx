@@ -102,7 +102,7 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
           </div>
         ) : null}
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="ghost" disabled={forwardDisabled} aria-label={`Forward message from ${sender}`} onClick={() => onForward(message.id)}>
+          <Button size="sm" variant="ghost" disabled={forwardDisabled} aria-label={`Forward this message from ${sender}`} onClick={() => onForward(message.id)}>
             <Forward aria-hidden className="size-3.5" />
             Forward this message
           </Button>

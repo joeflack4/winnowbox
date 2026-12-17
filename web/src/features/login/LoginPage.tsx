@@ -7,6 +7,7 @@ import { useSession } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { queryKeys } from "@/api/keys";
+import { safeTarget } from "./safe-target";
 
 function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
@@ -35,7 +36,8 @@ export function LoginPage() {
 
   useEffect(() => inputRef.current?.focus(), []);
 
-  if (session.data) return <Navigate to="/" replace />;
+  const target = safeTarget((location.state as { from?: string } | null)?.from);
+  if (session.data) return <Navigate to={target} replace />;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -47,8 +49,7 @@ export function LoginPage() {
       setPassword("");
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       await client.invalidateQueries({ queryKey: queryKeys.session });
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== "/login" ? from : "/", { replace: true });
+      navigate(target, { replace: true });
     } catch (caught) {
       setError(messageFor(caught));
       setBusy(false);

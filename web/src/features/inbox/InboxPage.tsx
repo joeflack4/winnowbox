@@ -114,6 +114,7 @@ export function InboxPage() {
 
   return (
     <div className="space-y-4 pb-24">
+      <h1 className="sr-only">Inbox</h1>
       <p className="px-1 text-sm text-muted">
         <span className="tabular-nums">{totalThreads}</span> {totalThreads === 1 ? "email" : "emails"} in your inbox
         {data.synced_at ? <> · synced {formatSyncedAt(data.synced_at)}</> : null}

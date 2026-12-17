@@ -51,11 +51,6 @@ test.describe("login", () => {
   });
 
   test("a page asked for before signing in is shown after signing in", async ({ page }) => {
-    test.fail(
-      true,
-      "KNOWN BUG B1: after signing in, the owner lands on the inbox, not the page they asked for. LoginPage redirects to " +
-        "/ as soon as the session loads, before its own navigate(from) runs.",
-    );
     await page.goto("/settings");
     await expect(page).toHaveURL(/\/login$/);
     await page.getByLabel("Password").fill(PASSWORD);

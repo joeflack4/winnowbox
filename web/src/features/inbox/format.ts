@@ -15,6 +15,15 @@ export function formatSyncedAt(iso: string | null): string {
   return iso ? formatRowDate(iso) : "never";
 }
 
+/** The sender as a row shows it: the name from `Name <address>`, or the address when there is no name. */
+export function senderName(sender: string): string {
+  const text = sender.trim();
+  const match = /^(.*?)\s*<([^<>]*)>\s*$/.exec(text);
+  if (!match) return text;
+  const name = (match[1] ?? "").trim().replace(/^"(.*)"$/, "$1").trim();
+  return name || (match[2] ?? "").trim() || text;
+}
+
 const PRIORITY_PREFIX = "priority:";
 
 export interface ChipView {

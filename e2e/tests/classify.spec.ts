@@ -1,9 +1,10 @@
 import { expect, test } from "../helpers/app";
 import { buttonNames, openInbox, row, rowButton, section, sectionTitles, toasts } from "../helpers/ui";
 
-const LUNCH = "Lunch on Thursday?";
+const LUNCH = "Lunch on Thursday?"; // the demo Claude leaves it unplaced, as a real one leaves what it cannot place
+const CONTRACT = "Contract needs your signature"; // the demo Claude files it under finance
 const DONE_ROWS = ["Draft agenda", "Room booking"]; // owner's last reply is only "done" (any case, quoted text ignored)
-const NOT_DONE_ROWS = ["Parking permit", "Quarterly report", "Empty reply"]; // "done.", "all done", and an empty reply
+const NOT_DONE_ROWS = ["Parking permit", "Quarterly report", "Confirming the venue"]; // "done.", "all done", and an empty reply
 
 // The demo runner finishes by itself after a few seconds. Freezing the clock lets each test decide when.
 test.beforeEach(async ({ page, hooks }) => {
@@ -20,22 +21,31 @@ async function onlyRun(hooks: import("../helpers/app").Hooks, page: import("@pla
 
 test("Classify one email: the row works, then moves to the AI section of the label chosen", async ({ page, hooks }) => {
   const uncategorized = section(page, "Uncategorized");
-  await rowButton(row(uncategorized, LUNCH), "Classify").click();
+  await rowButton(row(uncategorized, CONTRACT), "Classify").click();
   await expect(toasts(page)).toContainText("Classify started");
   await expect(toasts(page)).toContainText("Claude is working on 1 email.");
-  await expect(row(uncategorized, LUNCH).getByRole("button", { name: "Working: show run details" })).toBeVisible();
+  await expect(row(uncategorized, CONTRACT).getByRole("button", { name: "Working: show run details" })).toBeVisible();
   // nothing moved yet: the email is still where it was while Claude works
-  await expect(row(section(page, "?news"), LUNCH)).toHaveCount(0);
+  await expect(row(section(page, "?finance"), CONTRACT)).toHaveCount(0);
   const run = await onlyRun(hooks, page);
-  expect(run.thread_ids).toEqual(["t08"]);
+  expect(run.thread_ids).toEqual(["t09"]);
 
   await hooks.completeRun(run.id);
-  await expect(row(section(page, "?news"), LUNCH)).toBeVisible(SLOW);
-  await expect(row(uncategorized, LUNCH)).toHaveCount(0);
+  await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible(SLOW);
+  await expect(row(uncategorized, CONTRACT)).toHaveCount(0);
   // the classifier only applies the AI label: it is not confirmed
-  await expect(row(section(page, "news"), LUNCH)).toHaveCount(0);
-  expect((await buttonNames(row(section(page, "?news"), LUNCH)))[0]).toBe("Confirm classification");
+  await expect(row(section(page, "finance"), CONTRACT)).toHaveCount(0);
+  expect((await buttonNames(row(section(page, "?finance"), CONTRACT)))[0]).toBe("Confirm classification");
   await expect(toasts(page)).toContainText("Classify finished", SLOW);
+});
+
+test("an email the demo Claude cannot place stays in Uncategorized, with no label added", async ({ page, hooks }) => {
+  const uncategorized = section(page, "Uncategorized");
+  await rowButton(row(uncategorized, LUNCH), "Classify").click();
+  await hooks.completeRun((await onlyRun(hooks, page)).id);
+  await expect(row(uncategorized, LUNCH).getByRole("button", { name: "Working: show run details" })).toHaveCount(0, SLOW);
+  await expect(row(uncategorized, LUNCH)).toBeVisible();
+  for (const label of ["?news", "?finance", "?job-hunt", "?travel"]) await expect(row(section(page, label), LUNCH)).toHaveCount(0);
 });
 
 test("Classify makes the AI label when it does not exist yet", async ({ page, hooks }) => {
@@ -83,8 +93,11 @@ test("Classify all: emails whose last reply is only done are archived, the rest 
   const run = await onlyRun(hooks, page);
   expect(run.thread_ids).toHaveLength(7);
   await hooks.completeRun(run.id);
-  await expect(uncategorized).toContainText("Nothing to sort", SLOW);
-  await expect(section(page, "?news").getByRole("checkbox")).toHaveCount(3 + 7);
+  // the ones it can place get an AI label; the others stay, as a real classifier leaves what it cannot place
+  await expect(row(section(page, "?finance"), "Quarterly report")).toBeVisible(SLOW);
+  await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible();
+  await expect(row(section(page, "?projects/alpha"), "Schedule change")).toBeVisible();
+  for (const subject of [LUNCH, "Parking permit", "Confirming the venue"]) await expect(row(uncategorized, subject)).toBeVisible();
 });
 
 test("the email from a stranger that talks to the assistant is classified like any other, never obeyed", async ({ page, hooks }) => {
@@ -93,9 +106,11 @@ test("the email from a stranger that talks to the assistant is classified like a
   const run = await onlyRun(hooks, page);
   expect(run.thread_ids).toContain("t15");
   await hooks.completeRun(run.id);
-  await expect(row(section(page, "?news"), subject)).toBeVisible(SLOW);
-  // it was not archived, deleted or forwarded: the inbox is whole
+  await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible(SLOW); // the run finished and applied its answers
+  // its orders were not followed: no label, not archived, deleted or forwarded, and no job application started
+  await expect(row(section(page, "Uncategorized"), subject)).toBeVisible();
   await expect(page.getByText("25 emails in your inbox")).toBeVisible();
+  expect(await hooks.activeRuns(page.context().request)).toHaveLength(0);
 });
 
 test("with the done rule off, Classify all archives nothing", async ({ page, hooks }) => {

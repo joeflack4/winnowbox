@@ -22,7 +22,7 @@ def error_code(r: Any) -> tuple[int, str]:
 
 async def test_classify_one_thread_completes_and_adds_only_the_ai_label(wb: Wb) -> None:
     freeze()
-    r = await run_action(wb, "classify-emails", [T["uncategorized_plain"]], "uncategorized")
+    r = await run_action(wb, "classify-emails", [T["priority_only"]], "uncategorized")
     assert r.status_code == 202, r.text
     body = r.json()
     assert len(body["runs"]) == 1 and body["archived"] == []
@@ -31,7 +31,7 @@ async def test_classify_one_thread_completes_and_adds_only_the_ai_label(wb: Wb) 
     advance(5)
     done = (await wb.get(f"/api/runs/{run['id']}")).json()
     assert done["status"] == "completed" and done["outcome"]["applied"] == 1
-    assert "?news" in names_of(wb, T["uncategorized_plain"]) and "news" not in names_of(wb, T["uncategorized_plain"])
+    assert "?finance" in names_of(wb, T["priority_only"]) and "finance" not in names_of(wb, T["priority_only"])
 
 
 async def test_classify_sends_the_last_message_the_rules_and_the_run_args(wb: Wb) -> None:
@@ -259,7 +259,7 @@ async def test_organize_run_sends_a_self_reply_and_the_stage_becomes_copy(wb: Wb
     assert (last.sent_by_owner and last.to == (OWNER_ADDRESS,)) or OWNER_ADDRESS in last.to[0]
     assert (last.plain or "").startswith("Organized hierarchy:")
     thread = (await wb.inbox())["threads"][T["uncategorized_plain"]]
-    assert thread["organize_stage"] == "copy" and "Point one" in thread["organize_text"]
+    assert thread["organize_stage"] == "copy" and "Lunch on Thursday" in thread["organize_text"]
 
 
 async def test_organize_in_copy_stage_is_refused_and_a_newer_reply_resets_it(wb: Wb) -> None:

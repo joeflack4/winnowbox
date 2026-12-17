@@ -137,6 +137,20 @@ test("the skill box works by keyboard: arrows to a suggestion, Enter to take it"
   await expect(skill).toHaveValue("classify-all-emails");
 });
 
+test("Escape with the skill suggestions open closes only the suggestions", async ({ page }) => {
+  await page.getByRole("button", { name: "New action" }).click();
+  const dialog = page.getByRole("dialog", { name: "New action" });
+  const skill = dialog.getByRole("combobox", { name: "Skill" });
+  await skill.fill("classify");
+  await expect(dialog.getByRole("listbox", { name: "Suggested skills" })).toBeVisible();
+  await skill.press("Escape");
+  await expect(dialog.getByRole("listbox", { name: "Suggested skills" })).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(skill).toHaveValue("classify");
+  await skill.press("Escape"); // with the list closed, Escape closes the form as usual
+  await expect(dialog).toHaveCount(0);
+});
+
 test("an icon is picked from the set", async ({ page }) => {
   await page.getByRole("button", { name: "New action" }).click();
   const dialog = page.getByRole("dialog", { name: "New action" });

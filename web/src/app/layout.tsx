@@ -31,7 +31,7 @@ export function Layout() {
   const location = useLocation();
 
   if (session.isError && session.error instanceof ApiError && session.error.status === 401) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   if (session.isPending) {
     return (

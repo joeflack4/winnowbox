@@ -2,7 +2,7 @@ import { expect, test } from "../helpers/app";
 import { buttonNames, openInbox, openThread, row, rowButton, section, toasts } from "../helpers/ui";
 
 const LUNCH = "Lunch on Thursday?";
-const HIERARCHY = "- Topic\n  - Point one\n  - Point two"; // what the demo Claude answers
+const HIERARCHY = "- Lunch on Thursday\n  - Question: is the owner free?"; // what the demo Claude answers
 
 // Reading the clipboard back is the only way to know the text really is there.
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -37,7 +37,7 @@ test("run, then the reply appears, the button becomes Copy, and Copy puts the te
   await expect(last).toContainText("You");
   await expect(last).toContainText("to demo.owner@example.com");
   await expect(last).toContainText("Organized hierarchy:");
-  await expect(last).toContainText("Point one");
+  await expect(last).toContainText("Lunch on Thursday");
 
   await rowButton(lunch, "Copy hierarchy").click();
   await expect(toasts(page)).toContainText("Copied to clipboard");

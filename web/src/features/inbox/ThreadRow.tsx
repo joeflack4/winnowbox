@@ -4,7 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { ThreadPanel } from "@/features/thread";
 import { cn } from "@/lib/cn";
-import { chipView, formatRowDate } from "./format";
+import { chipView, formatRowDate, senderName } from "./format";
 import { RowActions } from "./RowActions";
 import type { ThreadFocus } from "./slots";
 
@@ -64,7 +64,7 @@ export function ThreadRow({
               type="button"
               aria-expanded={open}
               onClick={onToggleOpen}
-              className="min-w-0 truncate text-left font-medium text-text hover:text-accent-strong"
+              className="relative min-w-6 truncate text-left font-medium text-text hover:text-accent-strong max-sm:-my-3 max-sm:min-h-11 max-sm:py-3"
             >
               {subject}
             </button>
@@ -87,7 +87,10 @@ export function ThreadRow({
             ) : null}
           </div>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            <span className="max-w-[18rem] truncate">{thread.sender}</span>
+            <span className="max-w-[18rem] truncate" title={thread.sender}>
+              <span aria-hidden>{senderName(thread.sender)}</span>
+              <span className="sr-only">{thread.sender}</span>
+            </span>
             <span aria-hidden>·</span>
             <time dateTime={thread.last_date} className="tabular-nums">
               {formatRowDate(thread.last_date)}

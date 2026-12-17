@@ -157,8 +157,31 @@ def _thread(
     return GmailThread(id=tid, history_id=str(1000 + index), messages=tuple(built))
 
 
+#: Display names for senders that are organizations or services, so the demo rows read like a real inbox.
+_SENDER_NAMES = {
+    "digest@example.com": "The Weekly Digest",
+    "briefing@example.com": "Morning Brief",
+    "council@example.com": "City Council Office",
+    "alerts@example.com": "Job Alerts",
+    "recruiter@example.com": "Riley Park",
+    "events@example.com": "Meetup Events",
+    "legal@example.com": "Harbor Legal",
+    "office@example.com": "Front Office",
+    "rooms@example.com": "Room Booking",
+    "shop@example.com": "Corner Shop",
+    "voyages@example.com": "Voyages Bleus",
+    "billing@example.com": "Billing Team",
+    "bank@example.com": "Example Bank",
+    "sampler@example.com": "Newsletter Sampler",
+    "airline@example.com": "Example Air",
+    "noreply@example.com": "No Reply",
+    "pat@example.com": "Pat Doe",
+    "stranger@example.com": "Unknown Sender",
+}
+
+
 def _display(address: str) -> str:
-    name = address.split("@")[0].replace(".", " ").title()
+    name = _SENDER_NAMES.get(address) or address.split("@")[0].replace(".", " ").title()
     return f"{name} <{address}>"
 
 
@@ -202,7 +225,14 @@ def fixture_threads() -> list[GmailThread]:
             1,
             "Weekly roundup: ten links worth your time",
             ("news",),
-            [("digest@example.com", "Ten links this week. Read the first one.", False)],
+            [
+                (
+                    "digest@example.com",
+                    "This week's reading list:\n- A beginner's guide to composting\n- How small libraries share e-books\n"
+                    "- Why the Cape Example lighthouse was rebuilt\n- Ten minutes of stretching for desk workers",
+                    False,
+                )
+            ],
         )
     )
     add(
@@ -211,7 +241,14 @@ def fixture_threads() -> list[GmailThread]:
             2,
             "Morning briefing",
             ("?news",),
-            [("briefing@example.com", "Markets are quiet. Three headlines follow.", False)],
+            [
+                (
+                    "briefing@example.com",
+                    "Good morning. Markets are quiet ahead of the holiday. Three headlines: the transit strike ends, "
+                    "the library extends its hours, and the museum reopens on Saturday.",
+                    False,
+                )
+            ],
         )
     )
     add(
@@ -220,7 +257,14 @@ def fixture_threads() -> list[GmailThread]:
             3,
             "Policy update from the council",
             ("news", "?news"),
-            [("council@example.com", "The council met on Tuesday. Notes are attached below.", False)],
+            [
+                (
+                    "council@example.com",
+                    "The council met on Tuesday and approved three changes: a bike lane on Main Street, a later closing "
+                    "time for the library, and a new recycling schedule that starts in January.",
+                    False,
+                )
+            ],
         )
     )
     add(_thread(4, 4, "Your daily job matches", ("job-hunt",), [("alerts@example.com", _JOB_DIGEST, False)]))
@@ -233,7 +277,7 @@ def fixture_threads() -> list[GmailThread]:
             [
                 (
                     "recruiter@example.com",
-                    "Hello. We have one opening at Wingtip Studio. Apply at https://jobs.example.com/p/2001",
+                    "Hello. We have one opening at Wingtip Studio: Senior Engineer on the design tools team. Apply at https://jobs.example.com/p/2001",
                     False,
                 )
             ],
@@ -254,7 +298,14 @@ def fixture_threads() -> list[GmailThread]:
             7,
             "Event invitation and hiring news",
             ("?news", "?job-hunt"),
-            [("events@example.com", "Join our hiring meetup. Also, some industry news inside.", False)],
+            [
+                (
+                    "events@example.com",
+                    "Join our hiring meetup on January 14 at Example Hall. Also in this email: two industry news items, "
+                    "one on remote work and one on chip prices.",
+                    False,
+                )
+            ],
         )
     )
 
@@ -266,7 +317,14 @@ def fixture_threads() -> list[GmailThread]:
             9,
             "Contract needs your signature",
             ("priority:high",),
-            [("legal@example.com", "Please sign the attached contract today.", False)],
+            [
+                (
+                    "legal@example.com",
+                    "Hello. Please sign the attached contract today so that work can start on Monday. "
+                    "The fee is 4,800 USD, payable within 30 days.",
+                    False,
+                )
+            ],
         )
     )
     add(
@@ -275,7 +333,14 @@ def fixture_threads() -> list[GmailThread]:
             10,
             "Draft agenda",
             (),
-            [("ben@example.com", "Here is the draft agenda.", False), (OWNER_ADDRESS, "done", True)],
+            [
+                (
+                    "ben@example.com",
+                    "Here is the draft agenda: 1) status, 2) budget, 3) next steps. Tell me what to add.",
+                    False,
+                ),
+                (OWNER_ADDRESS, "done", True),
+            ],
         )
     )
     add(
@@ -284,7 +349,14 @@ def fixture_threads() -> list[GmailThread]:
             11,
             "Parking permit",
             (),
-            [("office@example.com", "Your permit renewal form.", False), (OWNER_ADDRESS, "done.", True)],
+            [
+                (
+                    "office@example.com",
+                    "Your permit renewal form is attached. Fill it in and return it to the front office by the end of the month.",
+                    False,
+                ),
+                (OWNER_ADDRESS, "done.", True),
+            ],
         )
     )
     add(
@@ -293,10 +365,28 @@ def fixture_threads() -> list[GmailThread]:
             12,
             "Quarterly report",
             (),
-            [("cara@example.com", "Report attached.", False), (OWNER_ADDRESS, "all done", True)],
+            [
+                (
+                    "cara@example.com",
+                    "The quarterly report is attached. Revenue is up 8 percent and costs are flat.",
+                    False,
+                ),
+                (OWNER_ADDRESS, "all done", True),
+            ],
         )
     )
-    add(_thread(13, 13, "Empty reply", (), [("dan@example.com", "Please confirm.", False), (OWNER_ADDRESS, "", True)]))
+    add(
+        _thread(
+            13,
+            13,
+            "Confirming the venue",
+            (),
+            [
+                ("dan@example.com", "Please confirm the venue for the team dinner by Friday.", False),
+                (OWNER_ADDRESS, "", True),
+            ],
+        )
+    )
     add(
         _thread(
             14,
@@ -414,7 +504,13 @@ def fixture_threads() -> list[GmailThread]:
             23,
             "Card statement ready",
             ("receipts", "priority:very-high"),
-            [("bank@example.com", "Your statement is ready.", False)],
+            [
+                (
+                    "bank@example.com",
+                    "Your card statement for November is ready. The balance is 312.40 USD, due on December 28.",
+                    False,
+                )
+            ],
         )
     )
     add(
@@ -423,7 +519,13 @@ def fixture_threads() -> list[GmailThread]:
             24,
             "Newsletter sampler",
             ("?newsletters",),
-            [("sampler@example.com", "Five newsletters, one email.", False)],
+            [
+                (
+                    "sampler@example.com",
+                    "Five newsletters in one email: cooking, gardening, chess, bike repair and local history.",
+                    False,
+                )
+            ],
         )
     )
     add(
@@ -432,7 +534,13 @@ def fixture_threads() -> list[GmailThread]:
             25,
             "Flight change notice",
             ("?travel", "priority:mid"),
-            [("airline@example.com", "Your flight time changed to 14:35.", False)],
+            [
+                (
+                    "airline@example.com",
+                    "Your flight to Example City now leaves at 14:35 instead of 13:10. Check-in opens three hours before.",
+                    False,
+                )
+            ],
         )
     )
     add(

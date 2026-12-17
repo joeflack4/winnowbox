@@ -76,7 +76,7 @@ test.describe("signed out", () => {
     await expect(panel.getByRole("article")).toHaveCount(2);
     await expect(panel.getByRole("article").last()).toContainText("Thursday is good.");
     // close with Escape from inside the thread
-    await tabTo(page, panel.getByRole("button", { name: /^Forward message from/ }).first(), "Shift+Tab");
+    await tabTo(page, panel.getByRole("button", { name: /^Forward this message from/ }).first(), "Shift+Tab");
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
     // archive the email (closing the thread leaves the cursor near its row, so look backwards as well as forwards)
@@ -120,12 +120,6 @@ test("a dialog traps the keyboard inside it until it is closed", async ({ page }
 });
 
 test("closing the New action form puts the keyboard back on the button that opened it", async ({ page }) => {
-  test.fail(
-    true,
-    "KNOWN BUG B2: after a dialog opened from a button closes, keyboard focus is on nothing (the page body), so a " +
-      "keyboard user starts again from the top of the page. The dialogs are controlled (no Radix Trigger), so Radix " +
-      "has no element to return focus to; the app has to restore it itself (WCAG 2.4.3).",
-  );
   await openPage(page, "Actions");
   await page.getByRole("button", { name: "New action" }).focus();
   await page.keyboard.press("Enter");
@@ -136,7 +130,6 @@ test("closing the New action form puts the keyboard back on the button that open
 });
 
 test("cancelling the delete question puts the keyboard back on the Delete button", async ({ page }) => {
-  test.fail(true, "KNOWN BUG B2: see the New action form test above; the same for the delete question.");
   await openInbox(page);
   const lunch = row(section(page, "Uncategorized"), LUNCH);
   await tabTo(page, rowButton(lunch, "Delete"));
@@ -144,6 +137,18 @@ test("cancelling the delete question puts the keyboard back on the Delete button
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(rowButton(lunch, "Delete")).toBeFocused();
+});
+
+test("deleting from the delete question leaves the keyboard inside the inbox, not on the page body", async ({ page }) => {
+  await openInbox(page);
+  const lunch = row(section(page, "Uncategorized"), LUNCH);
+  await tabTo(page, rowButton(lunch, "Delete"));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(row(page, LUNCH)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("main"))).toBe(true);
 });
 
 test("everything that takes focus shows where it is", async ({ page }) => {
@@ -185,29 +190,17 @@ test.describe("every page has no accessibility violations and no sideways scroll
     await panel.getByRole("button", { name: "Show quoted text" }).click();
     await panel.getByRole("region", { name: "Reply" }).getByRole("button", { name: "Send" }).click();
     await expect(panel.getByRole("alert")).toBeVisible();
-    // (the one known failure, B3 below, is left out here so that this test still guards everything else)
-    await expectNoAxeViolations(page, "an open thread", ["label-content-name-mismatch"]);
+    await expectNoAxeViolations(page, "an open thread");
     await expectNoHorizontalScroll(page, "an open thread");
   });
 
   test("an open thread's buttons have their visible words in their names", async ({ page }) => {
-    test.fail(
-      true,
-      "KNOWN BUG B3: the buttons that read \"Forward this message\" and \"Collapse\" on a message card are named " +
-        "\"Forward message from ...\" and \"Collapse message from ...\", so a voice-control user who says what they see " +
-        "does not match (WCAG 2.5.3, axe: label-content-name-mismatch).",
-    );
     await openInbox(page);
     await openThread(page, row(section(page, "Uncategorized"), "Schedule change"), "Schedule change");
     await expectNoAxeViolations(page, "an open thread");
   });
 
   test("the inbox has a level-one heading", async ({ page }) => {
-    test.fail(
-      true,
-      "KNOWN BUG B4: the inbox page has no h1 (its headings start at the section level), so a screen-reader user " +
-        "has no page title to jump to (axe best-practice: page-has-heading-one). The other pages have one.",
-    );
     await openInbox(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   });
@@ -218,9 +211,7 @@ test.describe("every page has no accessibility violations and no sideways scroll
     await row(section(page, "news"), "Weekly roundup: ten links worth your time").getByRole("checkbox").check();
     const bar = page.getByRole("region", { name: "Bulk actions" });
     await expect(bar).toBeVisible();
-    // target-size: with checked rows on a phone, a row's subject button is 21.8px tall and 23px from its neighbours, a
-    // hair under the 24px of WCAG 2.2 AA. It passes on the plain inbox, so it is reported rather than failing here.
-    await expectNoAxeViolations(page, "the bulk bar", ["target-size"]);
+    await expectNoAxeViolations(page, "the bulk bar");
     await expectNoHorizontalScroll(page, "the bulk bar");
     await bar.getByRole("button", { name: "Move to group" }).click();
     await expect(page.getByRole("menu")).toBeVisible();

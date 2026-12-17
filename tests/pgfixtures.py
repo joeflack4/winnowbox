@@ -20,8 +20,10 @@ import atexit
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -53,8 +55,10 @@ def _free_port() -> int:
 class PgServer:
     """A Postgres server this process may create databases in."""
 
-    def __init__(self, admin_dsn: str, stop: Callable[[], None]) -> None:
+    def __init__(self, admin_dsn: str, stop: Callable[[], None], root: Path | None = None) -> None:
         self.admin_dsn = admin_dsn
+        self.root = root
+        """The folder of a temporary cluster (``None`` when the server was provided)."""
         self._stop = stop
         self._created: list[str] = []
 
@@ -81,43 +85,94 @@ class PgServer:
             self._stop()
 
 
+# Run by a detached helper process (``python -c``). The cluster outlives its test process, because Postgres is a
+# daemon, and nothing in that process can run when it is killed with SIGKILL. So the helper watches the test process
+# and, once it is gone (or the folder was already removed by a normal stop), stops the cluster and deletes the folder.
+_WATCHDOG = """
+import os, shutil, subprocess, sys, time
+pid, pg_ctl, root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+while os.path.isdir(root):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        subprocess.run([pg_ctl, "-D", root + "/data", "-m", "immediate", "-w", "stop"], capture_output=True)
+        shutil.rmtree(root, ignore_errors=True)
+        break
+    except PermissionError:
+        pass
+    time.sleep(1)
+"""
+
+
+def _exit_on_signals() -> None:
+    """Turn SIGTERM and SIGHUP into a normal exit, so ``finally`` blocks and ``atexit`` hooks (the stop) run.
+
+    Python's default for these signals is to die at once, which skips both. SIGINT already raises
+    ``KeyboardInterrupt``. Only done when nothing else has installed a handler.
+    """
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) == signal.SIG_DFL:
+            signal.signal(number, lambda signum, _frame: sys.exit(128 + signum))
+
+
 def _start_temp_cluster() -> PgServer:
     root = Path(tempfile.mkdtemp(prefix="winnowbox-pg-"))
     data = root / "data"
-    initdb, pg_ctl = _find_bin("initdb"), _find_bin("pg_ctl")
-    subprocess.run(
-        [initdb, "-D", str(data), "-U", "winnowbox", "--auth=trust", "-E", "UTF8", "--locale=C", "-N"],
-        check=True,
-        capture_output=True,
-    )
-    port = _free_port()
-    opts = (
-        f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories= "
-        "-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=60 "
-        "-c shared_buffers=32MB -c log_min_messages=warning"
-    )
-    started = subprocess.run(
-        [pg_ctl, "-D", str(data), "-o", opts, "-w", "-t", "60", "-l", str(root / "pg.log"), "start"],
-        capture_output=True,
-        text=True,
-    )
-    if started.returncode != 0:
-        log = (root / "pg.log").read_text() if (root / "pg.log").exists() else ""
-        shutil.rmtree(root, ignore_errors=True)
-        raise RuntimeError(f"could not start a temporary Postgres: {started.stderr}\n{log}")
-
+    pg_ctl = _find_bin("pg_ctl")
     stopped = False
 
     def stop() -> None:
+        """Stop the cluster if it is running and delete its folder. Safe to call twice, and before it started."""
         nonlocal stopped
         if stopped:
             return
         stopped = True
-        subprocess.run([pg_ctl, "-D", str(data), "-m", "immediate", "-w", "stop"], capture_output=True)
+        if (data / "postmaster.pid").exists():
+            subprocess.run([pg_ctl, "-D", str(data), "-m", "immediate", "-w", "stop"], capture_output=True)
         shutil.rmtree(root, ignore_errors=True)
 
+    # Registered before anything is created, so no failure below can leave the folder or a server behind.
     atexit.register(stop)
-    return PgServer(f"host=127.0.0.1 port={port} user=winnowbox dbname=postgres", stop)
+    _exit_on_signals()
+    try:
+        subprocess.run(
+            [_find_bin("initdb"), "-D", str(data), "-U", "winnowbox", "--auth=trust", "-E", "UTF8", "--locale=C", "-N"],
+            check=True,
+            capture_output=True,
+        )
+        port = _free_port()
+        opts = (
+            f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories= "
+            "-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=60 "
+            "-c shared_buffers=32MB -c log_min_messages=warning"
+        )
+        # The helper starts first, so a SIGKILL between here and the end of start-up is covered too.
+        subprocess.run(
+            [
+                "/bin/sh",
+                "-c",
+                '"$0" -c "$1" "$2" "$3" "$4" </dev/null >/dev/null 2>&1 &',
+                sys.executable,
+                _WATCHDOG,
+                str(os.getpid()),
+                pg_ctl,
+                str(root),
+            ],
+            check=True,
+            start_new_session=True,
+        )
+        started = subprocess.run(
+            [pg_ctl, "-D", str(data), "-o", opts, "-w", "-t", "60", "-l", str(root / "pg.log"), "start"],
+            capture_output=True,
+            text=True,
+        )
+        if started.returncode != 0:
+            log = (root / "pg.log").read_text() if (root / "pg.log").exists() else ""
+            raise RuntimeError(f"could not start a temporary Postgres: {started.stderr}\n{log}")
+    except BaseException:
+        stop()
+        raise
+    return PgServer(f"host=127.0.0.1 port={port} user=winnowbox dbname=postgres", stop, root)
 
 
 @pytest.fixture(scope="session")

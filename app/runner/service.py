@@ -100,7 +100,8 @@ async def _refresh(
     conn: AsyncConnection[Any], run: Run, *, config: Config, now: datetime, gmail: GmailClient | None
 ) -> Run:
     demo_due = (now - run.created_at).total_seconds() >= FAKE_RUNNER_DELAY_SECONDS
-    if run.status in ("firing", "running") and config.runner_mode == "demo" and demo_due:
+    demo = config.runner_mode == "demo" and config.gmail_mode == "demo"  # canned answers never meet a real mailbox
+    if run.status in ("firing", "running") and demo and demo_due:
         try:
             return await apply_run_result(
                 conn, run, FakeRunner().canned_result(run), gmail=gmail, config=config, now=now

@@ -107,16 +107,27 @@ def validate_job_request(args: JobArgs, known_postings: Sequence[Posting] | None
 
 # ---------------------------------------------------------------- the postings reply
 
-_HEADER = re.compile(r"^\s*Job postings\s*:\s*$", re.IGNORECASE)
+_HEADER = re.compile(r"^\s*Job postings(?:\s+in\s+this\s+email)?\s*:\s*$", re.IGNORECASE)
 _ROW = re.compile(r"^\s*(\d{1,4})\s*[.)]\s+(.+?)\s*$")
 _URL = re.compile(r"^https?://[^\s<>\"']{1,2000}$", re.IGNORECASE)
+# The list-job-postings-from-email skill's own rows: ``N. Company: Title - <link>``. The company ends at the first
+# ``: `` and the link starts after the last `` - ``, so a title may hold both. The link is in angle brackets, bare,
+# or the words "link in email".
+_SKILL_ROW = re.compile(
+    r"^\s*(\d{1,4})\s*[.)]\s+(?P<company>[^:]+?)\s*:\s+(?P<title>.+)\s+[-\u2013\u2014]\s+"
+    r"(?:<(?P<angle>[^<>\s]+)>|(?P<link>\S+)|(?P<none>\(?link in email\)?))\s*$",
+    re.IGNORECASE,
+)
 _NO_COMPANY = {"", "-", "n/a", "unknown", "none"}
 
 
 def parse_job_postings_reply(text: str) -> list[Posting] | None:
-    """Parse ``Job postings:`` then ``N. Title | Company | URL`` lines. ``None`` when absent or empty.
+    """Parse a postings reply. ``None`` when absent or empty.
 
-    The title may contain ``|``: the last part is the URL and the one before it the company.
+    The first line is ``Job postings:`` (the app's own format, rows ``N. Title | Company | URL``) or
+    ``Job postings in this email:`` (the skill's format, rows ``N. Company: Title - <link>``). In the app's
+    format the title may contain ``|``: the last part is the URL and the one before it the company. In the
+    skill's format the link may be ``link in email``: the posting is kept with an empty ``url``.
     Lines that are not rows are skipped; the first non-row line after the rows ends the list.
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -140,6 +151,30 @@ def parse_job_postings_reply(text: str) -> list[Posting] | None:
 
 
 def _parse_row(line: str) -> Posting | None:
+    return _parse_app_row(line) or _parse_skill_row(line)
+
+
+def _parse_skill_row(line: str) -> Posting | None:
+    """``N. Company: Title - <link>``; ``None`` when the line has another shape or an unusable link."""
+    row = _SKILL_ROW.match(line)
+    if row is None:
+        return None
+    link = row.group("angle") or row.group("link")
+    if link is not None and not _URL.match(link):
+        return None
+    title = row.group("title").strip()
+    company = row.group("company").strip()
+    if not title:
+        return None
+    return Posting(
+        number=int(row.group(1)),
+        title=title,
+        url=link or "",
+        company=None if company.lower() in _NO_COMPANY else company,
+    )
+
+
+def _parse_app_row(line: str) -> Posting | None:
     row = _ROW.match(line)
     if row is None:
         return None
