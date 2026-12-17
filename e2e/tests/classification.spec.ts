@@ -1,0 +1,146 @@
+import { expect, test } from "../helpers/app";
+import { openPage, toasts } from "../helpers/ui";
+
+type Page = import("@playwright/test").Page;
+
+const save = (page: Page) => page.getByRole("button", { name: "Save rules" });
+const discard = (page: Page) => page.getByRole("button", { name: "Discard changes" });
+const category = (page: Page, name: string) => page.getByRole("group", { name });
+const preview = (page: Page) => page.getByRole("region", { name: "Preview" });
+const skill = (page: Page) => page.getByRole("region", { name: "Account skill" });
+
+test.beforeEach(async ({ page }) => {
+  await openPage(page, "Classification");
+});
+
+test("a fresh page shows version 1, nothing to save, and a preview with no categories", async ({ page }) => {
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Version 1." })).toBeVisible();
+  await expect(save(page)).toBeDisabled();
+  await expect(discard(page)).toBeDisabled();
+  await expect(preview(page)).toContainText("Categories: (none defined)");
+  await expect(page.getByRole("switch", { name: /Archive when my last reply is only/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Allow the classifier to suggest a label/ })).not.toBeChecked();
+});
+
+test("every base label has a category to describe; AI labels and tags do not", async ({ page }) => {
+  const groups = page.getByRole("list", { name: "Categories" }).getByRole("group");
+  await expect(groups).toHaveText([/Family/, /finance/, /job-hunt/, /news/, /old-projects/, /projects\/alpha/, /receipts/, /travel/]);
+});
+
+test("edit the rules and save: the version rises and the preview shows what will be sent", async ({ page }) => {
+  await page.getByRole("textbox", { name: "General instructions" }).fill("Newsletters are never urgent.");
+  await category(page, "news").getByRole("textbox", { name: "Description" }).fill("Digests and headlines I read later.");
+  await category(page, "news").getByRole("textbox", { name: /^Keywords/ }).fill("digest, headlines , roundup");
+  await category(page, "news").getByRole("textbox", { name: /^Examples/ }).fill("Weekly roundup\nMorning briefing");
+  await expect(page.getByRole("status").filter({ hasText: "You have unsaved changes." })).toBeVisible();
+  await expect(preview(page)).toContainText("Save your changes to update it."); // the preview is of the saved rules
+  await expect(preview(page)).not.toContainText("Digests and headlines");
+
+  await save(page).click();
+  await expect(toasts(page)).toContainText("Rules saved as version 2");
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Version 2." })).toBeVisible();
+  await expect(preview(page)).toContainText("Newsletters are never urgent.");
+  await expect(preview(page)).toContainText("Digests and headlines I read later.");
+  await expect(preview(page)).toContainText("digest");
+  await expect(preview(page)).toContainText("roundup");
+  await expect(preview(page)).toContainText("Morning briefing");
+  await expect(preview(page)).not.toContainText("(none defined)");
+  await expect(save(page)).toBeDisabled();
+
+  // saved on the server, not just on the page
+  await page.reload();
+  await expect(category(page, "news").getByRole("textbox", { name: "Description" })).toHaveValue("Digests and headlines I read later.");
+  await expect(category(page, "news").getByRole("textbox", { name: /^Keywords/ })).toHaveValue("digest, headlines, roundup");
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Version 2." })).toBeVisible();
+});
+
+test("each save that changes something raises the version again", async ({ page }) => {
+  await page.getByRole("textbox", { name: "General instructions" }).fill("First.");
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Version 2." })).toBeVisible();
+  await page.getByRole("textbox", { name: "General instructions" }).fill("Second.");
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Version 3." })).toBeVisible();
+  await expect(skill(page)).toContainText("Rules version 3.");
+});
+
+test("the two switches are saved with the rules", async ({ page }) => {
+  await page.getByRole("switch", { name: /Archive when my last reply is only/ }).click();
+  await page.getByRole("switch", { name: /Allow the classifier to suggest a label/ }).click();
+  await save(page).click();
+  await expect(toasts(page)).toContainText("Rules saved as version 2");
+  await page.reload();
+  await expect(page.getByRole("switch", { name: /Archive when my last reply is only/ })).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: /Allow the classifier to suggest a label/ })).toBeChecked();
+});
+
+test("Discard changes puts back what was saved", async ({ page }) => {
+  const general = page.getByRole("textbox", { name: "General instructions" });
+  await general.fill("Something I will not keep.");
+  await discard(page).click();
+  await expect(general).toHaveValue("");
+  await expect(save(page)).toBeDisabled();
+});
+
+test("leaving with unsaved changes asks first; staying keeps them", async ({ page }) => {
+  await page.getByRole("textbox", { name: "General instructions" }).fill("Unsaved thoughts.");
+  await page.getByRole("link", { name: "Settings" }).click();
+  const ask = page.getByRole("alertdialog", { name: "Leave without saving?" });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/classification$/);
+  await expect(page.getByRole("textbox", { name: "General instructions" })).toHaveValue("Unsaved thoughts.");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+});
+
+test("the account skill starts out of date, and Mark as synced asks first, then shows it in sync", async ({ page }) => {
+  await expect(skill(page)).toContainText("The account skill has never been marked as matching.");
+  await expect(skill(page)).toContainText("Out of date");
+  await skill(page).getByRole("button", { name: "Mark as synced" }).click();
+  const ask = page.getByRole("alertdialog", { name: "Mark the account skill as synced?" });
+  await expect(ask).toContainText("rules version 1");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(skill(page)).toContainText("Out of date");
+  await skill(page).getByRole("button", { name: "Mark as synced" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Mark as synced" }).click();
+  await expect(toasts(page)).toContainText("Marked as synced");
+  await expect(skill(page)).toContainText("The account skill matches version 1.");
+  await expect(skill(page)).toContainText("In sync");
+  await expect(skill(page)).toContainText("The account skill is already marked as matching these rules.");
+});
+
+test("a new version of the rules makes the account skill out of date again", async ({ page }) => {
+  await skill(page).getByRole("button", { name: "Mark as synced" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Mark as synced" }).click();
+  await expect(skill(page)).toContainText("In sync");
+  await page.getByRole("textbox", { name: "General instructions" }).fill("A change.");
+  await save(page).click();
+  await expect(skill(page)).toContainText("Out of date");
+  await expect(skill(page)).toContainText("The account skill matches version 1.");
+  await expect(skill(page)).toContainText("Rules version 2.");
+});
+
+test("Send to Claude waits for saved changes, then starts a run that finishes", async ({ page, hooks }) => {
+  await hooks.freezeClock();
+  await page.getByRole("textbox", { name: "General instructions" }).fill("Draft change.");
+  await expect(skill(page).getByRole("button", { name: "Send to Claude" })).toHaveAttribute("aria-disabled", "true");
+  await expect(skill(page)).toContainText("Save your changes first. Only saved rules are sent.");
+  await save(page).click();
+  await expect(toasts(page)).toContainText("Rules saved as version 2");
+  await skill(page).getByRole("button", { name: "Send to Claude" }).click();
+  await expect(skill(page).getByRole("status").filter({ hasText: "Sending the rules to Claude" })).toBeVisible();
+  await expect.poll(async () => (await hooks.activeRuns(page.context().request)).length).toBe(1);
+  const [run] = await hooks.activeRuns(page.context().request);
+  expect(run!.kind).toBe("propose_skill_update");
+  await hooks.completeRun(run!.id);
+  await expect(skill(page).getByRole("status").filter({ hasText: "Done" })).toBeVisible({ timeout: 20_000 });
+});
+
+test("too much text is refused before saving", async ({ page }) => {
+  await category(page, "news").getByRole("textbox", { name: /^Keywords/ }).fill(Array.from({ length: 51 }, (_, i) => `k${i}`).join(", "));
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("news: use 50 keywords or fewer.");
+  await expect(page.getByRole("status").filter({ hasText: "You have unsaved changes." })).toBeVisible();
+});

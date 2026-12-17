@@ -1,0 +1,171 @@
+import { expect, httpError, test } from "../helpers/app";
+import { checkbox, openInbox, row, section, toasts } from "../helpers/ui";
+
+const LUNCH = "Lunch on Thursday?";
+const PARKING = "Parking permit";
+const AGENDA = "Draft agenda";
+
+const bar = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Bulk actions" });
+
+test.beforeEach(async ({ page }) => {
+  await openInbox(page);
+});
+
+async function select(page: import("@playwright/test").Page, ...subjects: string[]) {
+  for (const subject of subjects) await checkbox(row(section(page, "Uncategorized"), subject)).check();
+  await expect(bar(page)).toContainText(`${subjects.length} selected`);
+}
+
+test("the bar appears with the first checked email and goes with the last", async ({ page }) => {
+  await expect(bar(page)).toHaveCount(0);
+  await select(page, LUNCH);
+  for (const name of ["Move to group", "Add label", "Remove label", "Actions", "Archive", "Delete", "Clear"]) {
+    await expect(bar(page).getByRole("button", { name })).toBeVisible();
+  }
+  await checkbox(row(section(page, "Uncategorized"), LUNCH)).uncheck();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("Clear unchecks everything", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Clear" }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+});
+
+test("Move to group replaces the groups of every checked email with one", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Move to group" }).click();
+  await page.getByRole("menuitem", { name: "news", exact: true }).click();
+  await expect(toasts(page)).toContainText("Moved 2 emails to news");
+  await expect(row(section(page, "news"), LUNCH)).toBeVisible();
+  await expect(row(section(page, "news"), PARKING)).toBeVisible();
+  await expect(row(section(page, "Uncategorized"), LUNCH)).toHaveCount(0);
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("Move to group on an email with two groups leaves it in the one chosen only", async ({ page }) => {
+  const subject = "Invoice 77 and its receipt";
+  await checkbox(row(section(page, "finance"), subject)).check();
+  await bar(page).getByRole("button", { name: "Move to group" }).click();
+  await page.getByRole("menuitem", { name: "travel", exact: true }).click();
+  await expect(row(section(page, "travel"), subject)).toBeVisible();
+  await expect(row(section(page, "finance"), subject)).toHaveCount(0);
+  await expect(row(section(page, "receipts"), subject)).toHaveCount(0);
+});
+
+test("Archive takes the checked emails out of the inbox", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Archive" }).click();
+  await expect(toasts(page)).toContainText("Archived 2 threads");
+  await expect(row(page, LUNCH)).toHaveCount(0);
+  await expect(row(page, PARKING)).toHaveCount(0);
+  await expect(page.getByText("25 emails in your inbox")).toBeVisible();
+  const inbox = await (await page.request.get("/api/inbox")).json();
+  expect(Object.keys(inbox.threads)).not.toContain("t08");
+});
+
+test("Delete asks first, and Cancel changes nothing", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Delete" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Delete 2 emails?");
+  await expect(ask).toContainText("Gmail's trash");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused(); // Enter never deletes by accident
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(row(page, LUNCH)).toBeVisible();
+  await expect(bar(page)).toContainText("2 selected");
+  expect((await (await page.request.get("/api/inbox")).json()).threads.t08).toBeTruthy();
+});
+
+test("Delete after the question moves the emails to the trash", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(toasts(page)).toContainText("Moved to trash 2 threads");
+  await expect(row(page, LUNCH)).toHaveCount(0);
+  await expect(row(page, PARKING)).toHaveCount(0);
+  const inbox = await (await page.request.get("/api/inbox")).json();
+  expect(Object.keys(inbox.threads)).not.toContain("t08");
+});
+
+test("a double click on Delete's confirmation deletes once", async ({ page }) => {
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/api/threads/trash")) posts.push(r.url());
+  });
+  await select(page, LUNCH);
+  await bar(page).getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).dblclick();
+  await expect(row(page, LUNCH)).toHaveCount(0);
+  expect(posts).toHaveLength(1);
+});
+
+test("partial failure: what worked is gone, what failed stays checked with its reason", async ({ page, hooks }) => {
+  await select(page, AGENDA, PARKING);
+  await hooks.failNext("modify_thread", "unavailable");
+  await bar(page).getByRole("button", { name: "Archive" }).click();
+  await expect(bar(page).getByRole("alert")).toContainText("1 of 2 could not be changed. They stay checked.");
+  await expect(bar(page)).toContainText("1 selected");
+  await expect(toasts(page)).toContainText(/Archived 1 of 2; 1 failed/);
+  // exactly one of the two rows is still on the page, and it is the checked one
+  const remaining = page.getByRole("checkbox", { name: new RegExp(`^Select (${AGENDA}|${PARKING})$`) });
+  await expect(remaining).toHaveCount(1);
+  await expect(remaining).toBeChecked();
+  // the failed email can be retried and then it goes too
+  await bar(page).getByRole("button", { name: "Archive" }).click();
+  await expect(remaining).toHaveCount(0);
+});
+
+test("when the whole request fails, nothing changes and the selection is kept", async ({ page, hooks, allowConsole }) => {
+  allowConsole(httpError(502, "/api/threads/move"));
+  await select(page, LUNCH);
+  await hooks.failNext("list_labels", "unavailable"); // moving needs the labels first
+  await hooks.failNext("modify_thread", "unavailable");
+  await bar(page).getByRole("button", { name: "Move to group" }).click();
+  await page.getByRole("menuitem", { name: "news", exact: true }).click();
+  await expect(bar(page).getByRole("alert")).toBeVisible();
+  await expect(row(section(page, "Uncategorized"), LUNCH)).toBeVisible();
+  await expect(bar(page)).toContainText("1 selected");
+});
+
+test("while a bulk change is in flight every control is off and nothing is shown as done", async ({ page, holdRequest }) => {
+  const held = await holdRequest(/\/api\/threads\/archive$/, { stage: "response" });
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Archive" }).click();
+  await expect.poll(() => held.seen()).toBe(1);
+  await expect(bar(page).getByRole("button", { name: "Archive" })).toBeDisabled();
+  await expect(bar(page).getByRole("button", { name: "Delete" })).toBeDisabled();
+  await expect(bar(page).getByRole("button", { name: "Move to group" })).toBeDisabled();
+  await expect(row(section(page, "Uncategorized"), LUNCH)).toBeVisible(); // Gmail has it, the page has not heard yet
+  await held.release();
+  await expect(row(page, LUNCH)).toHaveCount(0);
+});
+
+test("the Actions menu offers what every checked email allows, and no more", async ({ page }) => {
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Classify" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Organize hierarchy" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Apply to jobs" })).toHaveCount(0); // one email at a time
+  await expect(page.getByRole("menuitem", { name: "Classify all" })).toHaveCount(0); // a button of the top bar
+  await page.keyboard.press("Escape");
+  // mixing in an email from a section without Classify drops it
+  await checkbox(row(section(page, "news"), "Weekly roundup: ten links worth your time")).check();
+  await bar(page).getByRole("button", { name: "Actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Classify" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Organize hierarchy" })).toBeVisible();
+});
+
+test("a skill action on several emails starts one run for all of them", async ({ page, hooks }) => {
+  await hooks.freezeClock();
+  await select(page, LUNCH, PARKING);
+  await bar(page).getByRole("button", { name: "Actions" }).click();
+  await page.getByRole("menuitem", { name: "Classify" }).click();
+  await expect(toasts(page)).toContainText("Classify started");
+  await expect(toasts(page)).toContainText("Claude is working on 2 emails.");
+  const runs = await hooks.activeRuns(page.context().request);
+  expect(runs).toHaveLength(1);
+  expect([...runs[0]!.thread_ids].sort()).toEqual(["t08", "t11"]);
+});

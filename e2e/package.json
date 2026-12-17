@@ -6,8 +6,10 @@
   "type": "module",
   "scripts": {
     "install:browsers": "playwright install --with-deps chromium",
-    "test": "playwright test",
-    "test:list": "playwright test --list"
+    "test": "node run.mjs",
+    "test:list": "node run.mjs --list",
+    "screenshots": "E2E_SCREENSHOTS=1 node run.mjs --workers=1",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
