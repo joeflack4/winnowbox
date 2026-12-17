@@ -3,6 +3,7 @@ import { ActionsPage } from "@/features/actions";
 import { ClassificationPage } from "@/features/classification";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
+import { RunsPage } from "@/features/runs";
 import { SettingsPage } from "@/features/settings";
 import { Layout } from "./layout";
 
@@ -18,6 +19,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", element: <InboxPage /> },
       { path: "/actions", element: <ActionsPage /> },
+      { path: "/runs", element: <RunsPage /> },
       { path: "/classification", element: <ClassificationPage /> },
       { path: "/settings", element: <SettingsPage /> },
     ],

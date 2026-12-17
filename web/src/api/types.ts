@@ -1111,6 +1111,8 @@ export type components = {
             session_url: string | null;
         };
         Run: components["schemas"]["RunSummary"] & {
+            /** @description Subject of each email in `thread_ids`, same order, as it was when the run started; null when it was not known. */
+            thread_subjects?: (string | null)[];
             skill: string | null;
             /** @description Set when status is needs_input. */
             question: string | null;

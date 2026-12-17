@@ -3,7 +3,7 @@ import { rowButtonNames, openPage, row, section, toasts } from "../helpers/ui";
 
 type Page = import("@playwright/test").Page;
 
-const actionItem = (page: Page, label: string) => page.getByRole("list", { name: "Actions" }).getByRole("listitem").filter({ has: page.getByRole("button", { name: `Edit ${label}` }) });
+const actionItem = (page: Page, label: string) => page.getByTestId("actions-list").getByRole("listitem").filter({ has: page.getByRole("button", { name: `Edit ${label}` }) });
 
 async function createAction(page: Page, fields: { label: string; skill: string; extra?: string; where?: "Everywhere" | "Uncategorized only" | "Labels starting with some text"; prefix?: string; draft?: boolean }) {
   await page.getByRole("button", { name: "New action" }).click();
@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the list shows every action in order, with Locked and Draft marked", async ({ page }) => {
-  const list = page.getByRole("list", { name: "Actions" });
+  const list = page.getByTestId("actions-list");
   await expect(list.getByRole("listitem")).toHaveCount(10); // Archive and Delete are fixed row buttons, not actions
   await expect(actionItem(page, "List job postings")).not.toContainText("Locked");
   await expect(actionItem(page, "Organize hierarchy")).toContainText("Locked");
@@ -33,6 +33,17 @@ test("the list shows every action in order, with Locked and Draft marked", async
   // the forced ones come first and say so
   await expect(list.getByRole("listitem").first()).toContainText("Confirm classification");
   await expect(list.getByRole("listitem").first()).toContainText("First");
+  // two sections: what the app does itself, and what runs a Claude skill
+  const general = page.getByTestId("general-actions");
+  const ai = page.getByTestId("ai-skill-actions");
+  await expect(general.getByRole("heading", { name: "General actions" })).toBeVisible();
+  await expect(ai.getByRole("heading", { name: "AI skill actions" })).toBeVisible();
+  await expect(general).toContainText("Confirm classification");
+  await expect(general).toContainText("Reply");
+  await expect(general).not.toContainText("Classify all");
+  await expect(ai).toContainText("Classify all");
+  await expect(ai).toContainText("Apply to jobs");
+  await expect(ai).not.toContainText("Reply");
 });
 
 test("a locked action's Edit and Delete are disabled and say why", async ({ page }) => {
@@ -111,7 +122,7 @@ test("the form checks the label, the skill and the prefix before it sends anythi
   await dialog.getByRole("button", { name: "Create action" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Type the text the label names start with.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(10); // nothing was created
+  await expect(page.getByTestId("actions-list").getByRole("listitem")).toHaveCount(10); // nothing was created
 });
 
 test("the skill box suggests the known skills, and any name can be typed", async ({ page }) => {
@@ -246,7 +257,7 @@ test("delete asks first; Cancel keeps it, and Delete action removes it everywher
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete action" }).click();
   await expect(toasts(page)).toContainText("Deleted Summarize");
   await expect(page.getByRole("button", { name: "Edit Summarize" })).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "Actions" }).getByRole("listitem")).toHaveCount(10);
+  await expect(page.getByTestId("actions-list").getByRole("listitem")).toHaveCount(10);
   await openPage(page, "Settings");
   await expect(page.getByRole("list", { name: "Action order" })).not.toContainText("Summarize");
 });

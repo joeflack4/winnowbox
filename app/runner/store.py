@@ -17,7 +17,7 @@ from app.runner.base import Posting
 
 #: Joined with ``actions`` so a run knows its skill and handler without storing them.
 RUN_SELECT = (
-    "select r.id, r.action_id, r.kind, r.status, r.thread_ids, r.args, r.nonce_hash, r.session_url, r.result,"
+    "select r.id, r.action_id, r.kind, r.status, r.thread_ids, r.thread_subjects, r.args, r.nonce_hash, r.session_url, r.result,"
     " r.error_code, r.created_at, r.updated_at, r.finished_at, a.skill as action_skill, a.handler as action_handler"
     " from runs r left join actions a on a.id = r.action_id"
 )
@@ -74,6 +74,7 @@ def run_from_row(row: dict[str, Any]) -> Run:
         kind=row["kind"],
         status=row["status"],
         thread_ids=tuple(row["thread_ids"]),
+        thread_subjects=tuple(row.get("thread_subjects") or ()),
         args=dict(row["args"] or {}),
         nonce_hash=row["nonce_hash"],
         created_at=row["created_at"],

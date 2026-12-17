@@ -7,6 +7,8 @@ export const queryKeys = {
   actions: ["actions"] as const,
   /** The active-run poll. */
   runsActive: ["runs", "active"] as const,
+  /** The newest runs, for the Runs page. */
+  runsAll: ["runs", "all"] as const,
   run: (id: string) => ["runs", id] as const,
   thread: (id: string) => ["thread", id] as const,
   skills: ["skills"] as const,

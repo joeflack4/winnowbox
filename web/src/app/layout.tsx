@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit, Inbox, ListChecks, LogOut, RefreshCw, Settings, Tags } from "lucide-react";
+import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Tags } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, request, setCsrfToken } from "@/api/client";
 import { isRunnerReady, useActions, useInbox, useSession, useStatus } from "@/api/hooks";
@@ -21,6 +21,7 @@ import { SyncProvider, useSync } from "./sync";
 const links = [
   { to: "/", label: "Inbox", icon: Inbox, end: true },
   { to: "/actions", label: "Actions", icon: ListChecks, end: false },
+  { to: "/runs", label: "Runs", icon: PlayCircle, end: false },
   { to: "/classification", label: "Classification", icon: Tags, end: false },
   { to: "/settings", label: "Settings", icon: Settings, end: false },
 ];

@@ -14,7 +14,7 @@ export async function openInbox(page: Page): Promise<void> {
 }
 
 /** Open one of the other pages through the main navigation, as the owner would. */
-export async function openPage(page: Page, name: "Inbox" | "Actions" | "Classification" | "Settings"): Promise<void> {
+export async function openPage(page: Page, name: "Inbox" | "Actions" | "Runs" | "Classification" | "Settings"): Promise<void> {
   await page.goto(name === "Inbox" ? "/" : `/${name.toLowerCase()}`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   if (name === "Inbox") await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();
