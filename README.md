@@ -169,4 +169,4 @@ More: [implementation guide](docs/IMPLEMENTATION_GUIDE.md) · [API](docs/api/ope
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Winnowbox is licensed under the [Functional Source License, version 1.1, MIT Future License](LICENSE) (FSL-1.1-MIT). You can use it, read it, change it, self-host it and contribute to it. What you can't do is offer it, or something substantially similar, as a competing commercial product or service. Each version automatically becomes available under the MIT License two years after its release. Versions up to the last MIT commit stay under MIT; see [LICENSE-HISTORY.md](LICENSE-HISTORY.md). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
