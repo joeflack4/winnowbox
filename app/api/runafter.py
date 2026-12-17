@@ -36,7 +36,7 @@ def to_payload(
     status: s.AgentStatus,
     result: s.AgentResult | None,
     question: str | None,
-    postings: list[s.Posting] | None,
+    postings: list[s.AgentPosting] | None,
     message: str | None = None,
 ) -> rb.RunResultPayload:
     """The wire body as the runner package's payload."""
@@ -60,5 +60,5 @@ def to_payload(
     )
 
 
-def _posting(p: s.Posting) -> rb.Posting:
-    return rb.Posting(number=p.number, title=p.title, url=p.url, company=p.company)
+def _posting(p: s.AgentPosting) -> rb.Posting:
+    return rb.Posting(number=p.number or 0, title=p.title, url=p.url or "", company=p.company)

@@ -179,9 +179,13 @@ def _parse_app_row(line: str) -> Posting | None:
     if row is None:
         return None
     parts = [p.strip() for p in row.group(2).split("|")]
-    if len(parts) < 2 or not _URL.match(parts[-1]):
+    if len(parts) < 2:
         return None
     url = parts[-1]
+    if url.lower() == "link in email":
+        url = ""
+    elif not _URL.match(url):
+        return None
     company: str | None = None
     title_parts = parts[:-1]
     if len(parts) >= 3:

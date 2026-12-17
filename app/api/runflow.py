@@ -264,7 +264,7 @@ async def run_action(
         args = _job_args(body.args)
     if handler == "organize_hierarchy" and len(ids) > MAX_ORGANIZE_THREADS:
         raise _refuse(f"Organize works on at most {MAX_ORGANIZE_THREADS} emails at a time")
-    one_per_run = handler in ("apply_to_jobs", "organize_hierarchy")
+    one_per_run = handler in ("apply_to_jobs", "organize_hierarchy") or action.skill == "list-job-postings-from-email"
     full_cap = FULL_THREAD_TEXT_CAP if action.input_mode == "full_thread" else len(ids)
     to_read = ids if one_per_run else ids[:full_cap] if action.input_mode == "full_thread" else []
     await release(conn)

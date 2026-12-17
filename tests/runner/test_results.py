@@ -487,7 +487,7 @@ async def test_postings_reply_is_in_the_exact_format_and_parses(conn: Conn, gmai
 @pytest.mark.parametrize(
     "url",
     ["javascript:alert(1)", "file:///etc/passwd", "ftp://x.example.com/a", "data:text/html,hi", "https://", "//x.example.com",
-     "https://a.example.com/with space", "https://u:p@a.example.com/", "", "https://a.example.com/" + "a" * 2100],
+     "https://a.example.com/with space", "https://u:p@a.example.com/", "https://a.example.com/" + "a" * 2100],
 )  # fmt: skip
 async def test_only_http_and_https_posting_urls_are_kept(
     conn: Conn, gmail: FakeGmail, config: Config, url: str
@@ -507,14 +507,42 @@ async def test_only_http_and_https_posting_urls_are_kept(
     assert run.outcome is not None and run.outcome.skipped == 1
 
 
+@pytest.mark.parametrize("url", ["", "link in email", "(Link in email)"])
+async def test_posting_without_a_link_is_kept_and_listed_as_link_in_email(
+    conn: Conn, gmail: FakeGmail, config: Config, url: str
+) -> None:
+    run_id = await make_run(conn, "list-job-postings", [T1])
+    postings = (Posting(1, "Platform Engineer", url, "Acme"), Posting(2, "Analyst", "https://jobs.example.com/2"))
+    run = await apply(conn, run_id, RunResultPayload("completed", result=PostingsResult(postings)), gmail, config)
+    assert run.postings is not None and [p.url for p in run.postings] == ["", "https://jobs.example.com/2"]
+    body = ((await thread(gmail, T1)).last_message.plain or "").replace("\r\n", "\n")
+    assert "1. Platform Engineer | Acme | link in email" in body
+    parsed = parse_job_postings_reply(body)
+    assert parsed is not None and [p.url for p in parsed] == ["", "https://jobs.example.com/2"]
+
+
+def test_agent_result_body_accepts_a_missing_or_null_link_and_a_long_list() -> None:
+    from app.api.schemas import AgentResultRequest
+
+    items = [
+        {"number": i + 1, "title": f"Role {i}", "company": "Acme", "url": f"https://jobs.example.com/{i}"}
+        for i in range(120)
+    ]
+    items[40] = {"number": 41, "title": "No link", "company": None, "url": None}
+    items[41] = {"number": 42, "title": "Link in email", "url": "link in email", "location": "Remote"}
+    items[42] = {"title": "No number or url"}
+    body = AgentResultRequest.model_validate({"nonce": "n", "status": "completed", "result": {"postings": items}})
+    assert len(body.result.postings) == 120  # type: ignore[union-attr]
+
+
 async def test_posting_cap_and_empty_list(conn: Conn, gmail: FakeGmail, config: Config) -> None:
-    many = tuple(Posting(i + 1, f"T{i}", f"https://jobs.example.com/{i}") for i in range(51))
+    many = tuple(Posting(i + 1, f"T{i}", f"https://jobs.example.com/{i}") for i in range(201))
     run_id = await make_run(conn, "list-job-postings", [T1])
     with pytest.raises(ApiError):
         await apply(conn, run_id, RunResultPayload("completed", result=PostingsResult(many)), gmail, config)
     run_id = await make_run(conn, "list-job-postings", [T1])
-    run = await apply(conn, run_id, RunResultPayload("completed", result=PostingsResult(many[:50])), gmail, config)
-    assert run.status == "completed" and run.postings is not None and len(run.postings) == 50
+    run = await apply(conn, run_id, RunResultPayload("completed", result=PostingsResult(many[:200])), gmail, config)
+    assert run.status == "completed" and run.postings is not None and len(run.postings) == 200
     run_id = await make_run(conn, "list-job-postings", [T2])
     empty = await apply(conn, run_id, RunResultPayload("completed", result=PostingsResult(())), gmail, config)
     assert empty.status == "completed" and gmail.calls().count("send") == 1  # the empty one sends nothing

@@ -11,7 +11,7 @@ This is the security boundary against a prompt-injected agent. Whatever a sessio
   address (the organize output and the "Job postings:" list). Nothing goes to a third party;
 - nothing is deleted, trashed, archived or applied for. The ``done`` archive is decided by the app
   before the run (``app.domain.classify``), never from a result;
-- caps: 100 classify items, 20,000 characters of text, 50 postings, bounded questions and names.
+- caps: 100 classify items, 20,000 characters of text, 200 postings, bounded questions and names.
 
 The claim is atomic: the first call moves the run from ``firing``/``running`` to ``applying`` in one
 ``UPDATE ... WHERE status IN (...)`` and commits before any Gmail call, so two posts of the same
@@ -75,6 +75,7 @@ MAX_TITLE_CHARS = 300
 MAX_URL_CHARS = 2048
 MAX_SKILL_DESCRIPTION_CHARS = 500
 POSTINGS_HEADER = "Job postings:"
+NO_LINK = "link in email"  # the skill writes this for a posting with no clean link; kept with an empty url
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_./\-]{0,99}$")
@@ -117,7 +118,9 @@ def clean_postings(postings: tuple[Posting, ...]) -> tuple[tuple[Posting, ...], 
     kept: list[Posting] = []
     dropped = 0
     for p in postings[:MAX_POSTINGS]:
-        url = clean_url(p.url) if isinstance(p.url, str) else None
+        url = clean_url(p.url) if isinstance(p.url, str) and p.url.strip() else ""
+        if p.url and p.url.strip().strip("()<>").lower() == NO_LINK:
+            url = ""
         title = clean_posting_field(p.title, MAX_TITLE_CHARS) if isinstance(p.title, str) else ""
         if url is None or not title:
             dropped += 1
@@ -130,7 +133,7 @@ def clean_postings(postings: tuple[Posting, ...]) -> tuple[tuple[Posting, ...], 
 def format_postings_reply(postings: tuple[Posting, ...]) -> str:
     """The body of the reply: ``Job postings:`` then ``N. Title | Company | URL`` lines (guide 13.9 item 15)."""
     lines = [POSTINGS_HEADER]
-    lines += [f"{p.number}. {p.title} | {p.company or '-'} | {p.url}" for p in postings]
+    lines += [f"{p.number}. {p.title} | {p.company or '-'} | {p.url or NO_LINK}" for p in postings]
     return "\n".join(lines)
 
 
