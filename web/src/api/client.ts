@@ -1,0 +1,136 @@
+import type { ErrorCode } from "./models";
+
+/** A failed API call. `code` is the server's error code, or `network` when no answer came back. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ErrorCode | "network" | "unknown";
+  /** Seconds from the `Retry-After` header, when the server sent one. */
+  readonly retryAfter: number | null;
+
+  constructor(status: number, code: ApiError["code"], message: string, retryAfter: number | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export interface RequestOptions {
+  body?: unknown;
+  /**
+   * The `Idempotency-Key` for this click. Leave it out for a new key. The client reuses the key
+   * itself when it retries the same request after a network error.
+   */
+  idempotencyKey?: string;
+  /** Set false for the two routes that take no key (login, logout). */
+  idempotent?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ApiResult<T> {
+  status: number;
+  data: T;
+}
+
+let csrfToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+let retryDelaysMs: number[] = [250, 750];
+
+/** Remember the session's CSRF token; it goes on every state-changing request. */
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token;
+}
+
+/** Called once for any 401 except from the session and login routes. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+/** Tests shorten the pause between network retries. */
+export function setNetworkRetryDelays(delays: number[]): void {
+  retryDelaysMs = delays;
+}
+
+/** A fresh `Idempotency-Key`: one per user click. */
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+  return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+const NO_401_HANDLER = new Set(["/api/session", "/api/login"]);
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let code: ApiError["code"] = "unknown";
+  let message = `Request failed (${response.status})`;
+  try {
+    const body = (await response.json()) as { error?: { code?: ErrorCode; message?: string } };
+    if (body.error?.code) code = body.error.code;
+    if (body.error?.message) message = body.error.message;
+  } catch {
+    // not JSON: keep the generic message
+  }
+  const retry = Number(response.headers.get("Retry-After"));
+  return new ApiError(response.status, code, message, Number.isFinite(retry) && retry > 0 ? retry : null);
+}
+
+/**
+ * Make one API call. State-changing calls carry the CSRF token and an Idempotency-Key. A network
+ * error is retried with the SAME key (the server answers a repeat with the first answer); an HTTP
+ * error never is. A 401 calls the unauthorized handler.
+ */
+export async function request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET") {
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    if (options.idempotent !== false) headers["Idempotency-Key"] = options.idempotencyKey ?? newIdempotencyKey();
+  }
+  const init: RequestInit = {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
+  };
+
+  let response: Response | null = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(path, init);
+      break;
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      const delay = retryDelaysMs[attempt];
+      if (delay === undefined) throw new ApiError(0, "network", "Can't reach the server. Check your connection.");
+      await sleep(delay);
+    }
+  }
+
+  if (!response.ok) {
+    const error = await parseError(response);
+    if (response.status === 401 && !NO_401_HANDLER.has(path)) unauthorizedHandler?.();
+    throw error;
+  }
+  if (response.status === 204) return { status: 204, data: undefined as T };
+  return { status: response.status, data: (await response.json()) as T };
+}
+
+/** The common case: only the body of the answer. */
+export const api = {
+  get: async <T>(path: string, options?: Pick<RequestOptions, "signal">) => (await request<T>("GET", path, options)).data,
+  post: async <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    (await request<T>("POST", path, { ...options, body })).data,
+  put: async <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    (await request<T>("PUT", path, { ...options, body })).data,
+  patch: async <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    (await request<T>("PATCH", path, { ...options, body })).data,
+  delete: async <T = void>(path: string, options?: RequestOptions) => (await request<T>("DELETE", path, options)).data,
+};

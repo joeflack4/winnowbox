@@ -1,0 +1,129 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import { api, setCsrfToken } from "./client";
+import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
+import { queryKeys } from "./keys";
+import type {
+  Action,
+  Classification,
+  Inbox,
+  Label,
+  PipelineStep,
+  Run,
+  SessionInfo,
+  Settings,
+  SkillList,
+  Status,
+  ThreadDetail,
+} from "./models";
+
+/** The signed-in session. A 401 here means "go to login". Also stores the CSRF token. */
+export function useSession() {
+  return useQuery({
+    queryKey: queryKeys.session,
+    queryFn: async () => {
+      const session = await api.get<SessionInfo>("/api/session");
+      setCsrfToken(session.csrf_token);
+      return session;
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+/** Gmail and Claude connection state, for banners and for disabling skill actions. */
+export function useStatus() {
+  return useQuery({
+    queryKey: queryKeys.status,
+    queryFn: () => api.get<Status>("/api/status"),
+    staleTime: 30_000,
+  });
+}
+
+/** True when skill actions can run (a connected or demo runner). */
+export function isRunnerReady(status: Status | undefined): boolean {
+  return status?.runner.state === "connected" || status?.runner.state === "demo";
+}
+
+/** The cached inbox. Answers merge through the guard in `inbox-cache`, never straight in. */
+export function useInbox() {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: queryKeys.inbox,
+    queryFn: async () => {
+      const seq = nextSeq();
+      return mergeFetchedInbox(client, await api.get<Inbox>("/api/inbox"), seq);
+    },
+    staleTime: 15_000,
+  });
+}
+
+/** Every action, drafts and forced ones included, in the server's order. */
+export function useActions() {
+  return useQuery({ queryKey: queryKeys.actions, queryFn: () => api.get<Action[]>("/api/actions"), staleTime: 60_000 });
+}
+
+export function useLabels() {
+  return useQuery({ queryKey: queryKeys.labels, queryFn: () => api.get<Label[]>("/api/labels"), staleTime: 30_000 });
+}
+
+/** A thread's messages. Bodies are read from Gmail on demand; the page does not keep them long. */
+export function useThreadDetail(threadId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.thread(threadId ?? ""),
+    queryFn: () => api.get<ThreadDetail>(`/api/threads/${encodeURIComponent(threadId ?? "")}`),
+    enabled: threadId !== null,
+    gcTime: 30_000,
+    staleTime: 0,
+  });
+}
+
+export function usePipelineSteps() {
+  return useQuery({
+    queryKey: queryKeys.pipelineSteps,
+    queryFn: () => api.get<PipelineStep[]>("/api/pipeline-steps"),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useSkills() {
+  return useQuery({ queryKey: queryKeys.skills, queryFn: () => api.get<SkillList>("/api/skills") });
+}
+
+export function useSettings() {
+  return useQuery({ queryKey: queryKeys.settings, queryFn: () => api.get<Settings>("/api/settings") });
+}
+
+export function useClassification() {
+  return useQuery({ queryKey: queryKeys.classification, queryFn: () => api.get<Classification>("/api/classification") });
+}
+
+/** One run, for the details view. Polls while it is in flight and the tab is visible. */
+export function useRun(runId: string | null) {
+  const visible = useDocumentVisible();
+  return useQuery({
+    queryKey: queryKeys.run(runId ?? ""),
+    queryFn: () => api.get<Run>(`/api/runs/${encodeURIComponent(runId ?? "")}`),
+    enabled: runId !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      const inFlight = status === "queued" || status === "firing" || status === "running" || status === "applying";
+      return inFlight && visible ? 3000 : false;
+    },
+    staleTime: 0,
+  });
+}
+
+function subscribeVisibility(listener: () => void): () => void {
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
+/** Whether the tab is visible. Polling stops while it is hidden. */
+export function useDocumentVisible(): boolean {
+  return useSyncExternalStore(
+    subscribeVisibility,
+    () => document.visibilityState !== "hidden",
+    () => true,
+  );
+}

@@ -43,15 +43,9 @@ gcloud run deploy "$SERVICE" --source . --quiet \
   --no-invoker-iam-check --min-instances 0 --max-instances 1 --concurrency 40 --cpu 1 --memory 512Mi --timeout 60 \
   --set-env-vars "$ENV_VARS" --set-secrets "$SECRETS" >/dev/null
 
-# If Cloud Run's real address differs from the one worked out above (a custom address, or a changed format), say so
-# without printing it: the app's Origin check needs the right one.
-ACTUAL_URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
-if [ "$ACTUAL_URL" != "$BASE_URL" ]; then
-  echo "The service's address is not the one PUBLIC_BASE_URL was set to; updating it." >&2
-  gcloud run services update "$SERVICE" --quiet --project "$PROJECT_ID" --region "$REGION" \
-    --update-env-vars "PUBLIC_BASE_URL=${ACTUAL_URL}" >/dev/null
-  BASE_URL="$ACTUAL_URL"
-fi
+# Cloud Run gives a service two addresses, and `gcloud run services describe` may report the other one (with a random
+# part). Keep the one above: the app's Origin check accepts a single address, and this is the one the owner is given.
+# If its format ever changes, the checks below fail.
 
 [ "${SKIP_CHECK:-0}" = 1 ] && { echo "Deployed. Check skipped."; exit 0; }
 

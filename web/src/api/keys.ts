@@ -1,0 +1,16 @@
+/** One place for every TanStack Query key, so features invalidate each other's data safely. */
+export const queryKeys = {
+  session: ["session"] as const,
+  status: ["status"] as const,
+  inbox: ["inbox"] as const,
+  labels: ["labels"] as const,
+  actions: ["actions"] as const,
+  /** The active-run poll. */
+  runsActive: ["runs", "active"] as const,
+  run: (id: string) => ["runs", id] as const,
+  thread: (id: string) => ["thread", id] as const,
+  skills: ["skills"] as const,
+  pipelineSteps: ["pipeline-steps"] as const,
+  settings: ["settings"] as const,
+  classification: ["classification"] as const,
+};

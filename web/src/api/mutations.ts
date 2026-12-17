@@ -1,0 +1,326 @@
+import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useToast, type ToastOptions } from "@/components/ui/toast";
+import { ApiError, api, newIdempotencyKey } from "./client";
+import { addActiveRuns, applyInboxPatch, nextSeq } from "./inbox-cache";
+import { queryKeys } from "./keys";
+import type {
+  Action,
+  ActionInput,
+  ActionPatch,
+  Inbox,
+  InboxPatch,
+  JobArgs,
+  Label,
+  Run,
+  RunsStarted,
+  SendResult,
+  ThreadChanges,
+  ThreadResult,
+} from "./models";
+import { beginPending, endPending } from "./pending";
+
+/** What a `send` function gets: the key to put on the request. One per click. */
+export interface SendContext {
+  key: string;
+}
+
+/** The message to show for any thrown error. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+interface ApiMutationConfig<TVars, TData> {
+  /** Make the request. Pass `ctx.key` as `idempotencyKey`. Called once per click. */
+  send: (vars: TVars, ctx: SendContext) => Promise<TData>;
+  /** Toast title when it throws. The server's message is the description. */
+  errorTitle: string | ((vars: TVars) => string);
+  /** Queries to refetch after success. */
+  invalidate?: readonly QueryKey[];
+  onSuccess?: (data: TData, vars: TVars) => void;
+}
+
+/**
+ * The base for every write. Each call of `mutate` is one click: it gets a new Idempotency-Key,
+ * which the client reuses if that request is retried after a network error. A thrown error shows
+ * a toast. WP7 and WP8: build on this (or on `useThreadMutation`) rather than calling `fetch`.
+ */
+export function useApiMutation<TVars, TData>(config: ApiMutationConfig<TVars, TData>) {
+  const client = useQueryClient();
+  const { toast } = useToast();
+  return useMutation<TData, unknown, TVars>({
+    mutationFn: (vars) => config.send(vars, { key: newIdempotencyKey() }),
+    onSuccess: (data, vars) => {
+      config.invalidate?.forEach((queryKey) => void client.invalidateQueries({ queryKey }));
+      config.onSuccess?.(data, vars);
+    },
+    onError: (error, vars) => {
+      if (error instanceof ApiError && error.code === "unauthorized") return;
+      const title = typeof config.errorTitle === "function" ? config.errorTitle(vars) : config.errorTitle;
+      toast({ title, description: errorMessage(error), tone: "danger" });
+    },
+  });
+}
+
+interface ThreadMutationConfig<TVars, TData> extends Omit<ApiMutationConfig<TVars, TData>, "send"> {
+  /** Threads whose rows show a spinner and are disabled until the answer arrives. */
+  threadIds: (vars: TVars) => readonly string[];
+  send: (vars: TVars, ctx: SendContext) => Promise<TData>;
+  /** Apply the answer to the cache. The default applies `data.inbox_patch` when there is one. */
+  apply?: (client: QueryClient, data: TData, seq: number) => void;
+}
+
+/**
+ * A write on threads: the rows are pending while it runs, and the cache changes only from the
+ * server's answer, guarded so an older answer cannot overwrite a newer one.
+ */
+export function useThreadMutation<TVars, TData>(config: ThreadMutationConfig<TVars, TData>) {
+  const client = useQueryClient();
+  return useApiMutation<TVars, TData>({
+    ...config,
+    send: async (vars, ctx) => {
+      const ids = config.threadIds(vars);
+      const seq = nextSeq();
+      beginPending(ids);
+      try {
+        const data = await config.send(vars, ctx);
+        if (config.apply) config.apply(client, data, seq);
+        else {
+          const patch = (data as { inbox_patch?: InboxPatch }).inbox_patch;
+          if (patch) applyInboxPatch(client, patch, seq);
+        }
+        return data;
+      } finally {
+        endPending(ids);
+      }
+    },
+  });
+}
+
+// ---- results ---------------------------------------------------------------------------------
+
+export interface ResultSummary {
+  ok: number;
+  failed: number;
+  /** Threads that were already confirmed or no longer apply. */
+  skipped: number;
+  failedIds: string[];
+  firstError: string | null;
+}
+
+/** Count the per-thread results of a change, so callers can say what worked and what failed. */
+export function summarizeResults(results: readonly ThreadResult[]): ResultSummary {
+  const summary: ResultSummary = { ok: 0, failed: 0, skipped: 0, failedIds: [], firstError: null };
+  for (const result of results) {
+    if (result.status === "ok") summary.ok += 1;
+    else if (result.status === "failed") {
+      summary.failed += 1;
+      summary.failedIds.push(result.thread_id);
+      summary.firstError ??= result.error ?? null;
+    } else summary.skipped += 1;
+  }
+  return summary;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The toast for a finished change: "Archived 3 threads", or what failed. `verb` is past tense. */
+export function resultToast(results: readonly ThreadResult[], verb: string): ToastOptions {
+  const { ok, failed, skipped, firstError } = summarizeResults(results);
+  if (failed === 0 && skipped === 0 && ok === 1) return { title: verb, tone: "ok" };
+  if (failed === 0) {
+    const extra = skipped ? `, ${skipped} already up to date` : "";
+    return { title: `${verb} ${plural(ok, "thread")}${extra}`, tone: skipped && !ok ? "info" : "ok" };
+  }
+  return {
+    title: ok ? `${verb} ${ok} of ${ok + failed}; ${failed} failed` : `Could not change ${plural(failed, "thread")}`,
+    description: firstError ?? undefined,
+    tone: "danger",
+  };
+}
+
+// ---- thread writes ---------------------------------------------------------------------------
+
+/** Archive threads (removes INBOX). */
+export function useArchive() {
+  return useThreadMutation<{ thread_ids: string[] }, ThreadChanges>({
+    threadIds: (vars) => vars.thread_ids,
+    send: (vars, ctx) => api.post("/api/threads/archive", vars, { idempotencyKey: ctx.key }),
+    errorTitle: "Couldn't archive",
+  });
+}
+
+/** Move threads to Gmail's trash. Ask the owner first. */
+export function useTrash() {
+  return useThreadMutation<{ thread_ids: string[] }, ThreadChanges>({
+    threadIds: (vars) => vars.thread_ids,
+    send: (vars, ctx) => api.post("/api/threads/trash", vars, { idempotencyKey: ctx.key }),
+    errorTitle: "Couldn't delete",
+  });
+}
+
+/** Confirm classification: each item names the AI label of the section it was checked in. */
+export function useConfirmClassification() {
+  return useThreadMutation<{ items: { thread_id: string; ai_label_id: string }[] }, ThreadChanges>({
+    threadIds: (vars) => vars.items.map((item) => item.thread_id),
+    send: (vars, ctx) => api.post("/api/threads/confirm", vars, { idempotencyKey: ctx.key }),
+    errorTitle: "Couldn't confirm",
+  });
+}
+
+/** Add and remove Gmail labels (label IDs) on threads. */
+export function useChangeLabels() {
+  return useThreadMutation<{ thread_ids: string[]; add: string[]; remove: string[] }, ThreadChanges>({
+    threadIds: (vars) => vars.thread_ids,
+    send: (vars, ctx) => api.post("/api/threads/labels", vars, { idempotencyKey: ctx.key }),
+    errorTitle: "Couldn't change labels",
+  });
+}
+
+/** Replace the threads' groupable labels with one (move to group). */
+export function useMoveThreads() {
+  return useThreadMutation<{ thread_ids: string[]; label_id: string }, ThreadChanges>({
+    threadIds: (vars) => vars.thread_ids,
+    send: (vars, ctx) => api.post("/api/threads/move", vars, { idempotencyKey: ctx.key }),
+    errorTitle: "Couldn't move",
+  });
+}
+
+function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
+  applyInboxPatch(client, data.inbox_patch, seq);
+  addActiveRuns(client, data.runs);
+}
+
+/** Start a skill action on threads of one section. Optional `args` only for apply-to-jobs. */
+export function useRunAction() {
+  return useThreadMutation<{ action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs }, RunsStarted>({
+    threadIds: (vars) => vars.thread_ids,
+    send: (vars, ctx) =>
+      api.post(
+        `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
+        { thread_ids: vars.thread_ids, section_key: vars.section_key, args: vars.args ?? null },
+        { idempotencyKey: ctx.key },
+      ),
+    apply: applyRunsStarted,
+    errorTitle: "Couldn't start the action",
+  });
+}
+
+/** Classify every Uncategorized thread. */
+export function useClassifyAll() {
+  const client = useQueryClient();
+  return useApiMutation<void, RunsStarted>({
+    send: async (_vars, ctx) => {
+      const seq = nextSeq();
+      const data = await api.post<RunsStarted>("/api/classify-all", {}, { idempotencyKey: ctx.key });
+      applyRunsStarted(client, data, seq);
+      return data;
+    },
+    errorTitle: "Couldn't start classification",
+  });
+}
+
+interface SendVars {
+  to: string[];
+  cc: string[];
+  text: string;
+}
+
+function applySendResult(client: QueryClient, threadId: string, result: SendResult) {
+  const inbox = client.getQueryData<Inbox>(queryKeys.inbox);
+  if (result.thread && inbox?.threads[threadId]) {
+    client.setQueryData<Inbox>(queryKeys.inbox, { ...inbox, threads: { ...inbox.threads, [threadId]: result.thread } });
+  }
+  void client.invalidateQueries({ queryKey: queryKeys.thread(threadId) });
+}
+
+/** Send a reply. The answer has no text: reload the thread (done here) to show the new message. */
+export function useSendReply(threadId: string) {
+  const client = useQueryClient();
+  return useApiMutation<SendVars & { in_reply_to_message_id: string }, SendResult>({
+    send: (vars, ctx) => api.post(`/api/threads/${encodeURIComponent(threadId)}/reply`, vars, { idempotencyKey: ctx.key }),
+    onSuccess: (data) => applySendResult(client, threadId, data),
+    errorTitle: "Couldn't send the reply",
+  });
+}
+
+/** Forward one message of the thread. */
+export function useSendForward(threadId: string) {
+  const client = useQueryClient();
+  return useApiMutation<SendVars & { message_id: string }, SendResult>({
+    send: (vars, ctx) => api.post(`/api/threads/${encodeURIComponent(threadId)}/forward`, vars, { idempotencyKey: ctx.key }),
+    onSuccess: (data) => applySendResult(client, threadId, data),
+    errorTitle: "Couldn't forward",
+  });
+}
+
+// ---- labels, runs, actions -------------------------------------------------------------------
+
+export function useCreateLabel() {
+  return useApiMutation<{ name: string }, Label>({
+    send: (vars, ctx) => api.post("/api/labels", vars, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.labels, queryKeys.inbox],
+    errorTitle: "Couldn't create the label",
+  });
+}
+
+export function useRenameLabel() {
+  return useApiMutation<{ id: string; name: string }, Label>({
+    send: (vars, ctx) => api.patch(`/api/labels/${encodeURIComponent(vars.id)}`, { name: vars.name }, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.labels, queryKeys.inbox, queryKeys.settings],
+    errorTitle: "Couldn't rename the label",
+  });
+}
+
+export function useDeleteLabel() {
+  return useApiMutation<{ id: string }, void>({
+    send: (vars, ctx) => api.delete(`/api/labels/${encodeURIComponent(vars.id)}`, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.labels, queryKeys.inbox, queryKeys.settings],
+    errorTitle: "Couldn't delete the label",
+  });
+}
+
+/** Stop waiting for a run. The Claude session itself keeps going. */
+export function useCancelRun() {
+  const client = useQueryClient();
+  return useApiMutation<{ id: string }, Run>({
+    send: (vars, ctx) => api.post(`/api/runs/${encodeURIComponent(vars.id)}/cancel`, undefined, { idempotencyKey: ctx.key }),
+    onSuccess: (run) => {
+      client.setQueryData(queryKeys.run(run.id), run);
+      void client.invalidateQueries({ queryKey: queryKeys.inbox });
+    },
+    errorTitle: "Couldn't cancel the run",
+  });
+}
+
+export function useCreateAction() {
+  return useApiMutation<ActionInput, Action>({
+    send: (vars, ctx) => api.post("/api/actions", vars, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.actions, queryKeys.inbox],
+    errorTitle: "Couldn't create the action",
+  });
+}
+
+export function useUpdateAction() {
+  return useApiMutation<{ id: string; patch: ActionPatch }, Action>({
+    send: (vars, ctx) => api.patch(`/api/actions/${encodeURIComponent(vars.id)}`, vars.patch, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.actions, queryKeys.inbox],
+    errorTitle: "Couldn't save the action",
+  });
+}
+
+export function useDeleteAction() {
+  return useApiMutation<{ id: string }, void>({
+    send: (vars, ctx) => api.delete(`/api/actions/${encodeURIComponent(vars.id)}`, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.actions, queryKeys.inbox],
+    errorTitle: "Couldn't delete the action",
+  });
+}
+
+export function useReorderActions() {
+  return useApiMutation<{ ids: string[] }, Action[]>({
+    send: (vars, ctx) => api.put("/api/actions/order", vars, { idempotencyKey: ctx.key }),
+    invalidate: [queryKeys.actions, queryKeys.inbox],
+    errorTitle: "Couldn't save the order",
+  });
+}

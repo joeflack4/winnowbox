@@ -136,7 +136,7 @@ def test_inbox_401_passes(fakes: Fakes) -> None:
     assert deploy(fakes).returncode == 0
 
 
-def test_a_different_real_address_updates_the_public_base_url(fakes: Fakes) -> None:
+def test_the_address_stays_fixed_when_cloud_run_reports_its_other_one(fakes: Fakes) -> None:
     fakes.set_curl_codes({"/api/inbox": 401})
     fakes.set_service_url("https://elsewhere.example.com")
     env = {**fakes.env, **BASE}
@@ -144,9 +144,10 @@ def test_a_different_real_address_updates_the_public_base_url(fakes: Fakes) -> N
         ["bash", str(ROOT / "scripts" / "deploy.sh")], env=env, capture_output=True, text=True, timeout=60
     )
     assert done.returncode == 0, done.stderr
-    (update,) = [a for a in fakes.calls("gcloud") if a[:3] == ["run", "services", "update"]]
-    assert value_of(update, "--update-env-vars") == "PUBLIC_BASE_URL=https://elsewhere.example.com"
-    assert "elsewhere" not in done.stdout + done.stderr
+    assert not [a for a in fakes.calls("gcloud") if a[:3] == ["run", "services", "update"]]
+    (deploy,) = [a for a in fakes.calls("gcloud") if a[:2] == ["run", "deploy"]]
+    assert "elsewhere.example.com" not in " ".join(deploy)
+    assert "PUBLIC_BASE_URL=https://winnowbox-" in value_of(deploy, "--set-env-vars")
 
 
 # ---- the terraform files (not applied here)
