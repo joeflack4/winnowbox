@@ -1865,7 +1865,7 @@ components:
             - $ref: '#/components/schemas/SkillsResult'
             - $ref: '#/components/schemas/ProposalResult'
         question: {type: string, nullable: true}
-        postings: {type: array, nullable: true, items: {$ref: '#/components/schemas/Posting'}}
+        postings: {type: array, nullable: true, items: {$ref: '#/components/schemas/AgentPosting'}}
     ClockRequest:
       type: object
       required: [now]
