@@ -424,6 +424,7 @@ class RunOutcome(Model):
 
 
 class Run(RunSummary):
+    thread_subjects: list[str | None] = []
     skill: str | None
     question: str | None
     postings: list[Posting] | None

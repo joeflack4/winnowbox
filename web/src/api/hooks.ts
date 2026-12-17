@@ -114,6 +114,20 @@ export function useRun(runId: string | null) {
   });
 }
 
+/** The newest runs, for the Runs page. Polls every 3 seconds while any run is in flight and the tab is visible. */
+export function useRuns() {
+  const visible = useDocumentVisible();
+  return useQuery({
+    queryKey: queryKeys.runsAll,
+    queryFn: () => api.get<Run[]>("/api/runs"),
+    refetchInterval: (query) => {
+      const inFlight = (query.state.data ?? []).some((run) => ["queued", "firing", "running", "applying"].includes(run.status));
+      return inFlight && visible ? 3000 : false;
+    },
+    staleTime: 0,
+  });
+}
+
 function subscribeVisibility(listener: () => void): () => void {
   document.addEventListener("visibilitychange", listener);
   return () => document.removeEventListener("visibilitychange", listener);
