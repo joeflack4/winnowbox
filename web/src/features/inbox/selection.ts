@@ -12,6 +12,8 @@ export interface Selection {
   has: (threadId: string) => boolean;
   /** Check or uncheck a thread, checked in this section. */
   toggle: (threadId: string, sectionKey: string) => void;
+  /** Check (`on`) or uncheck all of these threads at once, checked in this section. Others are left alone. */
+  setMany: (threadIds: readonly string[], sectionKey: string, on: boolean) => void;
   clear: () => void;
   /** Keep only these threads checked. */
   retain: (threadIds: readonly string[]) => void;
@@ -31,6 +33,16 @@ export function useSelection(): Selection {
       return next;
     });
   }, []);
+  const setMany = useCallback((threadIds: readonly string[], sectionKey: string, on: boolean) => {
+    setChecked((previous) => {
+      const next = new Map(previous);
+      for (const id of threadIds) {
+        if (!on) next.delete(id);
+        else if (!next.has(id)) next.set(id, sectionKey);
+      }
+      return next;
+    });
+  }, []);
   const clear = useCallback(() => setChecked(new Map()), []);
   const retain = useCallback((threadIds: readonly string[]) => {
     const keep = new Set(threadIds);
@@ -45,5 +57,5 @@ export function useSelection(): Selection {
 
   const items = useMemo(() => [...checked].map(([threadId, sectionKey]) => ({ threadId, sectionKey })), [checked]);
   const has = useCallback((threadId: string) => checked.has(threadId), [checked]);
-  return useMemo(() => ({ items, has, toggle, clear, retain, prune }), [items, has, toggle, clear, retain, prune]);
+  return useMemo(() => ({ items, has, toggle, setMany, clear, retain, prune }), [items, has, toggle, setMany, clear, retain, prune]);
 }

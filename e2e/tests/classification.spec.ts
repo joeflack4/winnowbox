@@ -174,3 +174,28 @@ test("a label can be made on this page; it is then offered to Claude", async ({ 
   await page.getByRole("button", { name: "Create label" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "already exists" })).toBeVisible();
 });
+
+test("a label turned into a non-group leaves the categories, but its rules are kept in the hidden list and stay editable", async ({ page }) => {
+  await category(page, "finance").getByRole("textbox", { name: "Description" }).fill("Bills and statements.");
+  await save(page).click();
+  await expect(toasts(page)).toContainText("Rules saved as version 2");
+
+  // make finance a tag, not a group (Settings, Names)
+  await openPage(page, "Settings");
+  const names = page.getByRole("region", { name: "Labels that are not groups" });
+  await names.getByRole("button", { name: "Choose names" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "finance", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(names.getByRole("button", { name: /^Show all/ })).toBeVisible();
+
+  await openPage(page, "Classification");
+  await expect(page.getByRole("list", { name: "Categories" }).getByRole("group", { name: "finance" })).toHaveCount(0);
+  const hidden = page.getByRole("region", { name: "Hidden groups" });
+  await expect(hidden).toContainText("not active for classification");
+  await hidden.getByRole("button", { name: "Click to see the full list" }).click();
+  const box = hidden.getByRole("group", { name: "finance" }).getByRole("textbox", { name: "Description" });
+  await expect(box).toHaveValue("Bills and statements.");
+  await box.fill("Bills, statements and tax papers.");
+  await save(page).click();
+  await expect(toasts(page)).toContainText("Rules saved as version 3");
+});

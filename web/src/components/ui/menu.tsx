@@ -59,16 +59,22 @@ export function MenuCheckItem({
   children,
   onSelect,
   icon: Icon,
+  keepOpen,
 }: {
   checked: boolean;
   children: ReactNode;
   onSelect?: () => void;
   icon?: LucideIcon;
+  /** Leave the menu open after selecting, for picking several. */
+  keepOpen?: boolean;
 }) {
   return (
     <DropdownMenu.CheckboxItem
       checked={checked}
-      onSelect={onSelect}
+      onSelect={(event) => {
+        if (keepOpen) event.preventDefault();
+        onSelect?.();
+      }}
       className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-text outline-none select-none data-[highlighted]:bg-surface-3"
     >
       {Icon ? <Icon aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} /> : null}
