@@ -1,5 +1,193 @@
-import { Placeholder } from "@/components/ui/placeholder";
+import { useSession, usePipelineSteps, useSettings, useStatus, useLabels } from "@/api/hooks";
+import type { Status } from "@/api/models";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatSyncedAt } from "@/features/inbox/format";
+import { ActionOrder } from "./ActionOrder";
+import { useUpdateSettings } from "./hooks";
+import { LabelManager } from "./LabelManager";
+import { Card, Gate, PageHeader } from "./parts";
+import { mergeOrder } from "./reorder";
+import { SortableList } from "./SortableList";
+import { StringListEditor } from "./StringListEditor";
 
+/** Settings: how sections are ordered, which labels are not groups, action order, labels and connections. */
 export function SettingsPage() {
-  return <Placeholder title="Settings" owner="WP8" />;
+  return (
+    <div className="space-y-5 pb-10">
+      <PageHeader title="Settings" intro="How your inbox is arranged, and what Winnowbox is connected to. Changes show here only after the server has saved them." />
+      <Card
+        id="section-order-heading"
+        title="Section order"
+        intro="Base labels only. A label's unconfirmed ?label section always follows it, so it has no place of its own."
+      >
+        <SectionOrder />
+      </Card>
+      <Card
+        id="non-groups-heading"
+        title="Labels that are not groups"
+        intro="These are tags on an email, not places it lives. They never make a section. Matching ignores upper and lower case."
+      >
+        <NonGroups />
+      </Card>
+      <Card id="action-order-heading" title="Action order">
+        <ActionOrder />
+      </Card>
+      <Card id="labels-heading" title="Labels">
+        <LabelManager />
+      </Card>
+      <Card id="connections-heading" title="Connections">
+        <Connections />
+      </Card>
+      <Card id="pipeline-heading" title="Pipeline steps" intro="The steps Apply to jobs can run. Read only for now.">
+        <PipelineSteps />
+      </Card>
+    </div>
+  );
+}
+
+function SectionOrder() {
+  const settings = useSettings();
+  const labels = useLabels();
+  const update = useUpdateSettings();
+
+  return (
+    <Gate query={settings} what="the settings">
+      {(saved) => (
+        <Gate query={labels} what="the labels">
+          {(all) => {
+            const bases = all.filter((label) => !label.is_ai && label.groupable).map((label) => label.name);
+            const names = mergeOrder(saved.label_order, bases);
+            return (
+              <SortableList
+                items={names.map((name) => ({ id: name, name }))}
+                label="Section order"
+                itemName={(item) => item.name}
+                startAt={2}
+                save={async (ids) => void (await update.mutateAsync({ label_order: ids }))}
+                fixedFirst={
+                  <li className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-surface py-2 pr-3 pl-3">
+                    <span className="w-8 shrink-0" aria-hidden />
+                    <span aria-hidden className="w-5 shrink-0 text-right text-xs text-muted tabular-nums">
+                      1
+                    </span>
+                    <span className="flex-1 text-sm">Uncategorized</span>
+                    <Badge>Always first</Badge>
+                  </li>
+                }
+                renderItem={(item) => <span className="font-mono text-sm">{item.name}</span>}
+              />
+            );
+          }}
+        </Gate>
+      )}
+    </Gate>
+  );
+}
+
+function NonGroups() {
+  const settings = useSettings();
+  const update = useUpdateSettings();
+  return (
+    <Gate query={settings} what="the settings" rows={2}>
+      {(saved) => (
+        <div className="space-y-5">
+          <StringListEditor
+            label="Prefixes"
+            noun="prefix"
+            placeholder="priority:"
+            emptyText="No prefixes. Every label can be a group."
+            values={saved.non_group_prefixes}
+            save={async (next) => void (await update.mutateAsync({ non_group_prefixes: next }))}
+          />
+          <StringListEditor
+            label="Names"
+            noun="name"
+            placeholder="Starred"
+            emptyText="No names."
+            values={saved.non_group_names}
+            save={async (next) => void (await update.mutateAsync({ non_group_names: next }))}
+          />
+        </div>
+      )}
+    </Gate>
+  );
+}
+
+const GMAIL_TEXT: Record<Status["gmail"]["state"], string> = {
+  connected: "Connected",
+  demo: "Demo (made-up mail)",
+  not_connected: "Not connected",
+  disconnected: "Disconnected. Reconnect it to see your mail.",
+};
+const RUNNER_TEXT: Record<Status["runner"]["state"], string> = {
+  connected: "Connected",
+  demo: "Demo (pretend Claude)",
+  disabled: "Turned off",
+  not_connected: "Not connected",
+};
+
+function Connections() {
+  const status = useStatus();
+  const session = useSession();
+  return (
+    <Gate query={status} what="the connection status" rows={3}>
+      {(data) => (
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+          <dt className="text-muted">Gmail</dt>
+          <dd>{GMAIL_TEXT[data.gmail.state]}</dd>
+          <dt className="text-muted">Claude</dt>
+          <dd>
+            {RUNNER_TEXT[data.runner.state]}
+            {data.runner.state === "connected" ? (
+              <span className="text-muted"> ({data.runner.delivery === "callback" ? "answers sent back to the app" : "answers read through Gmail"})</span>
+            ) : null}
+          </dd>
+          <dt className="text-muted">Last sync</dt>
+          <dd>{formatSyncedAt(data.sync.synced_at)}{data.sync.synced_at && !data.sync.complete ? " (not finished)" : ""}</dd>
+          <dt className="text-muted">Mode</dt>
+          <dd>
+            {session.data
+              ? `Gmail: ${session.data.mode.gmail === "demo" ? "demo" : "real"}. Claude: ${session.data.mode.runner}.`
+              : "Not known yet."}
+          </dd>
+        </dl>
+      )}
+    </Gate>
+  );
+}
+
+function PipelineSteps() {
+  const steps = usePipelineSteps();
+  return (
+    <div className="space-y-3">
+      <Gate query={steps} what="the pipeline steps" rows={3}>
+        {(list) =>
+          list.length === 0 ? (
+            <p className="text-sm text-muted">No pipeline steps yet.</p>
+          ) : (
+            <ol aria-label="Pipeline steps" className="space-y-1.5">
+              {[...list]
+                .sort((a, b) => a.position - b.position)
+                .map((step) => (
+                  <li key={step.key} className="flex flex-wrap items-baseline gap-x-3 rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm">
+                    <span className="w-5 text-right text-xs text-muted tabular-nums">{step.position}</span>
+                    <span className="min-w-0 flex-1">{step.label}</span>
+                    <code className="font-mono text-xs text-muted">{step.skill}</code>
+                  </li>
+                ))}
+            </ol>
+          )
+        }
+      </Gate>
+      <div className="flex items-center gap-2">
+        <Button disabled aria-describedby="sync-skill-later">
+          Sync from skill
+        </Button>
+        <Badge id="sync-skill-later" tone="info">
+          Later
+        </Badge>
+      </div>
+    </div>
+  );
 }
