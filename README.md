@@ -1,47 +1,171 @@
-# Winnowbox
+<p align="center">
+  <img src="docs/media/logo.svg" alt="Winnowbox logo: a golden grain with a leaf pattern" height="96">
+</p>
 
-A private, dark-mode web app that sorts one Gmail inbox by label, lets you act on one or many emails, and wraps Claude skills as one-click actions. One owner, one mailbox. FastAPI, React and Postgres.
+<h1 align="center">Winnowbox</h1>
 
-Status: skeleton. The contract is frozen; features are being built in parallel. The plan is in [docs/IMPLEMENTATION_GUIDE.md](docs/IMPLEMENTATION_GUIDE.md), open questions in [docs/QUESTIONS.md](docs/QUESTIONS.md), the API in [docs/api/openapi.yaml](docs/api/openapi.yaml), and the functions packages share in [docs/INTERNAL_INTERFACES.md](docs/INTERNAL_INTERFACES.md).
+<p align="center"><strong>Claude sorts your inbox. You have the last word.</strong></p>
 
-The app starts in demo mode with made-up emails. Real mode never shows fake data. No mailbox address, token or secret is ever stored in this repository.
+<p align="center">
+  <a href="docs/media/winnowbox-demo.mp4"><img src="docs/media/hero.webp" alt="Classify all is clicked in the Winnowbox inbox. Emails with no label move to purple groups marked as AI suggestions, and one click confirms a suggestion." width="880"></a>
+</p>
 
-## Develop
+<p align="center"><a href="docs/media/winnowbox-demo.mp4">Watch the 45-second demo</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-it-stays-safe">Safety</a> · <a href="#where-it-stands">Status</a> · <a href="#set-up-your-own">Set up your own</a></p>
 
-Needs Python 3.13, Node 22 and Postgres 16 (only for database tests).
+Winnowbox is a web app for your Gmail inbox. It shows your mail in groups, one for each label, and puts buttons on every email. Some buttons do the usual things, like reply and archive. Others run your own [Claude skills](https://support.claude.com/en/articles/12512176-what-are-skills).
+
+I made it because my inbox is really a to-do list. Most emails need one small job done: file this, pull the jobs out of that, turn this ramble into a list. Claude can do those jobs, but copying emails into a chat gets old fast. Here, the job is a button next to the email.
+
+*Every picture and clip on this page was recorded in demo mode: the emails are made up, and the AI answers are stand-ins. Click a clip to open the full video.*
+
+## What you can do
+
+### See your mail in groups
+
+Each Gmail label is a group, and new mail with no label starts at the top. Fold away what can wait.
+
+Every email starts with the same three buttons: **Move to group**, **Label** and **Archive**. Your action buttons come next, and everything else, including Delete, is in the menu at the end. Settings choose how many buttons a row shows.
+
+![The inbox. Groups named after labels, each email with a row of small buttons.](docs/media/inbox.webp)
+
+**Label** opens one list of all your labels with tick boxes. Tick to add, untick to remove, and each click saves. You can make a new label from the same list. They are ordinary Gmail labels.
+
+![The label list for one email, with tick boxes and a box to make a new label.](docs/media/label-menu.webp)
+
+### Let AI suggest, then confirm
+
+Claude never files an email by itself. It adds a label with a question mark, like `?finance`, and the email waits in a purple group. One click on **Confirm** turns it into `finance`. If Claude isn't sure, the email stays where it was.
+
+The question mark is an ordinary Gmail label, so you can see what's waiting in Gmail as well.
+
+[![Morning briefing sits in the purple ?news group. Confirm is clicked and it moves to news.](docs/media/confirm.webp)](docs/media/confirm.mp4)
+
+There's a shortcut too. If the newest message in an email is just "done", the next **Classify** archives it.
+
+### Turn your own Claude skills into buttons
+
+A button is a skill, some extra instructions if you want them, and the email. Fill in a short form and the button is on your emails. No code. Drag your favorites to the front.
+
+[![A new button called Summarize is made from a skill by filling in a form.](docs/media/new-action.webp)](docs/media/new-action.mp4)
+
+### Change many emails at once
+
+Tick a few emails and a bar appears (at the top on a computer, at the bottom on a phone). Move, label, archive, delete or classify them together. If one fails, it stays ticked and tells you why.
+
+[![Two emails are ticked and moved to the Family group together.](docs/media/bulk-move.webp)](docs/media/bulk-move.mp4)
+
+### Read and reply in place
+
+Click anywhere on an email and it opens right there in the list, with a reply box under it. Close it and you haven't lost your place.
+
+![An open email with a reply typed underneath it.](docs/media/thread.webp)
+
+### Turn an email into an outline
+
+**Organize hierarchy** turns an email into a short indented outline and saves it as a reply to yourself. Click the same button again to copy it into your notes.
+
+![An email about a contract, with an outline of it below: sign today, the fee, when it is due.](docs/media/outline.webp)
+
+### Make sense of job emails
+
+**List job postings** turns a job alert into a clean, numbered list. **Apply to jobs** then lets you choose which ones to work on, or set a minimum fit, before it starts your own application skills.
+
+[![List job postings is clicked on a job alert, and a numbered list of five jobs appears in the email.](docs/media/list-jobs.webp)](docs/media/list-jobs.mp4)
+
+### Use it on your phone
+
+It's the same app in a phone's browser.
+
+<p>
+  <img src="docs/media/phone-inbox.webp" alt="The inbox on a phone" width="30%">
+  <img src="docs/media/phone-suggestions.webp" alt="AI suggestions on a phone, in a purple group" width="30%">
+  <img src="docs/media/phone-outline.webp" alt="An outline of an email on a phone" width="30%">
+</p>
+
+## How it stays safe
+
+Anyone can send you an email, including one that tries to give your AI orders. So the app is built not to trust the AI too much.
+
+- **Claude proposes, the app decides.** For sorting, outlines and job lists, Claude sends back an answer. The app checks it, and the app makes the change in Gmail.
+- **Suggestions only.** When it sorts, the AI can only add a label with a question mark, and only to the emails you sent it.
+- **Email is data.** Text in an email is never treated as an instruction. Claude is told to treat it as something to read, and the app limits what its answer can change.
+- **Nothing is called done too early.** The page shows a change after Gmail confirms it. If a send can't be confirmed, it says so, keeps your draft, and doesn't send again by itself.
+- **No permanent deletes.** The app has no permission for that. Delete moves mail to Gmail's trash.
+- **Little is stored.** Subjects, senders, dates and labels are kept in your own database. The text of your emails isn't.
+
+This lowers the risk. It doesn't remove it, and skills you add yourself can do whatever those skills do. See [Privacy](docs/PRIVACY.md) and the [security design](docs/IMPLEMENTATION_GUIDE.md#11-security).
+
+## Where it stands
+
+Winnowbox is new, and it's a personal project.
+
+- **You run your own copy.** Each copy has one owner and one mailbox. There is no public sign-up.
+- **Gmail:** reading a real inbox works. Sending and changing mail have only been tested in demo mode so far.
+- **Claude:** connected, and a first test run took 31 seconds from start to finish. Sorting real email hasn't been tried yet, so treat the Claude buttons as new.
+- **Google hasn't verified the app.** You connect your copy with your own Google project.
+- **Not there yet:** attachments, formatted replies, and anything outside the inbox. It loads the newest 300 inbox emails.
+
+## Set up your own
+
+You need Google Cloud and GitHub accounts and a free Postgres database. Plan about an hour. It usually costs nothing to run, because it sleeps when you aren't using it.
+
+1. Follow [the setup guide](docs/SETUP.md) to step 7. You'll have your own copy with made-up emails, to look around safely.
+2. Connect Gmail (step 8).
+3. Connect Claude (step 9, optional). Everything except the Claude buttons works without it.
+
+### Just want to look around?
+
+This runs the demo on your computer, with made-up emails and a throwaway database. You need Python 3.13, Node 22 and Postgres 16 installed.
 
 ```bash
-uv venv --python 3.13 .venv && uv pip install -r requirements-dev.txt   # or: python -m venv .venv && pip install -r requirements-dev.txt
+git clone https://github.com/joeflack4/winnowbox.git && cd winnowbox
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 (cd web && npm ci && npm run build)
-.venv/bin/uvicorn app.main:create_app --factory --reload                  # API and built web app on :8000
-(cd web && npm run dev)                                                   # Vite on :5173, proxies /api to :8000
+E2E_PASSWORD="choose-a-long-password" E2E_PORT=8000 .venv/bin/python e2e/serve.py
 ```
 
-## Check
+Open `http://127.0.0.1:8000` and sign in with the password you chose (at least 16 characters). Press Ctrl+C to stop; everything is deleted.
 
-Day to day, the default commands run only a small smoke subset (about 10% of each suite: sign-in and auth refusals, CSRF and idempotency, sync, Gmail writes, confirm, classify through the callback, migrations, the private-data scan, the API contract, and a few browser tests). The lists are `tests/smoke.txt`, `web/smoke-tests.json` and `e2e/smoke-tests.json`; naming files, `-k` or node IDs always runs exactly those.
+## Development
+
+FastAPI, React and Postgres. Needs Python 3.13, Node 22 and Postgres 16.
+
+```bash
+uv venv --python 3.13 .venv && uv pip install -r requirements-dev.txt   # or use venv and pip, as above
+(cd web && npm ci && npm run build)
+(cd e2e && npm ci && npx playwright install chromium && npm test)        # the app in a browser, with a throwaway database
+```
+
+To run the API and the web app separately while you work (needs `DATABASE_URL`; `scripts/test_db.sh COMMAND` gives any command a throwaway database):
+
+```bash
+.venv/bin/uvicorn app.main:create_app --factory --reload   # API and built web app on :8000
+(cd web && npm run dev)                                    # Vite on :5173, proxies /api to :8000
+```
+
+### Checks
+
+Day to day, the default commands run a small smoke set (about a tenth of each suite). The lists are `tests/smoke.txt`, `web/smoke-tests.json` and `e2e/smoke-tests.json`; naming files, `-k` or test IDs always runs exactly those.
 
 ```bash
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/mypy
-.venv/bin/pytest                      # smoke subset; starts a throwaway Postgres, or set DATABASE_URL to use a server
+.venv/bin/pytest                      # smoke set; starts a throwaway Postgres, or set DATABASE_URL to use a server
 (cd web && npm run lint && npm test && npm run gen:api:check && npm run build)   # npm test = smoke Vitest files
 (cd e2e && npm test)                  # smoke Playwright: a few desktop tests and one phone test
 ```
 
-For a big release, run everything (pytest, Vitest, and Playwright on the desktop and phone profiles):
+Before a big release, run everything (pytest, Vitest, and Playwright on desktop and phone):
 
 ```bash
 scripts/test-all.sh                   # or one part: scripts/test-all.sh pytest | web | e2e
-.venv/bin/pytest --all                # per suite: pytest --all (or TEST_ALL=1)
-(cd web && npm run test:all)          # every Vitest file
-(cd e2e && npm run test:all)          # every Playwright test, both profiles
 ```
 
-A test that is not in a smoke list still runs in the full run. On GitHub, pushes to `main` run the smoke checks and then deploy; the "Full tests" workflow (Actions tab, Run workflow; also nightly) runs everything and never deploys.
+On GitHub, pushes to `main` run the smoke checks and then deploy. The "Full tests" workflow (Actions tab, Run workflow; also nightly) runs everything and never deploys.
 
 `npm run gen:api` regenerates `web/src/api/types.ts` from `docs/api/openapi.yaml`.
-`scripts/test_db.sh COMMAND` runs any command with `DATABASE_URL` pointing at a throwaway cluster.
+
+More: [implementation guide](docs/IMPLEMENTATION_GUIDE.md) · [API](docs/api/openapi.yaml) · [shared interfaces](docs/INTERNAL_INTERFACES.md) · [open questions](docs/QUESTIONS.md) · [Claude routine prompt](docs/runner/ROUTINE_PROMPT.md)
 
 ## License
 
