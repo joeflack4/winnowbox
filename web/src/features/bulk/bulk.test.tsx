@@ -1,0 +1,416 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { axe } from "vitest-axe";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { BulkSelectionItem } from "@/features/inbox/slots";
+import { ACTION_ID, LABEL, THREAD, buildInbox } from "@/mocks/fixtures";
+import { apiError, mockDb } from "@/mocks/handlers";
+import { server } from "@/mocks/server";
+import { installDomPolyfills, renderWithApp } from "@/mocks/test-utils";
+import { BulkBar } from "./BulkBar";
+import { aiPrefixOf, bulkActions, newLabelProblem } from "./selection-rules";
+
+beforeAll(installDomPolyfills);
+
+const U = "uncategorized";
+const item = (threadId: string, sectionKey: string): BulkSelectionItem => ({ threadId, sectionKey });
+
+interface Recorded {
+  path: string;
+  key: string | null;
+  body: Record<string, unknown>;
+}
+
+/** Record every state-changing request that reaches the server, in order. */
+function record(): Recorded[] {
+  const seen: Recorded[] = [];
+  server.events.on("request:start", async ({ request }) => {
+    if (request.method === "GET") return;
+    seen.push({ path: new URL(request.url).pathname, key: request.headers.get("Idempotency-Key"), body: (await request.clone().json()) as Record<string, unknown> });
+  });
+  return seen;
+}
+
+function setup(items: BulkSelectionItem[], { runnerReady = true }: { runnerReady?: boolean } = {}) {
+  const inbox = buildInbox(mockDb);
+  const onClear = vi.fn();
+  const onRetain = vi.fn();
+  const requests = record();
+  const view = renderWithApp(
+    <BulkBar
+      items={items}
+      sections={inbox.sections}
+      labels={inbox.labels}
+      actions={mockDb.actions}
+      threads={inbox.threads}
+      runnerReady={runnerReady}
+      onClear={onClear}
+      onRetain={onRetain}
+    />,
+  );
+  return { ...view, onClear, onRetain, requests };
+}
+
+const bar = () => screen.getByRole("region", { name: "Bulk actions" });
+const button = (name: string | RegExp) => within(bar()).getByRole("button", { name });
+const menuItems = () => screen.getAllByRole("menuitem").map((entry) => entry.textContent);
+
+async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
+  await user.click(button(name));
+  await screen.findAllByRole("menuitem");
+}
+
+describe("count and buttons", () => {
+  it("counts distinct threads, shows the buttons and clears", async () => {
+    const user = userEvent.setup();
+    const { onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U), item(THREAD.invoice, LABEL.news)]);
+    expect(within(bar()).getByText("2 selected")).toBeInTheDocument();
+    for (const name of ["Move to group", "Add label", "Remove label", "Archive", "Delete", "Clear"]) expect(button(new RegExp(`^${name}`))).toBeEnabled();
+    await user.click(button("Clear"));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends each distinct thread once", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.invoice, U), item(THREAD.invoice, LABEL.news)]);
+    await user.click(button("Archive"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.body).toEqual({ thread_ids: [THREAD.invoice] });
+  });
+});
+
+describe("move to group, add label, remove label", () => {
+  it("moves the selection to a group: only groupable, non-AI labels are offered", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
+    await openMenu(user, /^Move to group/);
+    expect(menuItems()).toEqual(["job-hunt", "news"]);
+    await user.click(screen.getByRole("menuitem", { name: "news" }));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ path: "/api/threads/move", body: { thread_ids: [THREAD.invoice, THREAD.lunch], label_id: LABEL.news } });
+    expect(await screen.findByText("Moved 2 emails to news")).toBeInTheDocument();
+  });
+
+  it("adds an existing label, never an AI label", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.invoice, U)]);
+    await openMenu(user, /^Add label/);
+    expect(menuItems()).toEqual(["job-hunt", "news", "priority:high", "Create new label…"]);
+    await user.click(screen.getByRole("menuitem", { name: "priority:high" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ path: "/api/threads/labels", body: { thread_ids: [THREAD.invoice], add: [LABEL.priorityHigh], remove: [] } });
+  });
+
+  it("removes a label that the selection has, with how many have it", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.planning, U), item(THREAD.invoice, U)]);
+    await openMenu(user, /^Remove label/);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    expect(screen.getByRole("menuitem")).toHaveTextContent("priority:highon 1 of 2");
+    await user.click(screen.getByRole("menuitem"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ path: "/api/threads/labels", body: { add: [], remove: [LABEL.priorityHigh] } });
+  });
+
+  it("offers nothing to remove when the selection has no removable label", async () => {
+    const user = userEvent.setup();
+    setup([item(THREAD.roundup, LABEL.aiNews)]);
+    await openMenu(user, /^Remove label/);
+    expect(screen.getByRole("menuitem", { name: "No labels to remove" })).toHaveAttribute("data-disabled");
+  });
+
+  it("creates a new label and adds it, checking the name first", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
+    await openMenu(user, /^Add label/);
+    await user.click(screen.getByRole("menuitem", { name: "Create new label…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create new label" });
+    const name = within(dialog).getByLabelText("Label name");
+
+    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a name.");
+    await user.type(name, "NEWS");
+    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("already exists");
+    await user.clear(name);
+    await user.type(name, "?mine");
+    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("can't start with ?");
+    expect(requests).toHaveLength(0);
+
+    await user.clear(name);
+    await user.type(name, "  Receipts  ");
+    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests.map((request) => request.path)).toEqual(["/api/labels", "/api/threads/labels"]);
+    expect(requests[0]!.body).toEqual({ name: "Receipts" });
+    expect(requests[1]!.body).toEqual({ thread_ids: [THREAD.invoice, THREAD.lunch], add: ["Label_Receipts"], remove: [] });
+    expect(requests[0]!.key).not.toEqual(requests[1]!.key);
+  });
+
+  it("shows the server's refusal of a name in the dialog", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/labels", () => apiError(409, "label_exists", "That label exists.")));
+    const { requests } = setup([item(THREAD.invoice, U)]);
+    await openMenu(user, /^Add label/);
+    await user.click(screen.getByRole("menuitem", { name: "Create new label…" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Label name"), "Fresh");
+    await user.click(within(dialog).getByRole("button", { name: "Create and add" }));
+    expect(await within(dialog).findByText("A label with that name already exists.")).toBeInTheDocument();
+    expect(requests.map((request) => request.path)).toEqual(["/api/labels"]);
+  });
+});
+
+describe("confirm classification", () => {
+  it("appears only when every item is in an AI section, once, and confirms each in its own section", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.opening, LABEL.aiJob)]);
+    expect(within(bar()).getAllByText(/Confirm classification/)).toHaveLength(1);
+    await user.click(button("Confirm classification"));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      path: "/api/threads/confirm",
+      body: {
+        items: [
+          { thread_id: THREAD.roundup, ai_label_id: LABEL.aiNews },
+          { thread_id: THREAD.opening, ai_label_id: LABEL.aiJob },
+        ],
+      },
+    });
+  });
+
+  it("is absent when one item is not in an AI section", () => {
+    setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.digest, LABEL.news)]);
+    expect(within(bar()).queryByText(/Confirm classification/)).toBeNull();
+  });
+
+  it("is not repeated in the Actions menu", async () => {
+    const user = userEvent.setup();
+    setup([item(THREAD.roundup, LABEL.aiNews)]);
+    await openMenu(user, /^Actions/);
+    expect(menuItems()).toEqual(["Organize hierarchy"]);
+    expect(screen.queryByRole("menuitem", { name: /Confirm/ })).toBeNull();
+  });
+});
+
+describe("actions", () => {
+  it("offers only the actions every checked row allows", async () => {
+    const user = userEvent.setup();
+    const { unmount } = setup([item(THREAD.invoice, U)]);
+    await openMenu(user, /^Actions/);
+    expect(menuItems()).toEqual(["Classify", "Organize hierarchy"]);
+    unmount();
+
+    setup([item(THREAD.invoice, U), item(THREAD.digest, LABEL.news)]);
+    await openMenu(user, /^Actions/);
+    expect(menuItems()).toEqual(["Organize hierarchy"]);
+  });
+
+  it("never offers Apply to jobs, Reply, Forward or top-bar actions, but does offer List job postings", async () => {
+    const user = userEvent.setup();
+    setup([item(THREAD.staff, LABEL.job)]);
+    await openMenu(user, /^Actions/);
+    expect(menuItems()).toEqual(["List job postings", "Organize hierarchy"]);
+    expect(menuItems()).not.toContain("Apply to jobs");
+    expect(menuItems()).not.toContain("Reply");
+    expect(menuItems()).not.toContain("Classify all");
+  });
+
+  it("hides the Actions menu when no skill action is common", () => {
+    mockDb.actions = mockDb.actions.filter((action) => action.kind !== "skill");
+    setup([item(THREAD.invoice, U)]);
+    expect(within(bar()).queryByRole("button", { name: /^Actions/ })).toBeNull();
+  });
+
+  it("starts one run for all checked threads", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U)]);
+    await openMenu(user, /^Actions/);
+    await user.click(screen.getByRole("menuitem", { name: "Classify" }));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      path: `/api/actions/${ACTION_ID.classify}/run`,
+      body: { thread_ids: [THREAD.invoice, THREAD.lunch], section_key: U },
+    });
+    expect(await screen.findByText("Classify started")).toBeInTheDocument();
+  });
+
+  it("disables skill actions with the reason when Claude is not connected", async () => {
+    const user = userEvent.setup();
+    const { requests } = setup([item(THREAD.invoice, U)], { runnerReady: false });
+    await openMenu(user, /^Actions/);
+    const classify = screen.getByRole("menuitem", { name: /Classify/ });
+    expect(classify).toHaveAttribute("data-disabled");
+    expect(classify).toHaveTextContent("Claude is not connected");
+    await user.click(classify);
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("archive and delete", () => {
+  it("archives the selection", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.digest, LABEL.news)]);
+    await user.click(button("Archive"));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests[0]).toMatchObject({ path: "/api/threads/archive", body: { thread_ids: [THREAD.invoice, THREAD.digest] } });
+    expect(await screen.findByText("Archived 2 threads")).toBeInTheDocument();
+  });
+
+  it("asks before deleting, with the count, and does nothing on Cancel", async () => {
+    const user = userEvent.setup();
+    const { requests, onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U), item(THREAD.digest, LABEL.news)]);
+    await user.click(button("Delete"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Delete 3 emails?");
+    expect(requests).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(requests).toHaveLength(0);
+    expect(onClear).not.toHaveBeenCalled();
+
+    await user.click(button("Delete"));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ path: "/api/threads/trash", body: { thread_ids: [THREAD.invoice, THREAD.lunch, THREAD.digest] } });
+  });
+
+  it("says 'Delete 1 email?' for one", async () => {
+    const user = userEvent.setup();
+    setup([item(THREAD.invoice, U)]);
+    await user.click(button("Delete"));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("Delete 1 email?");
+  });
+});
+
+describe("failures", () => {
+  it("lists what failed, keeps those checked, and unchecks the rest", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/threads/archive", () =>
+        HttpResponse.json({
+          results: [
+            { status: "ok", thread_id: THREAD.invoice },
+            { status: "failed", thread_id: THREAD.lunch, error: "Gmail refused this thread." },
+            { status: "ok", thread_id: THREAD.digest },
+          ],
+          inbox_patch: { labels: mockDb.labels, sections: [], threads: {}, removed_thread_ids: [THREAD.invoice, THREAD.digest] },
+        }),
+      ),
+    );
+    const { onClear, onRetain } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U), item(THREAD.digest, LABEL.news)]);
+    await user.click(button("Archive"));
+    const alert = await screen.findByText(/1 of 3 could not be changed/);
+    expect(alert).toBeInTheDocument();
+    expect(onRetain).toHaveBeenCalledWith([THREAD.lunch]);
+    expect(onClear).not.toHaveBeenCalled();
+    const list = screen.getByRole("alert", { name: "" });
+    expect(list).toHaveTextContent("Lunch on Friday?");
+    expect(list).toHaveTextContent("Gmail refused this thread.");
+    expect(list).not.toHaveTextContent("Invoice 2041");
+  });
+
+  it("keeps everything checked and says so when the whole request fails", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/threads/archive", () => apiError(502, "gmail_unavailable", "Gmail is down.")));
+    const { onClear, onRetain } = setup([item(THREAD.invoice, U)]);
+    await user.click(button("Archive"));
+    expect(await screen.findByText(/Gmail is down\. Nothing was changed; your selection is kept\./)).toBeInTheDocument();
+    expect(onClear).not.toHaveBeenCalled();
+    expect(onRetain).not.toHaveBeenCalled();
+    expect(button("Archive")).toBeEnabled();
+  });
+
+  it("treats already confirmed and not applicable as done, not as failures", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/threads/confirm", () =>
+        HttpResponse.json({
+          results: [
+            { status: "already_confirmed", thread_id: THREAD.roundup },
+            { status: "not_applicable", thread_id: THREAD.opening },
+          ],
+          inbox_patch: { labels: mockDb.labels, sections: [], threads: {}, removed_thread_ids: [] },
+        }),
+      ),
+    );
+    const { onClear, onRetain } = setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.opening, LABEL.aiJob)]);
+    await user.click(button("Confirm classification"));
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(onRetain).not.toHaveBeenCalled();
+  });
+});
+
+describe("one click, one request", () => {
+  it("disables every control while a request runs and sends it once", async () => {
+    const user = userEvent.setup();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.post("/api/threads/archive", async () => {
+        await gate;
+        return HttpResponse.json({
+          results: [{ status: "ok", thread_id: THREAD.invoice }],
+          inbox_patch: { labels: mockDb.labels, sections: [], threads: {}, removed_thread_ids: [THREAD.invoice] },
+        });
+      }),
+    );
+    const { requests, onClear } = setup([item(THREAD.invoice, U)]);
+    await user.dblClick(button("Archive"));
+    expect(within(bar()).getByText("Working")).toBeInTheDocument();
+    for (const name of [/^Move to group/, /^Add label/, /^Remove label/, "Archive", "Delete", "Clear"]) expect(button(name)).toBeDisabled();
+    expect(onClear).not.toHaveBeenCalled();
+    await act(async () => release?.());
+    await waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.key).toBeTruthy();
+  });
+
+  it("uses a new idempotency key for each click", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/threads/archive", () => apiError(502, "gmail_unavailable", "Down.")));
+    const { requests } = setup([item(THREAD.invoice, U)]);
+    await user.click(button("Archive"));
+    await screen.findByText(/Nothing was changed/);
+    await user.click(button("Archive"));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0]!.key).not.toEqual(requests[1]!.key);
+  });
+});
+
+describe("rules and accessibility", () => {
+  it("intersects action lists over sections and skips what has its own button", () => {
+    const inbox = buildInbox(mockDb);
+    const sections = new Map(inbox.sections.map((section) => [section.key, section]));
+    const keys = (items: BulkSelectionItem[]) => bulkActions(items, sections, mockDb.actions).map((action) => action.key);
+    expect(keys([item("a", U)])).toEqual(["classify", "organize-hierarchy"]);
+    expect(keys([item("a", U), item("b", LABEL.news)])).toEqual(["organize-hierarchy"]);
+    expect(keys([item("a", LABEL.job)])).toEqual(["list-job-postings", "organize-hierarchy"]);
+    expect(keys([item("a", "gone")])).toEqual([]);
+    expect(keys([])).toEqual([]);
+  });
+
+  it("reads the AI prefix from the labels and checks new names", () => {
+    const { labels } = buildInbox(mockDb);
+    expect(aiPrefixOf(labels)).toBe("?");
+    expect(aiPrefixOf([])).toBe("?");
+    expect(newLabelProblem("  ", labels)).toBe("Enter a name.");
+    expect(newLabelProblem("x".repeat(101), labels)).toMatch(/at most 100/);
+    expect(newLabelProblem("News", labels)).toMatch(/already exists/);
+    expect(newLabelProblem("Receipts", labels)).toBeNull();
+  });
+
+  it("has no accessibility violations, bar and open menu", async () => {
+    const user = userEvent.setup();
+    const { container } = setup([item(THREAD.roundup, LABEL.aiNews), item(THREAD.opening, LABEL.aiJob)]);
+    expect(await axe(container)).toHaveNoViolations();
+    await openMenu(user, /^Add label/);
+    // A portalled menu sits outside any page landmark: that rule is about the page, not the menu.
+    expect(await axe(document.body, { rules: { region: { enabled: false } } })).toHaveNoViolations();
+  });
+});

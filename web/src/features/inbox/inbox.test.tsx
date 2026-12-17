@@ -204,13 +204,13 @@ describe("row actions", () => {
     const user = userEvent.setup();
     renderWithApp(<InboxPage />);
     const invoice = await screen.findByTestId(`row-uncategorized-${THREAD.invoice}`);
-    expect(within(invoice).queryByTestId("placeholder-WP7")).toBeNull();
+    expect(within(invoice).queryByRole("region", { name: /^Thread: / })).toBeNull();
     await user.click(within(invoice).getByRole("button", { name: "Reply" }));
-    expect(within(invoice).getByTestId("placeholder-WP7")).toBeInTheDocument();
+    expect(within(invoice).getByRole("region", { name: "Thread: Invoice 2041 is ready" })).toBeInTheDocument();
     const subject = within(invoice).getByRole("button", { name: "Invoice 2041 is ready" });
     expect(subject).toHaveAttribute("aria-expanded", "true");
     await user.click(subject);
-    expect(within(invoice).queryByTestId("placeholder-WP7")).toBeNull();
+    expect(within(invoice).queryByRole("region", { name: /^Thread: / })).toBeNull();
   });
 
   it("opens the job panel for Apply to jobs without starting a run", async () => {
@@ -220,7 +220,7 @@ describe("row actions", () => {
     renderWithApp(<InboxPage />);
     const staff = await screen.findByTestId(`row-${LABEL.job}-${THREAD.staff}`);
     await user.click(within(staff).getByRole("button", { name: "Apply to jobs" }));
-    expect(await screen.findByTestId("placeholder-WP7")).toHaveTextContent("Apply to jobs");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Apply to jobs");
     expect(started).toBe(0);
   });
 
@@ -264,10 +264,10 @@ describe("selection", () => {
     await user.click(within(inJob).getByRole("checkbox"));
     expect(within(inAi).getByRole("checkbox")).toBeChecked();
     expect(within(inJob).getByRole("checkbox")).toBeChecked();
-    // the bulk bar is mounted (stub) and the selection is one thread
-    expect(screen.getByTestId("placeholder-WP7")).toBeInTheDocument();
+    // the bulk bar is mounted and the selection is one thread
+    expect(screen.getByRole("region", { name: "Bulk actions" })).toHaveTextContent(/1 selected/);
     await user.click(within(inAi).getByRole("checkbox"));
     expect(within(inJob).getByRole("checkbox")).not.toBeChecked();
-    expect(screen.queryByTestId("placeholder-WP7")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
   });
 });
