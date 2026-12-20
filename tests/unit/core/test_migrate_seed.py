@@ -155,6 +155,7 @@ async def test_seeded_settings_skills_steps_and_rules(conn: Conn) -> None:
     assert s.non_group_prefixes == ("priority:",) and s.label_order == () and s.ai_prefix == "?"
     assert s.non_group_names == (
         "priority:very-high", "priority:high", "priority:mid-high", "priority:mid", "priority:mid-low", "priority:low",
+        "hierarchified-to-archive",
     )  # fmt: skip
     skills, refreshed = await list_skills(conn)
     names = {k.name for k in skills}

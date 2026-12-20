@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
 
 __all__ = [
+    "SKIP_CLASSIFY_LABELS",
     "chunk_threads",
     "classify_label_names",
     "is_done_text",
@@ -32,6 +33,8 @@ __all__ = [
 ]
 
 MAX_LABEL_CHARS = 100
+#: Threads carrying one of these labels are never classified (another workflow archives them), by classify and classify-all.
+SKIP_CLASSIFY_LABELS: frozenset[str] = frozenset({"hierarchified-to-archive"})
 _BAD_LABEL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 

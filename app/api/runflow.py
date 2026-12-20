@@ -26,7 +26,7 @@ from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_classification_rules, get_fire_cap, list_actions, list_pipeline_steps
 from app.domain.actions import is_action_allowed, resolve_actions
-from app.domain.classify import classify_label_names, partition_for_classify
+from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
 from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
 from app.domain.text import last_message_text
@@ -375,10 +375,11 @@ async def _classify(
     active = {row["thread_id"]: row["run_id"] for row in await cur.fetchall()}
     existing = [r for r in [await fetch_run(conn, rid) for rid in dict.fromkeys(active.values())] if r is not None]
     await release(conn)
-    candidates = [t for t in ids if t not in active]
+    headers = {h.id: h for h in view.headers}
+    skip_ids = {lb.id for lb in view.labels if lb.name.casefold() in SKIP_CLASSIFY_LABELS}
+    candidates = [t for t in ids if t not in active and not (t in headers and skip_ids & set(headers[t].label_ids))]
 
     deadline = monotonic() + CLASSIFY_BUDGET_SECONDS
-    headers = {h.id: h for h in view.headers}
     changes = Changes(request, conn, config, gmail, view.labels, view.settings)
     failed: list[s.ThreadResult] = []
     inputs: list[JobThread] = []
