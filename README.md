@@ -161,7 +161,7 @@ Before a big release, run everything (pytest, Vitest, and Playwright on desktop 
 scripts/test-all.sh                   # or one part: scripts/test-all.sh pytest | web | e2e
 ```
 
-On GitHub, pushes to `main` run the smoke checks and then deploy. The "Full tests" workflow (Actions tab, Run workflow; also nightly) runs everything and never deploys.
+On GitHub, pushes to `main` run the smoke checks and then deploy. The "Full tests" workflow (Actions tab, Run workflow; also on every push to `main`) runs everything, never deploys and never blocks a deploy; if it fails on `main` it opens a `priority:very-high` issue.
 
 `npm run gen:api` regenerates `web/src/api/types.ts` from `docs/api/openapi.yaml`.
 
