@@ -114,6 +114,7 @@ class GroupingSettings:
         "priority:mid",
         "priority:mid-low",
         "priority:low",
+        "hierarchified-to-archive",
     )
     ai_prefix: str = AI_PREFIX
     row_buttons: int = DEFAULT_ROW_BUTTONS

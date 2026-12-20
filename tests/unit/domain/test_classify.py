@@ -254,3 +254,11 @@ def test_rules_text_mixes_written_details_with_bare_labels_and_drops_labels_that
     full = render_rules_text(ClassificationRules(1, 0, "", (Category(label="a", description="x"),)), ["a"])
     assert "judge it by its name" not in full  # every label has details: no hint needed
     assert "(none defined)" in render_rules_text(ClassificationRules(1, 0, "", ()), [])
+
+
+def test_hierarchified_to_archive_is_excluded_by_default_and_skipped() -> None:
+    from app.domain.classify import SKIP_CLASSIFY_LABELS
+
+    assert "hierarchified-to-archive" in SKIP_CLASSIFY_LABELS
+    labels = [label("news"), label("hierarchified-to-archive")]
+    assert classify_label_names(labels, GroupingSettings()) == ["news"]
