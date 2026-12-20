@@ -160,8 +160,11 @@ jobs:
           existing="$(gh issue list --state open --label "$label" --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           case " $RESULTS " in
             *" failure "*)
-              failed="$(gh run view "$RUN_ID" --log-failed 2>/dev/null \
-                | grep -E '(FAILED|✘|\) \[|[0-9]+ failed|Error:)' | sed -E 's/^.*Z //' | sort -u | head -40 || true)"
+              # The run is still in progress (this job is part of it), so its logs are not available yet; the
+              # failed-step annotations are, and they name each failing test.
+              failed="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' \
+                | while read -r job; do gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[] | select(.annotation_level == "failure") | .message' || true; done \
+                | cut -c1-200 | sort -u | head -40 || true)"
               body="$(printf 'The full suite failed on main at %s.\n\nRun: %s\n\nFailing tests (from the logs, trimmed):\n\n```\n%s\n```\n' "$SHA" "$RUN_URL" "${failed:-see the run}")"
               if [ -n "$existing" ]; then
                 gh issue comment "$existing" --body "$body"
