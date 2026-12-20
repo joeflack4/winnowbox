@@ -37,6 +37,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0002_thread_counterpart.sql",
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
+            "0005_exclude_hierarchified_to_archive.sql",
         ]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
@@ -45,6 +46,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0002_thread_counterpart.sql",
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
+            "0005_exclude_hierarchified_to_archive.sql",
         ]
     finally:
         await c.close()
@@ -92,9 +94,10 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0002_thread_counterpart.sql",
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
+            "0005_exclude_hierarchified_to_archive.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 4}
+        assert await cur.fetchone() == {"n": 5}
     finally:
         for c in conns:
             await c.close()
