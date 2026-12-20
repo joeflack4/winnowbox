@@ -1,12 +1,15 @@
 name: Full tests
 
 # Every test, not just the smoke subset: all of pytest, all of Vitest, and all of Playwright on the desktop and phone
-# profiles. Run it by hand (Actions, Full tests, Run workflow) before a big release; it also runs nightly.
-# It never deploys and holds no deploy credentials. The same thing locally: scripts/test-all.sh.
+# profiles. It runs on every push to main and by hand (Actions, Full tests, Run workflow). The repository is public,
+# so the minutes are free. Pull requests keep the quick smoke run in ci.yml.
+# It never deploys and holds no deploy credentials, and ci.yml's deploy job does not depend on it: a red run here
+# never blocks a deploy. Instead the last job opens (or updates) a priority:very-high issue, and closes it once a
+# later run passes. The same thing locally: scripts/test-all.sh.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "17 6 * * *"
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -129,3 +132,49 @@ jobs:
             e2e/playwright-report
           retention-days: 7
           if-no-files-found: ignore
+
+  # Tells the owner (and the daily fixer) about the result on main. A cancelled run (a newer push replaced it) says
+  # nothing either way.
+  report:
+    needs: [pytest-all, web-all, e2e-all]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RUN_ID: ${{ github.run_id }}
+      SHA: ${{ github.sha }}
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          set -eu
+          title="Full test suite failing on main"
+          label="priority:very-high"
+          gh label create "$label" --color B60205 --description "Fix before anything else" 2>/dev/null || true
+          existing="$(gh issue list --state open --label "$label" --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          case " $RESULTS " in
+            *" failure "*)
+              failed="$(gh run view "$RUN_ID" --log-failed 2>/dev/null \
+                | grep -E '(FAILED|✘|\) \[|[0-9]+ failed|Error:)' | sed -E 's/^.*Z //' | sort -u | head -40 || true)"
+              body="$(printf 'The full suite failed on main at %s.\n\nRun: %s\n\nFailing tests (from the logs, trimmed):\n\n```\n%s\n```\n' "$SHA" "$RUN_URL" "${failed:-see the run}")"
+              if [ -n "$existing" ]; then
+                gh issue comment "$existing" --body "$body"
+              else
+                gh issue create --title "$title" --label "$label" --body "$body"
+              fi
+              ;;
+            *" cancelled "*|*" skipped "*)
+              echo "Run was cancelled or partly skipped: no change to the issue."
+              ;;
+            *)
+              if [ -n "$existing" ]; then
+                gh issue close "$existing" --comment "The full suite passed on main at $SHA: $RUN_URL"
+              fi
+              ;;
+          esac

@@ -3,8 +3,8 @@ name: CI
 # The quick checks: lint, types, the smoke subset of pytest, Vitest and Playwright, the web build and the container
 # check, all in parallel, then a deploy job that runs only on main when the repository variable DEPLOY is "true"
 # (docs/SETUP.md). The smoke subsets are listed in tests/smoke.txt, web/smoke-tests.json and e2e/smoke-tests.json.
-# Every test, on both browser profiles, is the separate "Full tests" workflow (full-tests.yml): run it by hand
-# before a big release. It never deploys.
+# Every test, on both browser profiles, is the separate "Full tests" workflow (full-tests.yml): it runs on every push
+# to main and by hand. It never deploys, and the deploy job below does not wait for it.
 on:
   push:
     branches: [main]
