@@ -183,7 +183,7 @@ test("a label turned into a non-group leaves the categories, but its rules are k
   // make finance a tag, not a group (Settings, Names)
   await openPage(page, "Settings");
   const names = page.getByRole("region", { name: "Labels that are not groups" });
-  await names.getByRole("button", { name: "Choose names" }).click();
+  await names.getByRole("button", { name: "Choose labels" }).click();
   await page.getByRole("menuitemcheckbox", { name: "finance", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(names.getByRole("button", { name: /^Show all/ })).toBeVisible();

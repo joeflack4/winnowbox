@@ -53,7 +53,7 @@ async def live_database(fresh_db: str, tmp_path: Path) -> psycopg.AsyncConnectio
 async def test_archive_and_delete_leave_the_order_and_the_rest_keeps_its_order(fresh_db: str, tmp_path: Path) -> None:
     conn = await live_database(fresh_db, tmp_path)
     try:
-        assert await migrate(conn) == ["0003_fixed_row_buttons.sql"]
+        assert (await migrate(conn))[0] == "0003_fixed_row_buttons.sql"  # later migrations follow it
         by = {a.key: a for a in await list_actions(conn, include_deleted=True)}
         assert by["archive"].deleted and by["trash"].deleted  # soft-deleted: nothing is removed
         assert not any(a.deleted for k, a in by.items() if k not in ("archive", "trash"))

@@ -88,7 +88,7 @@ test("checking one copy of an email checks the other, and it counts once", async
 
 test("a section collapses and expands from its header, and stays collapsed after a reload", async ({ page }) => {
   const header = page.getByRole("button", { name: /^finance 5 emails$/ });
-  const rows = section(page, "finance").getByRole("checkbox");
+  const rows = section(page, "finance").getByRole("checkbox", { name: /^Select / });
   await expect(header).toHaveAttribute("aria-expanded", "true");
   await expect(rows).toHaveCount(5);
 
@@ -99,17 +99,17 @@ test("a section collapses and expands from its header, and stays collapsed after
 
   await openInbox(page); // a new page load
   await expect(page.getByRole("button", { name: /^finance 5 emails$/ })).toHaveAttribute("aria-expanded", "false");
-  await expect(section(page, "finance").getByRole("checkbox")).toHaveCount(0);
+  await expect(section(page, "finance").getByRole("checkbox", { name: /^Select / })).toHaveCount(0);
 
   await page.getByRole("button", { name: /^finance 5 emails$/ }).click();
-  await expect(section(page, "finance").getByRole("checkbox")).toHaveCount(5);
+  await expect(section(page, "finance").getByRole("checkbox", { name: /^Select / })).toHaveCount(5);
 });
 
 test("collapsing one section leaves the others alone", async ({ page }) => {
   await page.getByRole("button", { name: /^news 2 emails$/ }).click();
-  await expect(section(page, "news").getByRole("checkbox")).toHaveCount(0);
-  await expect(section(page, "?news").getByRole("checkbox")).toHaveCount(3);
-  await expect(section(page, "Uncategorized").getByRole("checkbox")).toHaveCount(9);
+  await expect(section(page, "news").getByRole("checkbox", { name: /^Select / })).toHaveCount(0);
+  await expect(section(page, "?news").getByRole("checkbox", { name: /^Select / })).toHaveCount(3);
+  await expect(section(page, "Uncategorized").getByRole("checkbox", { name: /^Select / })).toHaveCount(9);
 });
 
 test("an email with no subject is shown as (no subject)", async ({ page }) => {

@@ -42,7 +42,7 @@ export function SectionView({ section, collapsed, onToggle, emptyText, selectabl
           checked={selected === selectable}
           indeterminate={selected > 0 && selected < selectable}
           onChange={() => onSelectAll(selected < selectable)}
-          className="ml-3"
+          className="ml-3 mr-1"
         />
       ) : null}
       <h2 id={headingId} className="m-0 min-w-0 flex-1">

@@ -24,14 +24,14 @@ test("Confirm is the first button in every AI section, and only there", async ({
 test("Confirm moves the email from ?news to news", async ({ page }) => {
   const ai = section(page, "?news");
   const base = section(page, "news");
-  await expect(ai.getByRole("checkbox")).toHaveCount(3);
-  await expect(base.getByRole("checkbox")).toHaveCount(2);
+  await expect(ai.getByRole("checkbox", { name: /^Select / })).toHaveCount(3);
+  await expect(base.getByRole("checkbox", { name: /^Select / })).toHaveCount(2);
   await rowButton(row(ai, BRIEFING), "Confirm classification").click();
   await expect(toasts(page)).toContainText("Confirmed");
   await expect(row(ai, BRIEFING)).toHaveCount(0);
-  await expect(ai.getByRole("checkbox")).toHaveCount(2);
+  await expect(ai.getByRole("checkbox", { name: /^Select / })).toHaveCount(2);
   await expect(row(base, BRIEFING)).toBeVisible();
-  await expect(base.getByRole("checkbox")).toHaveCount(3);
+  await expect(base.getByRole("checkbox", { name: /^Select / })).toHaveCount(3);
   // the row now has the base section's buttons: no Confirm any more
   expect(await buttonNames(row(base, BRIEFING))).not.toContain("Confirm classification");
   // and Gmail agrees: a fresh read of the inbox shows the same
