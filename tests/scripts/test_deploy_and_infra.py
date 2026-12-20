@@ -244,7 +244,8 @@ def test_full_tests_workflow_never_deploys() -> None:
     raw = (ROOT / ".github" / "workflows" / "full-tests.yml").read_text()
     full = yaml.safe_load(raw)
     triggers = full.get("on", full.get(True))
-    assert set(triggers) == {"workflow_dispatch", "schedule"}  # never a push or a pull request
+    assert set(triggers) == {"workflow_dispatch", "push"}  # never a pull request
+    assert triggers["push"] == {"branches": ["main"]}  # pushes to main only
     assert "deploy" not in full["jobs"]
     assert "secrets." not in raw and "id-token" not in raw
     assert "scripts/deploy.sh" not in raw

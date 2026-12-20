@@ -41,7 +41,7 @@ test("the order stays after a reload", async ({ page }) => {
 test("a label that is a name on the non-group list is a tag, not a section", async ({ page }) => {
   // names are picked from the labels that exist: there is no free-text box
   await expect(prefixes(page).getByRole("textbox", { name: "New name" })).toHaveCount(0);
-  await prefixes(page).getByRole("button", { name: "Choose names" }).click();
+  await prefixes(page).getByRole("button", { name: "Choose labels" }).click();
   await page.getByRole("menuitemcheckbox", { name: "finance", exact: true }).click();
   await page.keyboard.press("Escape");
   // only the first five chosen names show, until Show all

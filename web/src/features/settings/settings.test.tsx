@@ -138,7 +138,7 @@ describe("labels that are not groups", () => {
     renderWithApp(<SettingsPage />);
     await screen.findByRole("list", { name: "Prefixes" });
     expect(screen.queryByLabelText("New name")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Choose names" }));
+    await user.click(screen.getByRole("button", { name: "Choose labels" }));
     const options = await screen.findAllByRole("menuitemcheckbox");
     expect(options.length).toBeGreaterThan(0);
     await user.click(options[0]!);

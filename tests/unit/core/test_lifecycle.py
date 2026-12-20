@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from app.core.config import ConfigError
 from app.core.errors import ApiError
 from app.core.lifecycle import purge_expired
+from app.core.migrate import MIGRATIONS_DIR
 from app.main import create_app
 
 from .conftest import Conn
@@ -66,7 +67,9 @@ def test_startup_migrates_seeds_and_sets_state(fresh_db: str, monkeypatch: pytes
 
     with psycopg.connect(fresh_db) as c:
         assert c.execute("select count(*) from actions").fetchone() == (10,)  # Archive and Delete are fixed buttons
-        assert c.execute("select count(*) from schema_migrations").fetchone() == (3,)
+        assert c.execute("select count(*) from schema_migrations").fetchone() == (
+            len(list(MIGRATIONS_DIR.glob("*.sql"))),
+        )
 
 
 def test_a_second_start_changes_nothing(fresh_db: str, monkeypatch: pytest.MonkeyPatch, web_dist: Path) -> None:

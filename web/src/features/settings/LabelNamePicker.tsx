@@ -78,7 +78,7 @@ export function LabelNamePicker({ values, save }: LabelNamePickerProps) {
       <div>
         <Menu>
           <MenuTrigger asChild>
-            <Button loading={labels.isPending} disabled={saving} aria-label="Choose names">
+            <Button loading={labels.isPending} disabled={saving}>
               Choose labels
               <ChevronDown aria-hidden className="size-4" />
             </Button>

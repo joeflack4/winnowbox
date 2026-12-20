@@ -65,7 +65,7 @@ test.describe("in the inbox (the bulk bar's Label menu)", () => {
     await expect(row(section(page, "news"), ROUNDUP)).toHaveCount(0);
     await expect(row(section(page, "Uncategorized"), ROUNDUP)).toBeVisible();
     // the news section still has its other email
-    await expect(section(page, "news").getByRole("checkbox")).toHaveCount(1);
+    await expect(section(page, "news").getByRole("checkbox", { name: /^Select / })).toHaveCount(1);
   });
 
   test("removing one of two labels keeps the email in the other section", async ({ page }) => {

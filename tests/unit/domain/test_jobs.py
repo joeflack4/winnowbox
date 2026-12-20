@@ -8,6 +8,7 @@ import pytest
 
 from app.domain.jobs import clean_job_names, newest_known_postings, parse_job_postings_reply, validate_job_request
 from app.domain.models import JobArgs, Posting
+from app.runner.base import MAX_POSTINGS
 from tests.unit.domain.factories import message, thread
 
 ONE = [Posting(1, "Engineer", "https://example.com/1", "Acme")]
@@ -247,10 +248,10 @@ def test_skill_format_counts_only_in_an_owner_message() -> None:
     ]
 
 
-def test_parse_is_capped_at_50_postings() -> None:
-    rows = "\n".join(f"{i}. T{i} | C | https://example.com/{i}" for i in range(1, 80))
+def test_parse_is_capped_at_max_postings() -> None:
+    rows = "\n".join(f"{i}. T{i} | C | https://example.com/{i}" for i in range(1, MAX_POSTINGS + 30))
     result = parse_job_postings_reply("Job postings:\n" + rows)
-    assert result is not None and len(result) == 50 and result[-1].number == 50
+    assert result is not None and len(result) == MAX_POSTINGS and result[-1].number == MAX_POSTINGS
 
 
 def test_newest_known_postings_uses_the_newest_owner_reply() -> None:
