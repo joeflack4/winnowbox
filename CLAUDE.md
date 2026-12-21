@@ -18,6 +18,9 @@ Tests protect the owner's real mail, so they matter. But Winnowbox has one user,
 - Pushing to `main` deploys the live app after the checks pass. The live app shows real email: never record, screenshot or test against it. Use the local demo mode for that.
 - The repo is public: no personal addresses, project IDs, the live app's address or secrets in code, docs, commits or test data.
 
+## Content (videos, posts, downloads)
+Content about Winnowbox belongs in the private `joeflack4/content` repo, under `content/winnowbox/`, not here. That covers video source, recordings and renders, scripts and drafts; ideas are issues there. This repo keeps only the small media its README and pull requests show.
+
 ## Pull requests with visual changes
 A PR that changes what the owner sees must include demo videos.
 - Record one short Playwright video per change, in demo mode with demo data only (never the live app).
