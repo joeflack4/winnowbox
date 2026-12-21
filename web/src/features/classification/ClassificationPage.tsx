@@ -1,5 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type SyntheticEvent } from "react";
+import { flushSync } from "react-dom";
+import { ChevronRight } from "lucide-react";
 import { isRunnerReady, useClassification, useLabels, useSettings, useStatus } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
 import { useCreateLabel } from "@/api/mutations";
@@ -58,6 +60,9 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
   const hiddenId = useId();
   const [draft, setDraft] = useState<RulesDraft>(() => draftFrom(data));
   const [tried, setTried] = useState(false);
+  // One category open at a time, so the list stays easy to scan. Every editor stays mounted, only hidden.
+  const [openName, setOpenName] = useState<string | null>(null);
+  const toggle = (name: string) => setOpenName((current) => (current === name ? null : name));
   const save = useSaveClassification();
   const { toast } = useToast();
   const generalId = useId();
@@ -115,14 +120,23 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
           names={names}
           undescribed={activeNames.filter((name) => !(draft.categories[name]?.description ?? "").trim())}
           existing={allLabelNames}
+          onJump={(name) => {
+            // The box must be shown before it can take focus.
+            flushSync(() => setOpenName(name));
+            const box = document.getElementById(descriptionId(names.indexOf(name)));
+            box?.scrollIntoView({ block: "center" });
+            box?.focus();
+          }}
         />
         {activeNames.length > 0 ? (
-          <ul aria-label="Categories" className="mt-3 space-y-3">
+          <ul aria-label="Categories" className="mt-3 space-y-2">
             {activeNames.map((name) => (
               <CategoryEditor
                 key={name}
                 name={name}
                 descriptionId={descriptionId(names.indexOf(name))}
+                open={openName === name}
+                onToggle={() => toggle(name)}
                 value={draft.categories[name] ?? EMPTY_CATEGORY}
                 onChange={(patch) => setCategory(name, patch)}
               />
@@ -145,12 +159,14 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
               </button>
             </p>
             {showHidden ? (
-              <ul id={hiddenId} aria-label="Hidden categories" className="mt-3 space-y-3">
+              <ul id={hiddenId} aria-label="Hidden categories" className="mt-3 space-y-2">
                 {hiddenNames.map((name) => (
                   <CategoryEditor
                     key={name}
                     name={name}
                     descriptionId={descriptionId(names.indexOf(name))}
+                    open={openName === name}
+                    onToggle={() => toggle(name)}
                     value={draft.categories[name] ?? EMPTY_CATEGORY}
                     onChange={(patch) => setCategory(name, patch)}
                   />
@@ -209,13 +225,40 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
   );
 }
 
-function CategoryEditor({ name, descriptionId: textId, value, onChange }: { name: string; descriptionId: string; value: CategoryDraft; onChange: (patch: Partial<CategoryDraft>) => void }) {
+interface CategoryEditorProps {
+  name: string;
+  descriptionId: string;
+  value: CategoryDraft;
+  open: boolean;
+  onToggle: () => void;
+  onChange: (patch: Partial<CategoryDraft>) => void;
+}
+
+/** One row of the accordion: a button with the label and a summary, and the label's fields under it when open. */
+function CategoryEditor({ name, descriptionId: textId, value, open, onToggle, onChange }: CategoryEditorProps) {
   const base = useId();
   return (
-    <li>
-      <fieldset className="rounded-xl border border-border bg-surface-2 p-3">
-        <legend className="px-1 font-mono text-sm text-text">{name}</legend>
-        <div className="space-y-2.5">
+    <li className="rounded-xl border border-border bg-surface-2">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={`${base}-panel`}
+          onClick={onToggle}
+          className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left hover:bg-surface"
+        >
+          <ChevronRight aria-hidden className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`} />
+          <span className="max-w-[55%] shrink-0 truncate font-mono text-sm text-text">
+            {name}
+          </span>{" "}
+          <span className="min-w-0 flex-1 truncate text-right text-xs text-muted">
+            {summaryOf(value)}
+          </span>
+        </button>
+      </h3>
+      <div id={`${base}-panel`} hidden={!open} className="px-3 pb-3">
+        <fieldset className="space-y-2.5">
+          <legend className="sr-only">{name}</legend>
           <div>
             <label htmlFor={textId} className="mb-1 block text-xs font-medium text-muted">
               Description
@@ -234,10 +277,18 @@ function CategoryEditor({ name, descriptionId: textId, value, onChange }: { name
             </label>
             <Textarea id={`${base}-e`} value={value.examples} onChange={(event) => onChange({ examples: event.target.value })} className="min-h-16" />
           </div>
-        </div>
-      </fieldset>
+        </fieldset>
+      </div>
     </li>
   );
+}
+
+/** What a closed row says: the start of the description, then how many keywords and examples there are. */
+function summaryOf(value: CategoryDraft): string {
+  const [entry] = toInput({ general: "", archiveDone: false, allowNewLabels: false, categories: { x: value } }, ["x"]).categories;
+  if (!entry) return "No details yet";
+  const count = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : "");
+  return [entry.description || "No description", count(entry.keywords.length, "keyword"), count(entry.examples.length, "example")].filter(Boolean).join(" · ");
 }
 
 function Preview({ text, dirty }: { text: string; dirty: boolean }) {
@@ -353,7 +404,7 @@ const descriptionId = (index: number) => `category-${index}-description`;
  * Help above the categories: what to do about labels that have no description yet (each with an "Add details"
  * button that jumps to its box), and a way to create a label without leaving the page.
  */
-function LabelHelp({ names, undescribed, existing }: { names: string[]; undescribed: string[]; existing: string[] }) {
+function LabelHelp({ names, undescribed, existing, onJump }: { names: string[]; undescribed: string[]; existing: string[]; onJump: (name: string) => void }) {
   const settings = useSettings();
   const aiPrefix = settings.data?.ai_prefix ?? "?";
   const create = useCreateLabel();
@@ -378,12 +429,6 @@ function LabelHelp({ names, undescribed, existing }: { names: string[]; undescri
     }
   };
 
-  const jump = (name: string) => {
-    const box = document.getElementById(descriptionId(names.indexOf(name)));
-    box?.scrollIntoView({ block: "center" });
-    box?.focus();
-  };
-
   return (
     <div className="space-y-3">
       {names.length === 0 ? (
@@ -400,7 +445,7 @@ function LabelHelp({ names, undescribed, existing }: { names: string[]; undescri
             {undescribed.map((name) => (
               <li key={name} className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
-                <Button size="sm" variant="ghost" aria-label={`Add details for ${name}`} onClick={() => jump(name)}>
+                <Button size="sm" variant="ghost" aria-label={`Add details for ${name}`} onClick={() => onJump(name)}>
                   Add details
                 </Button>
               </li>

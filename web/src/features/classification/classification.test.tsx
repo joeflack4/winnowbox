@@ -35,6 +35,16 @@ async function ready() {
   await screen.findByRole("list", { name: "Categories" });
 }
 
+// A row's name is its label, then its summary.
+const rowName = (name: string) => new RegExp(`^${name}(\\s|$)`);
+const row = (name: string) => screen.getByRole("button", { name: rowName(name) });
+
+/** Opens a category's row (if it is closed) and returns its fields. */
+async function openCategory(user: ReturnType<typeof userEvent.setup>, name: string) {
+  if (row(name).getAttribute("aria-expanded") !== "true") await user.click(row(name));
+  return screen.getByRole("group", { name });
+}
+
 describe("rules.ts", () => {
   it("round-trips categories and leaves empty ones out", () => {
     const draft = draftFrom(mocks.classification);
@@ -55,15 +65,35 @@ describe("the form", () => {
     renderWithApp(<ClassificationPage />);
     await ready();
     expect(screen.getByRole("textbox", { name: "General instructions" })).toHaveValue("Be strict.");
+    const user = userEvent.setup();
     const categories = screen.getByRole("list", { name: "Categories" });
-    expect(within(categories).getAllByRole("group").map((group) => group.querySelector("legend")?.textContent)).toEqual(["news", "job-hunt"]);
-    const news = within(categories).getByRole("group", { name: "news" });
+    expect(within(categories).getAllByRole("button").map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(within(categories).queryByRole("group")).toBeNull();
+    const news = await openCategory(user, "news");
     expect(within(news).getByLabelText("Description")).toHaveValue("Newsletters and digests");
     expect(within(news).getByLabelText("Keywords (separate with commas)")).toHaveValue("digest, weekly");
     expect(within(news).getByLabelText("Examples (one per line)")).toHaveValue("Weekly digest: tooling");
-    expect(within(categories).getByRole("group", { name: "job-hunt" }).querySelector("textarea")).toHaveValue("");
+    expect((await openCategory(user, "job-hunt")).querySelector("textarea")).toHaveValue("");
     expect(screen.getByRole("switch", { name: "Archive when the latest message is only ‘done’." })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Allow the classifier to suggest a label that does not exist yet." })).not.toBeChecked();
+  });
+
+  it("opens one category at a time, closes it on a second press, and keeps what was typed", async () => {
+    const user = userEvent.setup();
+    renderWithApp(<ClassificationPage />);
+    await ready();
+    row("news").focus();
+    await user.keyboard("{Enter}");
+    expect(row("news")).toHaveAttribute("aria-expanded", "true");
+    const description = within(screen.getByRole("group", { name: "news" })).getByLabelText("Description");
+    await user.type(description, " and more");
+    await user.click(row("job-hunt"));
+    expect(row("news")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("group", { name: "news" })).toBeNull();
+    expect(row("news")).toHaveTextContent("Newsletters and digests and more · 2 keywords · 1 example");
+    await user.click(row("job-hunt"));
+    expect(row("job-hunt")).toHaveAttribute("aria-expanded", "false");
+    expect(within(await openCategory(user, "news")).getByLabelText("Description")).toHaveValue("Newsletters and digests and more");
   });
 
   it("shows the server's preview, read only, and says it is the saved rules", async () => {
@@ -90,7 +120,7 @@ describe("the form", () => {
     await ready();
     expect(screen.getByRole("button", { name: "Save rules" })).toBeDisabled();
     await user.type(screen.getByRole("textbox", { name: "General instructions" }), " Archive receipts.");
-    const job = screen.getByRole("group", { name: "job-hunt" });
+    const job = await openCategory(user, "job-hunt");
     await user.type(within(job).getByLabelText("Description"), "Recruiters and postings");
     await user.type(within(job).getByLabelText("Keywords (separate with commas)"), "role, offer");
     await user.type(within(job).getByLabelText("Examples (one per line)"), "Senior engineer{Enter}Staff role");
@@ -136,7 +166,7 @@ describe("the form", () => {
     const user = userEvent.setup();
     renderWithApp(<ClassificationPage />);
     await ready();
-    const news = screen.getByRole("group", { name: "news" });
+    const news = await openCategory(user, "news");
     const keywords = within(news).getByLabelText("Keywords (separate with commas)");
     await user.clear(keywords);
     await user.click(keywords);
@@ -162,7 +192,7 @@ describe("the form", () => {
     renderWithApp(<ClassificationPage />);
     await ready();
     expect(screen.getByText(/Couldn’t load your labels, so only categories you already saved are shown/)).toBeInTheDocument();
-    expect(screen.getAllByRole("group").map((group) => group.querySelector("legend")?.textContent)).toEqual(["news", "old-label"]);
+    expect(within(screen.getByRole("list", { name: "Categories" })).getByRole("button", { name: rowName("old-label") })).toBeInTheDocument();
   });
 });
 
