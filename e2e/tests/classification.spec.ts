@@ -5,7 +5,15 @@ type Page = import("@playwright/test").Page;
 
 const save = (page: Page) => page.getByRole("button", { name: "Save rules" });
 const discard = (page: Page) => page.getByRole("button", { name: "Discard changes" });
+// A row's name is its label, then its summary.
+const rowName = (name: string) => new RegExp(`^${name}(\\s|$)`);
+const row = (page: Page, name: string) => page.getByRole("button", { name: rowName(name) });
 const category = (page: Page, name: string) => page.getByRole("group", { name });
+/** Opens a category's row if it is closed, and returns its fields. */
+async function openCategory(page: Page, name: string) {
+  if ((await row(page, name).getAttribute("aria-expanded")) !== "true") await row(page, name).click();
+  return category(page, name);
+}
 const preview = (page: Page) => page.getByRole("region", { name: "Preview" });
 const skill = (page: Page) => page.getByRole("region", { name: "Account skill" });
 
@@ -30,13 +38,26 @@ test("a fresh page shows version 1, nothing to save, and a preview with no categ
 });
 
 test("every base label has a category to describe; AI labels and tags do not", async ({ page }) => {
-  const groups = page.getByRole("list", { name: "Categories" }).getByRole("group");
-  await expect(groups).toHaveText([/Family/, /finance/, /job-hunt/, /news/, /old-projects/, /projects\/alpha/, /receipts/, /travel/]);
+  const rows = page.getByRole("list", { name: "Categories" }).getByRole("button");
+  await expect(rows).toHaveText([/Family/, /finance/, /job-hunt/, /news/, /old-projects/, /projects\/alpha/, /receipts/, /travel/]);
+});
+
+test("categories start closed; a press opens one, closes the others, and keeps what was typed", async ({ page }) => {
+  await expect(row(page, "news")).toHaveAttribute("aria-expanded", "false");
+  await expect(category(page, "news")).toHaveCount(0);
+  await row(page, "news").press("Enter");
+  await category(page, "news").getByRole("textbox", { name: "Description" }).fill("Kept while closed.");
+  await row(page, "travel").click();
+  await expect(row(page, "news")).toHaveAttribute("aria-expanded", "false");
+  await expect(category(page, "news")).toBeHidden();
+  await row(page, "travel").click();
+  await expect(category(page, "travel")).toBeHidden();
+  await expect((await openCategory(page, "news")).getByRole("textbox", { name: "Description" })).toHaveValue("Kept while closed.");
 });
 
 test("edit the rules and save: the version rises and the preview shows what will be sent", async ({ page }) => {
   await page.getByRole("textbox", { name: "General instructions" }).fill("Newsletters are never urgent.");
-  await category(page, "news").getByRole("textbox", { name: "Description" }).fill("Digests and headlines I read later.");
+  await (await openCategory(page, "news")).getByRole("textbox", { name: "Description" }).fill("Digests and headlines I read later.");
   await category(page, "news").getByRole("textbox", { name: /^Keywords/ }).fill("digest, headlines , roundup");
   await category(page, "news").getByRole("textbox", { name: /^Examples/ }).fill("Weekly roundup\nMorning briefing");
   await expect(page.getByRole("status").filter({ hasText: "You have unsaved changes." })).toBeVisible();
@@ -56,6 +77,7 @@ test("edit the rules and save: the version rises and the preview shows what will
 
   // saved on the server, not just on the page
   await page.reload();
+  await openCategory(page, "news");
   await expect(category(page, "news").getByRole("textbox", { name: "Description" })).toHaveValue("Digests and headlines I read later.");
   await expect(category(page, "news").getByRole("textbox", { name: /^Keywords/ })).toHaveValue("digest, headlines, roundup");
   await expect(page.getByRole("status").filter({ hasText: "Saved. Version 2." })).toBeVisible();
@@ -146,7 +168,7 @@ test("Send to Claude waits for saved changes, then starts a run that finishes", 
 });
 
 test("too much text is refused before saving", async ({ page }) => {
-  await category(page, "news").getByRole("textbox", { name: /^Keywords/ }).fill(Array.from({ length: 51 }, (_, i) => `k${i}`).join(", "));
+  await (await openCategory(page, "news")).getByRole("textbox", { name: /^Keywords/ }).fill(Array.from({ length: 51 }, (_, i) => `k${i}`).join(", "));
   await save(page).click();
   await expect(page.getByRole("alert")).toContainText("news: use 50 keywords or fewer.");
   await expect(page.getByRole("status").filter({ hasText: "You have unsaved changes." })).toBeVisible();
@@ -167,7 +189,7 @@ test("a label can be made on this page; it is then offered to Claude", async ({ 
   await page.getByRole("textbox", { name: "New label name" }).fill("taxes");
   await page.getByRole("button", { name: "Create label" }).click();
   await expect(toasts(page)).toContainText("Created label taxes");
-  await expect(category(page, "taxes")).toBeVisible();
+  await expect(row(page, "taxes")).toBeVisible();
   await expect(preview(page)).toContainText("- taxes");
   // a name that is already taken is refused before the server is asked
   await page.getByRole("textbox", { name: "New label name" }).fill("News");
@@ -176,7 +198,7 @@ test("a label can be made on this page; it is then offered to Claude", async ({ 
 });
 
 test("a label turned into a non-group leaves the categories, but its rules are kept in the hidden list and stay editable", async ({ page }) => {
-  await category(page, "finance").getByRole("textbox", { name: "Description" }).fill("Bills and statements.");
+  await (await openCategory(page, "finance")).getByRole("textbox", { name: "Description" }).fill("Bills and statements.");
   await save(page).click();
   await expect(toasts(page)).toContainText("Rules saved as version 2");
 
@@ -189,10 +211,11 @@ test("a label turned into a non-group leaves the categories, but its rules are k
   await expect(names.getByRole("button", { name: /^Show all/ })).toBeVisible();
 
   await openPage(page, "Classification");
-  await expect(page.getByRole("list", { name: "Categories" }).getByRole("group", { name: "finance" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Categories" }).getByRole("button", { name: rowName("finance") })).toHaveCount(0);
   const hidden = page.getByRole("region", { name: "Hidden groups" });
   await expect(hidden).toContainText("not active for classification");
   await hidden.getByRole("button", { name: "Click to see the full list" }).click();
+  await hidden.getByRole("button", { name: rowName("finance") }).click();
   const box = hidden.getByRole("group", { name: "finance" }).getByRole("textbox", { name: "Description" });
   await expect(box).toHaveValue("Bills and statements.");
   await box.fill("Bills, statements and tax papers.");
