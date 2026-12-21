@@ -7,10 +7,10 @@
 <p align="center"><strong>Claude sorts your inbox. You have the last word.</strong></p>
 
 <p align="center">
-  <a href="docs/media/winnowbox-demo.mp4"><img src="docs/media/hero.webp" alt="Classify all is clicked in the Winnowbox inbox. Emails with no label move to purple groups marked as AI suggestions, and one click confirms a suggestion." width="880"></a>
+  <a href="docs/media/winnowbox-demo.mp4"><img src="docs/media/winnowbox-demo.gif" alt="Classify all is clicked in the Winnowbox inbox, and emails move to purple groups marked as AI suggestions, ready to confirm." width="880"></a>
 </p>
 
-<p align="center"><a href="docs/media/winnowbox-demo.mp4">Watch the 45-second demo</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-it-stays-safe">Safety</a> · <a href="#where-it-stands">Status</a> · <a href="#set-up-your-own">Set up your own</a></p>
+<p align="center"><a href="docs/media/winnowbox-demo.mp4">Watch the 90-second walkthrough</a> · <a href="#what-you-can-do">What you can do</a> · <a href="#how-it-stays-safe">Safety</a> · <a href="#where-it-stands">Status</a> · <a href="#set-up-your-own">Set up your own</a></p>
 
 Winnowbox is a web app for your Gmail inbox. It shows your mail in groups, one for each label, and puts buttons on every email. Some buttons do the usual things, like reply and archive. Others run your own [Claude skills](https://support.claude.com/en/articles/12512176-what-are-skills).
 
