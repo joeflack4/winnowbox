@@ -54,6 +54,8 @@ export function SortableList<T extends { id: string }>({
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const focusKey = useRef<string | null>(null);
+  const wanted = useRef<string[] | null>(null);
+  const saving = useRef(false);
   const busy = pending !== null;
 
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
@@ -81,18 +83,27 @@ export function SortableList<T extends { id: string }>({
   };
   const place = (ids: readonly string[], id: string | number) => `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`;
 
+  // A move made while an earlier one is still saving is kept: the newest order is saved next.
   const commit = async (next: string[], moved: string) => {
-    if (busy) return;
     setError(null);
     setPending(next);
+    wanted.current = next;
     setStatus(`${nameOf(moved)} moved to ${place(next, moved)}. Saving.`);
+    if (saving.current) return;
+    saving.current = true;
     try {
-      await save(next);
-      setStatus(`${nameOf(moved)} is now at ${place(next, moved)}. Order saved.`);
+      let saved: string[] | null = null;
+      while (wanted.current && wanted.current !== saved) {
+        saved = wanted.current;
+        await save(saved);
+      }
+      setStatus(`${nameOf(moved)} is now at ${place(saved ?? next, moved)}. Order saved.`);
     } catch (caught) {
       setError(`${errorMessage(caught)} The previous order is back.`);
       setStatus("Couldn't save the order. The previous order is back.");
     } finally {
+      wanted.current = null;
+      saving.current = false;
       setPending(null);
     }
   };
