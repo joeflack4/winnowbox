@@ -69,8 +69,20 @@ def test_secrets_are_references_and_modes_are_plain_settings(fakes: Fakes) -> No
         "RUNNER_MODE": "routine",
         "RUNNER_DELIVERY": "connector",
         "PUBLIC_BASE_URL": URL,
+        "SIGNUPS_OPEN": "0",
+        "LLM_MODE": "off",
     }
     assert "TEST_HOOKS" not in " ".join(args)
+
+
+def test_the_hugging_face_secret_is_named_only_when_it_is_used(fakes: Fakes) -> None:
+    assert deploy(fakes, SIGNUPS_OPEN="1", LLM_MODE="huggingface", LLM_MODEL="org/model:provider").returncode == 0
+    args = deploy_args(fakes)
+    assert "WINNOWBOX_HF=winnowbox-hf:latest" in value_of(args, "--set-secrets")
+    env = value_of(args, "--set-env-vars").split(",")
+    assert {"SIGNUPS_OPEN=1", "LLM_MODE=huggingface", "LLM_MODEL=org/model:provider"} <= set(env)
+    for bad in ({"SIGNUPS_OPEN": "yes"}, {"LLM_MODE": "fake"}, {"LLM_MODEL": "a,TEST_HOOKS=1"}):
+        assert deploy(fakes, **bad).returncode == 2
 
 
 def test_defaults_are_demo_and_blank_variables_count_as_unset(fakes: Fakes) -> None:
@@ -281,7 +293,7 @@ def test_the_project_number_is_masked_before_anything_that_could_print_it() -> N
     assert "uses" not in first
 
 
-def test_deploy_job_passes_the_six_secrets_and_three_variables_only() -> None:
+def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> None:
     job = WORKFLOW["jobs"]["deploy"]
     used = set(re.findall(r"secrets\.(\w+)", yaml.safe_dump(job)))
     assert used == {
@@ -297,6 +309,9 @@ def test_deploy_job_passes_the_six_secrets_and_three_variables_only() -> None:
         "GMAIL_MODE",
         "RUNNER_MODE",
         "RUNNER_DELIVERY",
+        "SIGNUPS_OPEN",
+        "LLM_MODE",
+        "LLM_MODEL",
     }
 
 

@@ -150,7 +150,15 @@ def parse_job_postings_reply(text: str) -> list[Posting] | None:
     return postings or None
 
 
+#: Longer lines aren't postings. With the spaces made single, it also bounds the work of the patterns above, which
+#: grows much faster than the line (a line of spaces once took minutes).
+MAX_ROW_CHARS = 3000
+
+
 def _parse_row(line: str) -> Posting | None:
+    line = " ".join(line[: MAX_ROW_CHARS * 4].split())
+    if len(line) > MAX_ROW_CHARS:
+        return None
     return _parse_app_row(line) or _parse_skill_row(line)
 
 

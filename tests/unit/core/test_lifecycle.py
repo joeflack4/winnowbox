@@ -10,12 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import ConfigError
+from app.core.db import OWNER_ID
 from app.core.errors import ApiError
 from app.core.lifecycle import purge_expired
 from app.core.migrate import MIGRATIONS_DIR
 from app.main import create_app
-
-from .conftest import Conn
+from tests.pgfixtures import system_connect
 
 T0 = datetime(2031, 5, 5, 12, 0, tzinfo=UTC)
 
@@ -120,7 +120,9 @@ def test_real_gmail_without_secret_starts_not_connected(
         assert client.app.state.config.gmail_secrets is None  # type: ignore[attr-defined]
 
 
-async def test_purge_expired(conn: Conn) -> None:
+async def test_purge_expired(dsn: str) -> None:
+    conn = await system_connect(dsn)  # it cleans up for everybody
+    await conn.execute("select set_config('app.user_id', %s, false)", (str(OWNER_ID),))
     await conn.execute(
         "insert into idempotency_keys (key, route, request_hash, status, created_at) values (gen_random_uuid(), 'r', 'h', 'done', %s)",
         (T0 - timedelta(hours=60),),
@@ -146,3 +148,4 @@ async def test_purge_expired(conn: Conn) -> None:
         "select (select count(*) from idempotency_keys) as k, (select count(*) from login_failures) as f"
     )
     assert await cur.fetchone() == {"k": 0, "f": 1}
+    await conn.close()

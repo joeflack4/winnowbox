@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute
 
 from app.core.auth import require_agent, require_session
 from app.core.csrf import require_csrf, require_origin
-from tests.conftest import AGENT_TOKEN, ORIGIN, PASSWORD, Wb, WbFactory
+from tests.conftest import AGENT_TOKEN, ORIGIN, OWNER_EMAIL, PASSWORD, Wb, WbFactory
 
 DUMMY = "00000000-0000-0000-0000-000000000000"
 SAMPLE_ACTION = {
@@ -28,6 +28,8 @@ SAMPLE_ACTION = {
 #: A valid body for every state-changing session route (by operationId). A new route must be added here.
 BODIES: dict[str, Any] = {
     "logout": None,
+    "changePassword": {"current_password": "not this one", "new_password": "something new"},
+    "updateAccount": {"features": ["inbox"]},
     "syncInbox": {},
     "changeThreadLabels": {"thread_ids": ["t01"], "add": [], "remove": []},
     "moveThreads": {"thread_ids": ["t01"], "label_id": "Label_1"},
@@ -52,7 +54,7 @@ BODIES: dict[str, Any] = {
     "sendClassificationToClaude": None,
     "markClassificationSynced": None,
 }
-NO_KEY = {"logout"}
+NO_KEY = {"logout", "changePassword"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -94,7 +96,7 @@ def calls(dependant: Dependant) -> set[Any]:
 def kind(route: Found) -> str:
     if route.path in ("/api/health",):
         return "health"
-    if route.path == "/api/login":
+    if route.path in ("/api/login", "/api/signup", "/api/public-config"):
         return "login"
     if route.path.startswith("/api/agent/"):
         return "agent"
@@ -125,7 +127,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert require_origin in used and require_session not in used
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 45
+    assert seen == 49
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -138,7 +140,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 36
+    assert checked == 38
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -169,7 +171,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 24
+    assert checked == 26
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:
@@ -196,11 +198,13 @@ async def test_test_hooks_exist_only_when_enabled(wb: Wb) -> None:
 async def test_login_success_failure_and_lockout(make_wb: WbFactory) -> None:
     wb = await make_wb(login=False)
     h = {"Origin": ORIGIN}
-    r = await wb.client.post("/api/login", json={"password": "nope"}, headers=h)
+    r = await wb.client.post("/api/login", json={"email": OWNER_EMAIL, "password": "nope"}, headers=h)
     assert (r.status_code, r.json()["error"]["code"]) == (401, "invalid_credentials")
-    r = await wb.client.post("/api/login", json={"password": PASSWORD}, headers={"Origin": "https://evil.example.com"})
+    r = await wb.client.post(
+        "/api/login", json={"email": OWNER_EMAIL, "password": PASSWORD}, headers={"Origin": "https://evil.example.com"}
+    )
     assert (r.status_code, r.json()["error"]["code"]) == (403, "origin_not_allowed")
-    r = await wb.client.post("/api/login", json={"password": PASSWORD}, headers=h)
+    r = await wb.client.post("/api/login", json={"email": OWNER_EMAIL, "password": PASSWORD}, headers=h)
     assert r.status_code == 204
     assert "httponly" in r.headers["set-cookie"].lower() and "samesite=strict" in r.headers["set-cookie"].lower()
     assert (await wb.get("/api/session")).status_code == 200
@@ -214,9 +218,9 @@ async def test_login_locks_out_after_five_failures(make_wb: WbFactory) -> None:
     wb = await make_wb(login=False)
     h = {"Origin": ORIGIN, "X-Forwarded-For": "203.0.113.9"}
     for _ in range(5):
-        r = await wb.client.post("/api/login", json={"password": "bad"}, headers=h)
+        r = await wb.client.post("/api/login", json={"email": OWNER_EMAIL, "password": "bad"}, headers=h)
         assert r.status_code == 401
-    r = await wb.client.post("/api/login", json={"password": PASSWORD}, headers=h)
+    r = await wb.client.post("/api/login", json={"email": OWNER_EMAIL, "password": PASSWORD}, headers=h)
     assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
     assert int(r.headers["retry-after"]) > 0
 

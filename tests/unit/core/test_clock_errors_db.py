@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from app.core import clock
-from app.core.db import Database
+from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError, install_error_handlers
 
 from .conftest import Conn
@@ -110,25 +110,25 @@ def test_unhandled_error_is_logged_as_error_with_frames_but_no_message(caplog: p
 
 async def test_database_commits_on_success_and_rolls_back_on_error(dsn: str) -> None:
     db = Database(dsn)
-    async with db.connection() as c:
+    async with db.connection(OWNER_ID) as c:
         await c.execute("insert into settings (key, value) values ('t1', '1')")
     with pytest.raises(RuntimeError):
         await _insert_then_fail(db)
-    async with db.connection() as c:
+    async with db.connection(OWNER_ID) as c:
         cur = await c.execute("select key from settings where key in ('t1', 't2')")
         assert [r["key"] for r in await cur.fetchall()] == ["t1"]  # dict rows, prepared statements off
     assert "postgres" not in repr(db)
 
 
 async def _insert_then_fail(db: Database) -> None:
-    async with db.connection() as c:
+    async with db.connection(OWNER_ID) as c:
         await c.execute("insert into settings (key, value) values ('t2', '2')")
         raise RuntimeError("fail")
 
 
 async def test_database_bounds_open_connections(dsn: str) -> None:
     db = Database(dsn, max_connections=1)
-    async with db.connection() as first:
+    async with db.connection(OWNER_ID) as first:
         import asyncio
 
         waiter = asyncio.create_task(_one(db))
@@ -139,7 +139,7 @@ async def test_database_bounds_open_connections(dsn: str) -> None:
 
 
 async def _one(db: Database) -> int:
-    async with db.connection() as c:
+    async with db.connection(OWNER_ID) as c:
         cur = await c.execute("select 1 as x")
         row = await cur.fetchone()
         assert row is not None
@@ -154,10 +154,11 @@ async def test_conn_fixture_is_dict_rows(conn: Conn) -> None:
 async def test_get_conn_dependency_commits_on_success_and_rolls_back_on_api_error(dsn: str) -> None:
     from typing import Any
 
-    from fastapi import Depends
+    from fastapi import Depends, Request
     from fastapi.testclient import TestClient
     from psycopg import AsyncConnection
 
+    from app.core.auth import act_as_owner
     from app.core.db import get_conn
 
     app = make_app()
@@ -172,9 +173,15 @@ async def test_get_conn_dependency_commits_on_success_and_rolls_back_on_api_erro
         raise ApiError(422, "validation_error", "no")
 
     app.state.pool = Database(dsn)
+
+    @app.middleware("http")
+    async def owner(request: Request, call_next: Any) -> Any:
+        act_as_owner(request)
+        return await call_next(request)
+
     client = TestClient(app)
     assert client.post("/api/ok").status_code == 200
     assert client.post("/api/fail").status_code == 422
-    async with app.state.pool.connection() as c:
+    async with app.state.pool.connection(OWNER_ID) as c:
         cur = await c.execute("select key from settings where key like 'via-dep-%'")
         assert [r["key"] for r in await cur.fetchall()] == ["via-dep-ok"]

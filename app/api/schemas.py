@@ -44,6 +44,9 @@ RecipientStr = Annotated[str, StringConstraints(min_length=3, max_length=320)]
 ErrorCode = Literal[
     "unauthorized",
     "invalid_credentials",
+    "password_change_required",
+    "signups_closed",
+    "email_taken",
     "csrf_failed",
     "origin_not_allowed",
     "not_found",
@@ -65,6 +68,9 @@ ErrorCode = Literal[
     "runner_unavailable",
     "internal_error",
 ]
+Feature = Literal["inbox", "fresh_start"]
+FEATURES: tuple[Feature, ...] = ("inbox", "fresh_start")
+Mailbox = Literal["gmail", "sample", "not_connected"]
 GmailMode = Literal["demo", "real"]
 RunnerMode = Literal["demo", "disabled", "routine", "local"]
 GmailState = Literal["connected", "demo", "not_connected", "disconnected"]
@@ -128,7 +134,40 @@ class Health(Model):
 
 
 class LoginRequest(StrictModel):
+    email: Annotated[str, StringConstraints(min_length=1, max_length=254)]
     password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+NewPassword = Annotated[str, StringConstraints(min_length=10, max_length=200)]
+FeatureList = Annotated[list[Feature], Field(min_length=1, max_length=2)]
+
+
+class SignupRequest(StrictModel):
+    email: Annotated[str, StringConstraints(min_length=3, max_length=254)]
+    password: NewPassword
+    features: FeatureList
+
+
+class PasswordChange(StrictModel):
+    current_password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    new_password: NewPassword
+
+
+class AccountPatch(StrictModel):
+    features: FeatureList
+
+
+class AccountUser(Model):
+    email: str
+    is_owner: bool
+    features: list[Feature]
+    must_change_password: bool
+    mailbox: Mailbox
+
+
+class PublicConfig(Model):
+    signups_open: bool
+    google_sign_in: bool
 
 
 class SessionMode(Model):
@@ -140,6 +179,7 @@ class SessionInfo(Model):
     csrf_token: str
     mode: SessionMode
     app_version: str
+    user: AccountUser
 
 
 class GmailStatus(Model):

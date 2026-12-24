@@ -14,6 +14,7 @@ export function httpError(status: number, path: string): RegExp {
 }
 
 export const PASSWORD = process.env.E2E_PASSWORD ?? "";
+export const EMAIL = "owner@example.com";
 
 type GmailOp =
   | "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids"
@@ -119,7 +120,7 @@ export const test = base.extend<Fixtures>({
     void hooks; // resets the app before the browser signs in
     const origin = new URL(baseURL ?? "").origin;
     if (signedIn) {
-      const response = await context.request.post("/api/login", { data: { password: PASSWORD }, headers: { Origin: origin } });
+      const response = await context.request.post("/api/login", { data: { email: EMAIL, password: PASSWORD }, headers: { Origin: origin } });
       if (response.status() !== 204) throw new Error(`sign-in failed with ${response.status()}`);
     }
     await page.addInitScript(() => {

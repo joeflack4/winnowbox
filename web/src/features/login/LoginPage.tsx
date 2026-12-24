@@ -11,7 +11,7 @@ import { safeTarget } from "./safe-target";
 
 function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === "invalid_credentials") return "That password isn't right.";
+    if (error.code === "invalid_credentials") return "That email or password isn't right.";
     if (error.code === "rate_limited") {
       const minutes = error.retryAfter ? Math.max(1, Math.ceil(error.retryAfter / 60)) : null;
       return minutes ? `Too many tries. Wait about ${minutes} ${minutes === 1 ? "minute" : "minutes"} and try again.` : "Too many tries. Wait a little and try again.";
@@ -21,16 +21,18 @@ function messageFor(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
-/** The sign-in page: one password, no account name. */
+/** The sign-in page: email and password. */
 export function LoginPage() {
   const client = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const session = useSession();
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const emailId = useId();
   const inputId = useId();
   const errorId = useId();
 
@@ -41,11 +43,11 @@ export function LoginPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || password === "") return;
+    if (busy || email.trim() === "" || password === "") return;
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/api/login", { body: { password }, idempotent: false });
+      await request("POST", "/api/login", { body: { email: email.trim(), password }, idempotent: false });
       setPassword("");
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       await client.invalidateQueries({ queryKey: queryKeys.session });
@@ -70,6 +72,21 @@ export function LoginPage() {
         </div>
         <form onSubmit={(event) => void submit(event)} className="space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-pop">
           <div className="space-y-1.5">
+            <label htmlFor={emailId} className="text-sm font-medium text-text">
+              Email
+            </label>
+            <Input
+              id={emailId}
+              type="email"
+              autoComplete="username"
+              ref={inputRef}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
+            />
+          </div>
+          <div className="space-y-1.5">
             <label htmlFor={inputId} className="text-sm font-medium text-text">
               Password
             </label>
@@ -77,7 +94,6 @@ export function LoginPage() {
               id={inputId}
               type="password"
               autoComplete="current-password"
-              ref={inputRef}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               aria-invalid={error ? true : undefined}
@@ -89,7 +105,7 @@ export function LoginPage() {
               </p>
             ) : null}
           </div>
-          <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={password === ""}>
+          <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={email.trim() === "" || password === ""}>
             {busy ? null : <LockKeyhole aria-hidden className="size-4" />}
             Sign in
           </Button>

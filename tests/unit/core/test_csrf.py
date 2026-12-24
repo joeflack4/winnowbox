@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.auth import SessionData, _make_cookie_value, require_session
+from app.core.auth import SessionData, require_session
 from app.core.config import Config
 from app.core.csrf import require_csrf, require_origin
 from app.core.errors import install_error_handlers
 
-from .conftest import make_config
+from .conftest import make_config, put_session
 
 URL = "https://app.example.com"
 
@@ -40,10 +38,9 @@ def make_client(config: Config | None = None) -> tuple[TestClient, str]:
         return {"t": session.csrf_token}
 
     client = TestClient(app, base_url=config.origin)
-    key = (config.core.session_key or "").encode()
     client.cookies.set(
         "__Host-winnowbox_session" if config.secure_cookies else "winnowbox_session",
-        _make_cookie_value(key, datetime.now(UTC)),
+        put_session(app),
     )
     return client, client.get("/token").json()["t"]
 

@@ -440,7 +440,7 @@ async def test_the_snippet_is_never_stored(db: Conn, fake: FakeGmail) -> None:
     await refresh_threads(db, fake, [tid], mode="real", now=NOW)
     await write_through(db, await fake.get_thread(tid, full=False), mode="real", now=NOW)
     for table in ("threads_cache", "labels_cache", "sync_state"):
-        cur = await db.execute(f"select row_to_json(t)::text as j from {table} t")  # noqa: S608
+        cur = await db.execute(f"select row_to_json(t)::text as j from {table} t")
         dump = " ".join(r["j"] for r in await cur.fetchall())
         assert "UniqueSnippetWord" not in dump and "Organized hierarchy" not in dump
     cur = await db.execute("select column_name from information_schema.columns where table_name = 'threads_cache'")

@@ -13,8 +13,8 @@ info:
       validation answer is replaced, so every 422 has this shape too (`validation_error`).
     - Session routes need the cookie. State-changing session routes (POST, PUT, PATCH,
       DELETE) also need `X-CSRF-Token` and `Idempotency-Key`, and pass the `Origin` check.
-      Exceptions: `POST /api/login` (Origin check only), `POST /api/logout` (CSRF token and
-      Origin, no idempotency key). Agent routes use the bearer token. Test hooks need nothing.
+      Exceptions: `POST /api/login` and `POST /api/signup` (Origin check only), `POST /api/logout`
+      and `POST /api/account/password` (CSRF token and Origin, no idempotency key). Agent routes use the bearer token. Test hooks need nothing.
     - A repeat with the same `Idempotency-Key` and body returns the first answer (same status
       code, same body). Stored answers never contain message text.
     - No answer, stored or live, ever contains the text of a message except
@@ -52,8 +52,8 @@ paths:
     post:
       tags: [session]
       operationId: login
-      summary: Sign in with the one password.
-      description: Origin check only. Failed tries are counted per address and overall (5 per 15 minutes per address, 30 overall).
+      summary: Sign in with email and password.
+      description: Origin check only. Failed tries in 15 minutes are limited to 5 per address, and 10 per email from addresses that never signed in to it.
       security: []
       requestBody:
         required: true
@@ -81,6 +81,89 @@ paths:
         '204': {description: 'Signed out.'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/public-config:
+    get:
+      tags: [session]
+      operationId: getPublicConfig
+      summary: What the sign-in page needs to know. No session.
+      security: []
+      responses:
+        '200':
+          description: The public settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicConfig'}
+
+  /api/signup:
+    post:
+      tags: [session]
+      operationId: signup
+      summary: Make an account and sign in.
+      description: Origin check only. 403 `signups_closed`, 409 `email_taken`. At most 5 tries an hour per address and 100 a day overall.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SignupRequest'}
+      responses:
+        '204':
+          description: Signed up and signed in. Sets the session cookie, as sign-in does.
+          headers:
+            Set-Cookie: {schema: {type: string}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/account:
+    patch:
+      tags: [session]
+      operationId: updateAccount
+      summary: Choose which parts of the app to use.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountPatch'}
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountUser'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/account/password:
+    post:
+      tags: [session]
+      operationId: changePassword
+      summary: Change the password, and end every other session.
+      description: CSRF token and Origin, no idempotency key. 403 `invalid_credentials` when the current password is wrong.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordChange'}
+      responses:
+        '204':
+          description: Changed. Sets a new session cookie.
+          headers:
+            Set-Cookie: {schema: {type: string}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 
   /api/session:
     get:
@@ -1094,6 +1177,9 @@ components:
       enum:
         - unauthorized
         - invalid_credentials
+        - password_change_required
+        - signups_closed
+        - email_taken
         - csrf_failed
         - origin_not_allowed
         - not_found
@@ -1131,10 +1217,55 @@ components:
         ok: {type: boolean, enum: [true]}
     LoginRequest:
       type: object
-      required: [password]
+      required: [email, password]
       additionalProperties: false
       properties:
+        email: {type: string, minLength: 1, maxLength: 254}
         password: {type: string, minLength: 1, maxLength: 256}
+    Feature:
+      type: string
+      description: A part of the app. `inbox` is shown as "Everyday inbox", `fresh_start` as "Fresh Start".
+      enum: [inbox, fresh_start]
+    Mailbox:
+      type: string
+      description: '`sample` is a mailbox of made-up emails.'
+      enum: [gmail, sample, not_connected]
+    SignupRequest:
+      type: object
+      required: [email, password, features]
+      additionalProperties: false
+      properties:
+        email: {type: string, minLength: 3, maxLength: 254}
+        password: {type: string, minLength: 10, maxLength: 200}
+        features: {type: array, minItems: 1, maxItems: 2, items: {$ref: '#/components/schemas/Feature'}}
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password: {type: string, minLength: 1, maxLength: 256}
+        new_password: {type: string, minLength: 10, maxLength: 200}
+    AccountPatch:
+      type: object
+      required: [features]
+      additionalProperties: false
+      properties:
+        features: {type: array, minItems: 1, maxItems: 2, items: {$ref: '#/components/schemas/Feature'}}
+    AccountUser:
+      type: object
+      required: [email, is_owner, features, must_change_password, mailbox]
+      properties:
+        email: {type: string}
+        is_owner: {type: boolean}
+        features: {type: array, items: {$ref: '#/components/schemas/Feature'}}
+        must_change_password: {type: boolean}
+        mailbox: {$ref: '#/components/schemas/Mailbox'}
+    PublicConfig:
+      type: object
+      required: [signups_open, google_sign_in]
+      properties:
+        signups_open: {type: boolean}
+        google_sign_in: {type: boolean}
     GmailMode:
       type: string
       enum: [demo, real]
@@ -1143,7 +1274,7 @@ components:
       enum: [demo, disabled, routine, local]
     SessionInfo:
       type: object
-      required: [csrf_token, mode, app_version]
+      required: [csrf_token, mode, app_version, user]
       properties:
         csrf_token: {type: string}
         mode:
@@ -1153,6 +1284,7 @@ components:
             gmail: {$ref: '#/components/schemas/GmailMode'}
             runner: {$ref: '#/components/schemas/RunnerMode'}
         app_version: {type: string}
+        user: {$ref: '#/components/schemas/AccountUser'}
     GmailState:
       type: string
       enum: [connected, demo, not_connected, disconnected]

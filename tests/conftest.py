@@ -25,6 +25,7 @@ from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import label_id
 from app.main import create_app
 
+OWNER_EMAIL = "owner@example.com"
 PASSWORD = "correct horse"
 AGENT_TOKEN = "agent-token-for-tests"
 ORIGIN = "http://localhost:8000"
@@ -42,7 +43,9 @@ class Wb:
     headers: dict[str, str] = field(default_factory=lambda: {"Origin": ORIGIN})
 
     async def login(self) -> None:
-        r = await self.client.post("/api/login", json={"password": PASSWORD}, headers={"Origin": ORIGIN})
+        r = await self.client.post(
+            "/api/login", json={"email": OWNER_EMAIL, "password": PASSWORD}, headers={"Origin": ORIGIN}
+        )
         assert r.status_code == 204, r.text
         self.csrf = (await self.client.get("/api/session")).json()["csrf_token"]
 
@@ -107,6 +110,7 @@ async def make_wb(fresh_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         core = {
             "password_hash": hash_password(PASSWORD, n=2**4),
             "session_key": "k" * 40,
+            "owner_email": OWNER_EMAIL,
             "agent_token_hash": hash_agent_token(AGENT_TOKEN),
         }
         values = {

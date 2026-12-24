@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from app.api.schemas import GmailState
 from app.core import clock
-from app.core.auth import require_agent, require_session
+from app.core.auth import User, require_agent, require_session
 from app.core.config import Config, get_config
 from app.core.csrf import require_csrf, require_origin
 from app.core.db import get_conn
@@ -37,6 +37,7 @@ from app.gmail.base import (
     GmailRateLimited,
 )
 from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
+from app.gmail.tenants import SampleMailboxes
 from app.runner.base import SkillRunner
 
 logger = logging.getLogger("winnowbox.api")
@@ -49,15 +50,29 @@ CSRF = Depends(require_csrf)
 # ---------------------------------------------------------------- Gmail state
 
 
+def _user_of(request: Request) -> User:
+    user: User | None = getattr(request.state, "user", None)
+    if user is None:  # a route without a person can reach nobody's mailbox
+        raise ApiError(401, "unauthorized", "Sign in required")
+    return user
+
+
 def gmail_of(request: Request) -> GmailClient | None:
-    """The Gmail client on the app, or ``None`` when Gmail is not connected."""
-    client: GmailClient | None = getattr(request.app.state, "gmail", None)
-    return client
+    """The signed-in person's mailbox, or ``None`` when Gmail is not connected.
+
+    The deployed connection (``app.state.gmail``) is the owner's. Everyone else has a sample mailbox."""
+    user = _user_of(request)
+    if user.is_owner:
+        client: GmailClient | None = getattr(request.app.state, "gmail", None)
+        return client
+    samples: SampleMailboxes = request.app.state.samples
+    return samples.get(user.id)
 
 
 def runner_of(request: Request) -> SkillRunner:
-    """The runner on the app. Start-up always builds one; a missing one is a server fault."""
-    runner: SkillRunner | None = getattr(request.app.state, "runner", None)
+    """The signed-in person's runner: the deployed one is the owner's, everyone else has the sample runner."""
+    name = "runner" if _user_of(request).is_owner else "sample_runner"
+    runner: SkillRunner | None = getattr(request.app.state, name, None)
     if runner is None:
         raise ApiError(502, "runner_unavailable", "Claude is not connected")
     return runner
@@ -65,16 +80,18 @@ def runner_of(request: Request) -> SkillRunner:
 
 def mark_disconnected(request: Request) -> None:
     """Remember that Gmail refused our token (real mode shows "Gmail is disconnected")."""
-    request.app.state.gmail_disconnected = True
+    if _user_of(request).is_owner:
+        request.app.state.gmail_disconnected = True
 
 
 def mark_connected(request: Request) -> None:
-    request.app.state.gmail_disconnected = False
+    if _user_of(request).is_owner:
+        request.app.state.gmail_disconnected = False
 
 
 def gmail_state(request: Request, config: Config) -> GmailState:
-    """The state ``GET /api/status`` reports for Gmail."""
-    if getattr(request.app.state, "gmail", None) is None:
+    """The state ``GET /api/status`` reports for Gmail. ``config`` is the person's own (``get_config``)."""
+    if gmail_of(request) is None:
         return "demo" if config.gmail_mode == "demo" else "not_connected"
     if config.gmail_mode == "demo":
         return "demo"

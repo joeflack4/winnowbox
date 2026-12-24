@@ -27,7 +27,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 
 from app import __version__
-from app.api import actions, agent, classification, inbox, labels, runs, session, settings, testhooks, threads
+from app.api import account, actions, agent, classification, inbox, labels, runs, session, settings, testhooks, threads
 from app.api.schemas import Health
 from app.core.errors import install_error_handlers
 
@@ -39,6 +39,7 @@ Send = Callable[[Message], Awaitable[None]]
 #: Routers included in this order. ``testhooks`` is added only when ``TEST_HOOKS=1``.
 ROUTERS: tuple[APIRouter, ...] = (
     session.router,
+    account.router,
     inbox.router,
     threads.router,
     labels.router,
@@ -88,6 +89,45 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+#: The largest request anyone may send. The largest right one (all classification rules) is about 1.6 MB.
+MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+class BodyLimitMiddleware:
+    """Refuses large bodies before anything reads them: routes parse the body before they check who is asking."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        length = dict(scope["headers"]).get(b"content-length", b"0")
+        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+            await _error(413, "validation_error", "That's too large")(scope, receive, send)
+            return
+        seen = 0
+        refused = False
+
+        async def counted() -> Message:
+            nonlocal seen, refused
+            message = await receive()
+            seen += len(message.get("body", b""))
+            if seen > MAX_BODY_BYTES:  # sent in pieces, without saying how large it is
+                if not refused:
+                    refused = True
+                    await _error(413, "validation_error", "That's too large")(scope, receive, send)
+                return {"type": "http.disconnect"}  # the route stops reading, and its own answer goes nowhere
+            return message
+
+        async def unless_refused(message: Message) -> None:
+            if not refused:
+                await send(message)
+
+        await self.app(scope, counted, unless_refused)
 
 
 def _lifecycle() -> Any | None:
@@ -148,7 +188,8 @@ def create_app(*, web_dist: Path | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,  # the contract is docs/api/openapi.yaml; tests read app.openapi()
     )
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)  # outermost, so refusals have the headers too
     install_error_handlers(app)
 
     health = APIRouter()

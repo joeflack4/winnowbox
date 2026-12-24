@@ -44,7 +44,7 @@ async def claim_guard(conn: AsyncConnection[Any], fingerprint: str, now: datetim
     cur = await conn.execute(
         "insert into idempotency_keys (key, route, request_hash, status, response_code, created_at) "
         "values (%s, %s, %s, 'done', 204, %s) "
-        "on conflict (key) do update set created_at = excluded.created_at "
+        "on conflict (user_id, key) do update set created_at = excluded.created_at "
         "where idempotency_keys.route = %s and idempotency_keys.created_at <= %s returning key",
         (_guard_key(fingerprint), GUARD_ROUTE, fingerprint, now, GUARD_ROUTE, now - GUARD_WINDOW),
     )

@@ -227,6 +227,9 @@ jobs:
       GMAIL_MODE: ${{ vars.GMAIL_MODE }}
       RUNNER_MODE: ${{ vars.RUNNER_MODE }}
       RUNNER_DELIVERY: ${{ vars.RUNNER_DELIVERY }}
+      SIGNUPS_OPEN: ${{ vars.SIGNUPS_OPEN }}
+      LLM_MODE: ${{ vars.LLM_MODE }}
+      LLM_MODEL: ${{ vars.LLM_MODEL }}
     steps:
       - name: Hide the project number from the log
         run: |

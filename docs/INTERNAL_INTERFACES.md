@@ -15,7 +15,7 @@ Conventions:
 
 A request that fails rolls back, so anything that must survive a failure, or be seen by a second request at the same time, commits by itself. These functions commit, and say so in their docstrings:
 
-- `check_login`: the failed-try counter, before it raises.
+- `sign_in`, `sign_up`, `change_password`, `set_features` (`app/core/auth.py`): they open their own short system connections, so no route holds one while a password is hashed.
 - `run_idempotent`: commits the `running` row before calling `handler`, and the stored answer after it. If `handler` raises before any outside call could have happened, the row is removed so the owner can try again. If the outcome of a send or a run start is not known, the row stays and answers `unknown`.
 - `start_runs`: commits the run as `firing` before the fire request, and the outcome after it. Two clicks at once must not create two active runs: enforce it in the database, not by checking first.
 - `claim_run_for_result` and `apply_run_result`: commit the claim (`applying`) before any Gmail call, and the final status after it.
@@ -96,7 +96,7 @@ def verify_password(password: str, stored_hash: str) -> bool                  # 
 async def require_session(request: Request) -> SessionData                    # dependency; raises ApiError unauthorized. SessionData(csrf_token: str)
 async def require_csrf(request: Request, session: SessionData = Depends(require_session)) -> None   # token + Origin; raises csrf_failed / origin_not_allowed
 async def require_agent(request: Request) -> None                             # bearer token vs hash; raises unauthorized
-async def check_login(conn, *, address: str, password: str, now: datetime) -> str            # returns a signed cookie value; raises invalid_credentials or rate_limited (counters in the database)
+async def sign_in(db, config, *, address: str, email: str, password: str, now: datetime) -> str   # returns the session cookie's value; raises invalid_credentials or rate_limited (counters in the database)
 def make_session_cookie(...) / clear_session_cookie(...)                       # owner's choice of internals
 
 # idempotency.py
@@ -229,7 +229,7 @@ def make_runner(config: Config, secrets: ClaudeSecrets | None) -> SkillRunner   
 
 Routes follow `docs/api/openapi.yaml`. Shared helpers WP5 writes for itself (not frozen): converting domain types to `app.api.schemas` models, building `inbox_patch`, the Gmail write loop (at most 5 threads at once) and the run-start flow. `app/main.py` already includes every router. `GET /api/health` is in `app/main.py`, so `session.py` must not define it.
 
-Dependencies a route normally takes: `conn = Depends(get_conn)`, `config = Depends(get_config)`, `session = Depends(require_session)`, `Depends(require_csrf)` on state-changing routes, and `Idempotency-Key` read from the header and passed to `run_idempotent`. The Gmail client and runner are read from `request.app.state.gmail` and `request.app.state.runner`.
+Dependencies a route normally takes: `conn = Depends(get_conn)`, `config = Depends(get_config)`, `session = Depends(require_session)`, `Depends(require_csrf)` on state-changing routes, and `Idempotency-Key` read from the header and passed to `run_idempotent`. The Gmail client and runner come from `gmail_of(request)` and `runner_of(request)` (`app/api/common.py`), never from `app.state`: those are the owner's.
 
 The served OpenAPI is `create_app().openapi()` (the app serves no docs UI or `/openapi.json`). WP5's contract test compares its paths, methods and operation IDs with `docs/api/openapi.yaml`.
 
@@ -259,7 +259,10 @@ The router (`app/router.tsx`) already imports these names. WP6 defines the props
 ## Notes from the finished packages (these win over the signatures above)
 
 - **Database dependency.** Always `Depends(get_conn, scope="function")`. FastAPI's default ends a `yield` dependency after the response has been sent, so the client could hear "done" before the commit, or despite a failed one. A test must prove that a failed commit is never answered as a success.
-- `app.state.pool` is a small `Database` object with `connection()`, not a pool with worker tasks.
+- `app.state.pool` is a small `Database` object with `connection(user_id)` and `system()`, not a pool with worker tasks.
+- **People are kept apart by the database.** `connection(user_id)` runs every transaction as the role `winnowbox_app` with the person's id, and row-level security hides all other rows. No query has to name `user_id`, except in `on conflict (user_id, ...)`. `system()` sees everything and is only for start-up, sign-in, sign-up and signed messages from other services.
+- **A new table with a person's data** needs `user_id uuid not null default app_user_id() references users(id) on delete cascade`, `user_id` in its keys and foreign keys, and `select protect_user_table('name');` in its migration. Start-up refuses a table without it.
+- `get_config` gives the signed-in person's settings. Everyone but the owner gets the sample mailbox, the sample runner and no secrets.
 - `create_app` installs the error handlers.
 - Cookie helpers: `make_session_cookie(response, value, config)`, `clear_session_cookie(response, config)`, `session_cookie_name(config)`. `require_origin` is for login.
 - `get_run` and `list_runs` take `gmail=` (pass `request.app.state.gmail`); demo runs finish through it.

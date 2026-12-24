@@ -8,6 +8,7 @@ from app.api.inboxdata import MAX_ORGANIZE_READS
 from app.gmail.base import GmailThread
 from app.gmail.fixtures import THREAD_IDS
 from tests.conftest import Wb, WbFactory, patch
+from tests.pgfixtures import owner_connect
 
 T = THREAD_IDS
 
@@ -168,10 +169,10 @@ async def test_active_runs_listed_in_the_inbox(wb: Wb) -> None:
 async def stored_answers(wb: Wb) -> str:
     from psycopg import AsyncConnection
 
-    conn: AsyncConnection[Any] = await AsyncConnection.connect(wb.dsn)
+    conn: AsyncConnection[Any] = await owner_connect(wb.dsn)
     try:
         cur = await conn.execute("select coalesce(response::text, '') from idempotency_keys")
-        return " ".join(str(row[0]) for row in await cur.fetchall())
+        return " ".join(str(next(iter(row.values()))) for row in await cur.fetchall())
     finally:
         await conn.close()
 
@@ -188,7 +189,7 @@ async def test_sync_stores_only_a_marker_and_old_keys_are_purged_by_normal_reque
     assert (await wb.post("/api/sync", {"full": True})).status_code == 200
     stored = await stored_answers(wb)
     assert "Weekly roundup" not in stored and "subject" not in stored and "synced" in stored
-    conn: AsyncConnection[Any] = await AsyncConnection.connect(wb.dsn)
+    conn: AsyncConnection[Any] = await owner_connect(wb.dsn)
     try:
         old = uuid4()
         await conn.execute(
@@ -200,7 +201,7 @@ async def test_sync_stores_only_a_marker_and_old_keys_are_purged_by_normal_reque
         assert (await wb.post("/api/sync")).status_code == 200
         cur = await conn.execute("select count(*) from idempotency_keys where key = %s", (old,))
         row = await cur.fetchone()
-        assert row is not None and row[0] == 0
+        assert row is not None and next(iter(row.values())) == 0
     finally:
         await conn.close()
 

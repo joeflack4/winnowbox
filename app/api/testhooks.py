@@ -6,13 +6,14 @@ clock for end-to-end tests.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, WbRoute, answer, gmail_of
 from app.api.runafter import refresh_after_run, to_payload
 from app.api.views import run_view
 from app.core import clock
+from app.core.auth import act_as_owner, session_cache
 from app.core.errors import ApiError
 from app.core.seed import seed
 from app.gmail.base import FakeGmailControls
@@ -20,12 +21,11 @@ from app.runner.fake import FakeRunner
 from app.runner.results import apply_run_result
 from app.runner.service import get_run
 
-router = APIRouter(route_class=WbRoute)
+router = APIRouter(route_class=WbRoute, dependencies=[Depends(act_as_owner)])  # they work on the owner's data
 
 _RESET_TABLES = (
     "runs",  # cascades to run_threads
     "idempotency_keys",
-    "login_failures",
     "threads_cache",
     "labels_cache",
     "skills",
@@ -58,6 +58,16 @@ async def reset(request: Request, conn: Conn) -> Response:
         "started_at = null, lease_until = null, mailbox_hash = null"
     )
     await seed(conn)
+    await conn.commit()
+    async with request.app.state.pool.system() as system:
+        for table in ("login_failures", "signup_attempts", "known_devices", "sessions"):
+            await system.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
+        await system.execute("delete from users where not is_owner")
+        await system.execute(
+            "update users set features = '{inbox,fresh_start}', must_change_password = false where is_owner"
+        )
+    session_cache(request.app.state.pool).clear()
+    request.app.state.samples.clear()
     return Response(status_code=204)
 
 

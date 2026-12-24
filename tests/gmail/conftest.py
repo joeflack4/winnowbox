@@ -9,7 +9,6 @@ from typing import Any
 
 import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from app.core.migrate import migrate
 from app.gmail.base import GmailClient
@@ -17,6 +16,7 @@ from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import FIXTURE_NOW
 from app.gmail.real import RealGmail
 from tests.gmail.gmail_server import GmailServer, install
+from tests.pgfixtures import owner_connect, system_connect
 
 NOW = FIXTURE_NOW
 
@@ -92,8 +92,9 @@ async def world(request: pytest.FixtureRequest, mailbox: FakeGmail) -> AsyncIter
 @pytest.fixture
 async def db(fresh_db: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
     """An async connection (dict rows) to an empty database with every migration applied."""
-    conn = await psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row)
-    await migrate(conn)
+    async with await system_connect(fresh_db) as system:
+        await migrate(system)
+    conn = await owner_connect(fresh_db)
     try:
         yield conn
     finally:
@@ -105,6 +106,6 @@ def connect(fresh_db: str) -> Callable[[], Any]:
     """Opens another connection to the same database (for two syncs at once)."""
 
     def make() -> Any:
-        return psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row)
+        return owner_connect(fresh_db)
 
     return make

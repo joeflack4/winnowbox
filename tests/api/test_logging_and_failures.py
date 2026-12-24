@@ -11,7 +11,7 @@ from psycopg import AsyncConnection
 from app.core.db import Database
 from app.gmail.fixtures import OWNER_ADDRESS, THREAD_IDS
 from tests.api.runhelpers import install_recorder
-from tests.conftest import AGENT_TOKEN, ORIGIN, PASSWORD, Wb, WbFactory, patch
+from tests.conftest import AGENT_TOKEN, ORIGIN, OWNER_EMAIL, PASSWORD, Wb, WbFactory, patch
 
 T = THREAD_IDS
 SECRET_TEXT = "ZEBRA-SECRET-BODY-4417"
@@ -28,7 +28,9 @@ async def test_nothing_sensitive_is_logged_through_a_whole_scenario(
     wb.gmail.add_message("secret1", from_owner=False, text=SECRET_TEXT, subject=SECRET_SUBJECT)
     rec = install_recorder(wb)
     # sign-in failure and success, reading, writing, sending, running, the agent callback, failures
-    await wb.client.post("/api/login", json={"password": "not-" + PASSWORD}, headers={"Origin": ORIGIN})
+    await wb.client.post(
+        "/api/login", json={"email": OWNER_EMAIL, "password": "not-" + PASSWORD}, headers={"Origin": ORIGIN}
+    )
     await wb.get("/api/inbox")
     await wb.get("/api/threads/secret1")
     await wb.post("/api/threads/archive", {"thread_ids": ["secret1"]})
@@ -86,8 +88,8 @@ async def test_a_failed_commit_is_never_answered_as_a_success(
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
-    async def failing_commit(self: Database) -> Any:
-        async with original(self) as conn:
+    async def failing_commit(self: Database, user_id: Any) -> Any:
+        async with original(self, user_id) as conn:
             real_commit = conn.commit
             count = 0
 

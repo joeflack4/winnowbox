@@ -30,11 +30,11 @@ tests/test_app.py::test_test_hooks_refused_with_real_gmail
 # --- sign-in, sessions, lockout, CSRF, idempotency ---
 tests/unit/core/test_csrf.py
 tests/unit/core/test_auth.py::test_hash_and_verify
-tests/unit/core/test_auth.py::test_wrong_password_is_invalid_credentials
-tests/unit/core/test_auth.py::test_login_is_refused_when_no_password_is_configured
-tests/unit/core/test_auth.py::test_lockout_after_five_failures_per_address
-tests/unit/core/test_auth.py::test_tampered_forged_and_expired_cookies_are_refused
-tests/unit/core/test_auth.py::test_no_session_key_means_no_session
+tests/unit/core/test_auth.py::test_wrong_password_and_unknown_email_look_the_same
+tests/unit/core/test_auth.py::test_a_stranger_cannot_lock_the_owner_out_of_a_browser_they_use
+tests/unit/core/test_auth.py::test_an_address_is_stopped_after_five_wrong_tries_until_the_window_passes
+tests/unit/core/test_auth.py::test_unknown_cookies_are_refused_without_a_lookup
+tests/unit/core/test_auth.py::test_sign_in_gives_a_session_that_ends_after_14_days_or_at_sign_out
 tests/unit/core/test_auth.py::test_agent_token
 tests/unit/core/test_auth.py::test_agent_token_cannot_open_a_session_route
 tests/unit/core/test_auth.py::test_agent_token_without_a_stored_hash_is_never_accepted
@@ -124,4 +124,9 @@ tests/runner/test_service.py::test_two_clicks_at_once_make_one_run
 tests/scripts/test_deploy_and_infra.py::test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests
 tests/scripts/test_deploy_and_infra.py::test_untrusted_pull_requests_cannot_reach_the_deploy_credentials
 tests/scripts/test_deploy_and_infra.py::test_deploy_job_has_least_permissions_and_pinned_actions
-tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_and_three_variables_only
+tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_and_the_known_variables_only
+
+# --- accounts: people kept apart, sign-in limits, the owner's data ---
+tests/api/test_isolation.py
+tests/unit/core/test_migration_0006.py
+tests/scripts/test_owner_account.py

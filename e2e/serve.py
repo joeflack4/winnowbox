@@ -53,11 +53,12 @@ def main() -> int:
             env.pop(name, None)
         env["DATABASE_URL"] = dsn
         env["WINNOWBOX_CORE"] = json.dumps(
-            {"password_hash": hash_password(password), "session_key": secrets.token_urlsafe(48)}
+            {"owner_email": "owner@example.com", "password_hash": hash_password(password), "session_key": secrets.token_urlsafe(48)}
         )
         env["GMAIL_MODE"] = "demo"
         env["RUNNER_MODE"] = "demo"
         env["TEST_HOOKS"] = "1"
+        env["SIGNUPS_OPEN"] = "1"
         env["PUBLIC_BASE_URL"] = f"http://127.0.0.1:{port}"
         env.pop("E2E_PASSWORD", None)  # the server process no longer needs it
 

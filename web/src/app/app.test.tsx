@@ -103,7 +103,7 @@ describe("signed out", () => {
     server.use(
       http.get("/api/session", ({ request }) =>
         signedIn
-          ? HttpResponse.json({ csrf_token: "c", mode: mockDb.mode, app_version: "t" })
+          ? HttpResponse.json({ csrf_token: "c", mode: mockDb.mode, app_version: "t", user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample" } })
           : (void request, unauthorized()),
       ),
       http.post("/api/login", async ({ request }) => {
@@ -114,11 +114,12 @@ describe("signed out", () => {
       }),
     );
     const { router } = renderAt("/login");
+    await user.type(await screen.findByLabelText("Email"), "owner@example.com");
     const field = await screen.findByLabelText("Password");
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
 
     await user.type(field, "wrong{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("That password isn't right.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("That email or password isn't right.");
     expect(router.state.location.pathname).toBe("/login");
 
     await user.clear(field);
@@ -134,6 +135,7 @@ describe("signed out", () => {
       http.post("/api/login", () => apiError(429, "rate_limited", "Too many.", { "Retry-After": "600" })),
     );
     renderAt("/login");
+    await user.type(await screen.findByLabelText("Email"), "owner@example.com");
     await user.type(await screen.findByLabelText("Password"), "x{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent("about 10 minutes");
   });

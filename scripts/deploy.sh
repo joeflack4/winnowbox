@@ -5,7 +5,8 @@
 # Needs PROJECT_ID, REGION, RUNTIME_SA, BUILDER_SA and WIF_PROVIDER (`terraform output deploy_settings` shows them;
 # the last gives the project number the service's address contains).
 # Optional: GMAIL_MODE (demo|real, default demo), RUNNER_MODE (demo|disabled|routine|local, default demo),
-# RUNNER_DELIVERY (callback|connector, default callback), SKIP_CHECK=1,
+# RUNNER_DELIVERY (callback|connector, default callback), SIGNUPS_OPEN (1 lets anyone make an account, default 0),
+# LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL, SKIP_CHECK=1,
 # CHECK_DELAY (seconds between check tries, default 3).
 #
 # Nothing here prints the service's address: it contains the project number, which must stay out of public logs.
@@ -16,11 +17,17 @@ cd "$(dirname "$0")/.."
 GMAIL_MODE="${GMAIL_MODE:-demo}"
 RUNNER_MODE="${RUNNER_MODE:-demo}"
 RUNNER_DELIVERY="${RUNNER_DELIVERY:-callback}"
+SIGNUPS_OPEN="${SIGNUPS_OPEN:-0}"
+LLM_MODE="${LLM_MODE:-off}"
+LLM_MODEL="${LLM_MODEL:-}"
 SERVICE="winnowbox"
 
 case "$GMAIL_MODE" in demo | real) ;; *) echo "GMAIL_MODE must be demo or real." >&2; exit 2 ;; esac
 case "$RUNNER_MODE" in demo | disabled | routine | local) ;; *) echo "RUNNER_MODE must be demo, disabled, routine or local." >&2; exit 2 ;; esac
 case "$RUNNER_DELIVERY" in callback | connector) ;; *) echo "RUNNER_DELIVERY must be callback or connector." >&2; exit 2 ;; esac
+case "$SIGNUPS_OPEN" in 0 | 1) ;; *) echo "SIGNUPS_OPEN must be 0 or 1." >&2; exit 2 ;; esac
+case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
+[[ "$LLM_MODEL" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "LLM_MODEL has unexpected characters." >&2; exit 2; }
 if [ "$GMAIL_MODE" = real ] && [ "$RUNNER_MODE" = demo ]; then
   echo "GMAIL_MODE=real with RUNNER_MODE=demo is refused: a fake runner must never seem to act on real mail." >&2
   exit 2
@@ -35,7 +42,10 @@ BASE_URL="https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
 # The three secrets are Secret Manager references, not values. The names of the variables the app reads are in
 # app/core/config.py.
 SECRETS="WINNOWBOX_CORE=winnowbox-core:latest,WINNOWBOX_GMAIL=winnowbox-gmail:latest,WINNOWBOX_CLAUDE=winnowbox-claude:latest"
-ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${RUNNER_DELIVERY},PUBLIC_BASE_URL=${BASE_URL}"
+ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${RUNNER_DELIVERY},PUBLIC_BASE_URL=${BASE_URL},SIGNUPS_OPEN=${SIGNUPS_OPEN},LLM_MODE=${LLM_MODE}"
+[ -n "$LLM_MODEL" ] && ENV_VARS="$ENV_VARS,LLM_MODEL=$LLM_MODEL"
+# Named only when it is used, because a deploy fails when a secret it names doesn't exist.
+[ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"
 
 gcloud run deploy "$SERVICE" --source . --quiet \
   --project "$PROJECT_ID" --region "$REGION" \

@@ -9,7 +9,8 @@ Name                   Meaning
 ``WINNOWBOX_CORE``     JSON of secret ``winnowbox-core``: ``database_url``, ``password_hash``
                        (scrypt, from ``app.core.auth.hash_password``), ``session_key`` (at least 32
                        random characters) and ``agent_token_hash`` (hex sha256 of the agent bearer
-                       token, from ``app.core.auth.hash_agent_token``).
+                       token, from ``app.core.auth.hash_agent_token``). Optional: ``owner_email``, the
+                       owner's sign-in address, used while the database still has the placeholder.
 ``WINNOWBOX_GMAIL``    JSON of secret ``winnowbox-gmail``: ``client_id``, ``client_secret``,
                        ``refresh_token``, ``address``. ``{}`` or unset means "not connected".
 ``WINNOWBOX_CLAUDE``   JSON of secret ``winnowbox-claude``: ``fire_url``, ``fire_token``.
@@ -27,6 +28,7 @@ Name                   Meaning
 ``RUNNER_DELIVERY``    ``callback`` (default) or ``connector``.
 ``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``  integers.
 ``RUNNER_MAX_FIRES_PER_HOUR``  integer, 1 to 10000, default 600. Only the fallback: the owner's Settings page value wins.
+``SIGNUPS_OPEN``       ``1`` lets anyone make an account. Default: closed.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -54,6 +56,7 @@ __all__ = [
     "ConfigError",
     "CoreSecrets",
     "GmailSecrets",
+    "config_for",
     "get_config",
     "load_config",
 ]
@@ -79,6 +82,7 @@ class CoreSecrets:
     password_hash: str | None = None
     session_key: str | None = None
     agent_token_hash: str | None = None
+    owner_email: str | None = None
 
     def __repr__(self) -> str:
         return "CoreSecrets(<redacted>)"
@@ -125,6 +129,7 @@ class Config(BaseSettings):
     run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
     runner_max_fires_per_hour: int = Field(default=600, ge=1, le=10000)
     test_hooks: bool = False
+    signups_open: bool = False
     core: CoreSecrets = Field(default_factory=CoreSecrets, repr=False)
     gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
     claude_secrets: ClaudeSecrets | None = Field(default=None, repr=False)
@@ -230,6 +235,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         password_hash=_text(core_raw, core_name, "password_hash"),
         session_key=_text(core_raw, core_name, "session_key"),
         agent_token_hash=_text(core_raw, core_name, "agent_token_hash"),
+        owner_email=_text(core_raw, core_name, "owner_email"),
     )
     if core.session_key is not None and len(core.session_key) < 32:
         raise ConfigError(f"{core_name}.session_key must be at least 32 characters")
@@ -268,6 +274,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "database_url": database_url,
         "public_base_url": public_url,
         "test_hooks": test_hooks,
+        "signups_open": _parse_bool("SIGNUPS_OPEN", env.get("SIGNUPS_OPEN", "")),
         "core": core,
         "gmail_secrets": gmail,
         "claude_secrets": claude,
@@ -295,7 +302,25 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     return config
 
 
+def config_for(config: Config, *, is_owner: bool) -> Config:
+    """What one person's requests may use. The owner gets the deployed settings. Everyone else gets the sample
+    mailbox and the sample runner, and no secrets at all, whatever the deployment is connected to."""
+    if is_owner:
+        return config
+    return config.model_copy(
+        update={
+            "gmail_mode": "demo",
+            "runner_mode": "demo",
+            "runner_delivery": "callback",
+            "database_url": "",
+            "core": CoreSecrets(),
+            "gmail_secrets": None,
+            "claude_secrets": None,
+        }
+    )
+
+
 def get_config(request: Request) -> Config:
-    """FastAPI dependency: the config that ``startup`` stored on the app."""
-    config: Config = request.app.state.config
-    return config
+    """FastAPI dependency: the signed-in person's config (``config_for``). With nobody signed in, a stranger's."""
+    user = getattr(request.state, "user", None)
+    return config_for(request.app.state.config, is_owner=user is not None and user.is_owner)

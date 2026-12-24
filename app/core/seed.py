@@ -173,24 +173,36 @@ PIPELINE_STEP_SEEDS: tuple[tuple[int, str, str, str | None], ...] = (
 )
 
 
-async def seed(conn: AsyncConnection[Any]) -> None:
-    """Insert every seed that is missing. Safe to call on every start and from several instances at once."""
+#: Actions that call the owner's own Claude skills (job applications, WorkFlowy). Nobody else gets them.
+OWNER_ONLY_SEEDS = frozenset({"apply-to-jobs", "list-job-postings", "update-workflowy", "propose-workflowy-update"})
+
+
+async def seed(conn: AsyncConnection[Any], *, owner: bool = True) -> None:
+    """Insert every seed that is missing for the person of this (user) connection.
+
+    Safe to call at every start and sign-in, and from several instances at once."""
+    action_seeds = [s for s in ACTION_SEEDS if owner or s.key not in OWNER_ONLY_SEEDS]
     await conn.commit()
-    await conn.execute("select pg_advisory_xact_lock(%s)", (SEED_LOCK_KEY,))
+    # One lock for each person: someone else's sign-in never waits.
+    await conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended('seed:' || current_setting('app.user_id', true), %s))",
+        (SEED_LOCK_KEY,),
+    )
 
     for key, value in SETTING_SEEDS.items():
         await conn.execute(
-            "insert into settings (key, value) values (%s, %s) on conflict (key) do nothing", (key, Jsonb(value))
+            "insert into settings (key, value) values (%s, %s) on conflict (user_id, key) do nothing",
+            (key, Jsonb(value)),
         )
 
-    for s in ACTION_SEEDS:
+    for s in action_seeds:
         forced = s.handler in FORCED_HANDLERS
         await conn.execute(
             "insert into actions (seed_key, label, icon, kind, handler, skill, input_mode, visibility, locked, draft, position) "
             "values (%(key)s, %(label)s, %(icon)s, %(kind)s, %(handler)s, %(skill)s, %(mode)s, %(vis)s, %(locked)s, %(draft)s, "
             "case when %(forced)s then %(position)s else "
             "(select coalesce(max(position), 0) + 1 from actions where coalesce(handler, '') <> all(%(forced_handlers)s)) end) "
-            "on conflict (seed_key) do nothing",
+            "on conflict (user_id, seed_key) do nothing",
             {
                 "key": s.key,
                 "label": s.label,
@@ -208,17 +220,17 @@ async def seed(conn: AsyncConnection[Any]) -> None:
             },
         )
 
-    for position, key, label, skill in PIPELINE_STEP_SEEDS:
+    for position, key, label, skill in PIPELINE_STEP_SEEDS if owner else ():
         await conn.execute(
             "insert into pipeline_steps (position, key, label, skill) values (%s, %s, %s, %s) on conflict do nothing",
             (position, key, label, skill),
         )
 
-    for name in sorted({s.skill for s in ACTION_SEEDS if s.skill}):
+    for name in sorted({s.skill for s in action_seeds if s.skill}):
         await conn.execute(
-            "insert into skills (name, description, source) values (%s, '', 'seed') on conflict (name) do nothing",
+            "insert into skills (name, description, source) values (%s, '', 'seed') on conflict (user_id, name) do nothing",
             (name,),
         )
 
-    await conn.execute("insert into classification_rules (id) values (true) on conflict (id) do nothing")
+    await conn.execute("insert into classification_rules (id) values (true) on conflict (user_id) do nothing")
     await conn.commit()

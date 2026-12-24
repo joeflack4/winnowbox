@@ -1,4 +1,4 @@
-"""Routes: login, logout, session and status. Owner: WP5. ``GET /api/health`` lives in ``app/main.py``."""
+"""Routes: sign-in, sign-out, session and status. Owner: WP5. ``GET /api/health`` lives in ``app/main.py``."""
 
 from __future__ import annotations
 
@@ -10,41 +10,70 @@ from app.api.common import Cfg, Conn, answer, gmail_state, runner_of, session_ro
 from app.core import clock
 from app.core.auth import (
     SessionData,
-    check_login,
+    User,
     clear_session_cookie,
     client_address,
-    make_session_cookie,
+    device_cookie_name,
+    end_session,
+    make_sign_in_cookies,
     require_session,
+    session_cookie_name,
+    sign_in,
 )
+from app.core.config import Config
 from app.core.csrf import require_origin
 
 router = session_router()
 
 
+def account_view(request: Request, config: Config, user: User) -> s.AccountUser:
+    """What the app shows a person about their own account. ``config`` is theirs (``get_config``)."""
+    state = gmail_state(request, config)
+    mailbox: s.Mailbox = "sample" if state == "demo" else "gmail" if state == "connected" else "not_connected"
+    return s.AccountUser(
+        email=user.email,
+        is_owner=user.is_owner,
+        features=[f for f in s.FEATURES if f in user.features],
+        must_change_password=user.must_change_password,
+        mailbox=mailbox,
+    )
+
+
 @router.post("/login", operation_id="login", tags=["session"], status_code=204, response_class=Response,
              dependencies=[Depends(require_origin)])  # fmt: skip
-async def login(request: Request, body: s.LoginRequest, conn: Conn, config: Cfg) -> Response:
-    """Sign in with the one password. Origin check only; failed tries are counted in the database."""
-    value = await check_login(conn, address=client_address(request), password=body.password, now=clock.now())
+async def login(request: Request, body: s.LoginRequest) -> Response:
+    """Sign in with email and password. Origin check only; failed tries are counted in the database."""
+    config: Config = request.app.state.config
+    value = await sign_in(
+        request.app.state.pool,
+        config,
+        address=client_address(request),
+        email=body.email,
+        password=body.password,
+        now=clock.now(),
+        device=request.cookies.get(device_cookie_name(config)),
+    )
     response = Response(status_code=204)
-    make_session_cookie(response, value, config)
+    make_sign_in_cookies(response, value, config)
     return response
 
 
 @router.post("/logout", operation_id="logout", tags=["session"], status_code=204, response_class=Response)
-async def logout(config: Cfg) -> Response:
-    """Sign out and clear the cookie. CSRF token and Origin, no idempotency key."""
+async def logout(request: Request, config: Cfg, session: SessionData = Depends(require_session)) -> Response:  # noqa: B008
+    """End the session and clear the cookie. CSRF token and Origin, no idempotency key."""
+    await end_session(request.app.state.pool, request.cookies.get(session_cookie_name(config)), session.user.id)
     response = Response(status_code=204)
     clear_session_cookie(response, config)
     return response
 
 
 @router.get("/session", operation_id="getSession", tags=["session"], response_model=s.SessionInfo)
-async def get_session(config: Cfg, session: SessionData = Depends(require_session)) -> Response:  # noqa: B008
+async def get_session(request: Request, config: Cfg, session: SessionData = Depends(require_session)) -> Response:  # noqa: B008
     info = s.SessionInfo(
         csrf_token=session.csrf_token,
         mode=s.SessionMode(gmail=config.gmail_mode, runner=config.runner_mode),
         app_version=__version__,
+        user=account_view(request, config, session.user),
     )
     return answer(info)
 

@@ -16,15 +16,13 @@ from typing import Any
 
 import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from app.core.config import Config, load_config
-from app.core.migrate import migrate
-from app.core.seed import seed
 from app.domain.models import ActionDef, Visibility
 from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import OWNER_ADDRESS, THREAD_IDS
 from app.runner.base import JobThread
+from tests.pgfixtures import owner_connect, prepare_database
 
 
 def _install_mime_stand_in() -> None:
@@ -65,10 +63,7 @@ Connect = Callable[[], Awaitable["psycopg.AsyncConnection[Any]"]]
 @pytest.fixture
 async def dsn(fresh_db: str) -> str:
     """A fresh database with the schema and the seeded actions."""
-    async with await psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row) as conn:
-        await migrate(conn)
-        await seed(conn)
-        await conn.commit()
+    await prepare_database(fresh_db)
     return fresh_db
 
 
@@ -78,7 +73,7 @@ async def connect(dsn: str) -> AsyncIterator[Connect]:
     opened: list[psycopg.AsyncConnection[Any]] = []
 
     async def make() -> psycopg.AsyncConnection[Any]:
-        conn = await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
+        conn = await owner_connect(dsn)
         opened.append(conn)
         return conn
 

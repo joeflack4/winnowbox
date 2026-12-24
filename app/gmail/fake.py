@@ -6,7 +6,7 @@ thread it is sent into; a message sent to the owner's own address also lands in 
 trashing a thread takes it out of the inbox and never deletes it; history IDs only grow.
 
 Not modelled: attachments, drafts, spam filtering, Gmail's subject matching for threading.
-Everything is in memory and shared by nobody, so it needs no locking.
+Everything is in memory and shared by nobody, so it needs no locking. ``bounded`` limits how much can be added.
 """
 
 from __future__ import annotations
@@ -41,11 +41,20 @@ from app.gmail.fixtures import OWNER_ADDRESS, fixture_labels, fixture_threads
 
 _UNREAD = "UNREAD"
 
+# A stranger's sample mailbox (``bounded``) lives in the memory that everyone shares, so it can't grow without end.
+MAX_SENT_CHARS = 200_000
+MAX_SENT_MESSAGES = 200
+MAX_SENT_TOTAL_CHARS = 1_000_000
+MAX_LABELS = 200
+MAX_LOG = 500
+
 
 class FakeGmail:
     """In-memory ``GmailClient`` plus ``FakeGmailControls``. ``clock`` supplies the time for new messages."""
 
-    def __init__(self, *, owner_address: str = OWNER_ADDRESS, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self, *, owner_address: str = OWNER_ADDRESS, clock: Callable[[], datetime], bounded: bool = False
+    ) -> None:
         self.owner_address = owner_address
         self._clock = clock
         self._counter = 0  # history ID; survives reset() so IDs only grow
@@ -53,11 +62,14 @@ class FakeGmail:
         self._floor = 0
         self._failures: list[tuple[GmailOp, GmailFailure]] = []
         self._calls: list[GmailOp] = []
+        self._bounded = bounded
         self._load()
 
     # ------------------------------------------------------------ setup and controls
 
     def _load(self) -> None:
+        self._added_chars = 0
+        self._added_messages = 0
         self._labels: list[GmailLabel] = fixture_labels()
         self._threads: dict[str, list[GmailMessage]] = {}
         self._thread_history: dict[str, str] = {}
@@ -147,6 +159,8 @@ class FakeGmail:
     # ------------------------------------------------------------ helpers
 
     def _check(self, op: GmailOp) -> None:
+        if self._bounded:
+            del self._calls[:-MAX_LOG], self._log[: -MAX_LOG * 10]
         self._calls.append(op)
         for i, (name, error) in enumerate(self._failures):
             if name == op:
@@ -212,6 +226,8 @@ class FakeGmail:
         self._check("create_label")
         if any(label.name.lower() == name.lower() for label in self._labels):
             raise LabelExists("label name taken")
+        if self._bounded and len(self._labels) >= MAX_LABELS:
+            raise GmailUnavailable("fake: the sample mailbox has too many labels")
         return self._new_user_label(name)
 
     async def rename_label(self, label_id: str, name: str) -> GmailLabel:
@@ -309,6 +325,16 @@ class FakeGmail:
             with_body=True,
         )
         recipients = {a.lower() for a in _bare(parsed.to + parsed.cc + _bcc(raw_message))}
+        if self._bounded:
+            size = len(raw_message)
+            if (
+                size > MAX_SENT_CHARS
+                or self._added_messages >= MAX_SENT_MESSAGES
+                or self._added_chars + size > MAX_SENT_TOTAL_CHARS
+            ):
+                raise GmailUnavailable("fake: the sample mailbox is full")
+            self._added_messages += 1
+            self._added_chars += size
         labels = (SENT, INBOX, _UNREAD) if self.owner_address.lower() in recipients else (SENT,)
         message = replace(parsed, label_ids=labels, date=self._clock())
         self._threads.setdefault(target, []).append(message)

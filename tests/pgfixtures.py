@@ -27,13 +27,38 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import dict_row
 
 POSTGRES_APP_BIN = "/Applications/Postgres.app/Contents/Versions/latest/bin"
+
+
+async def owner_connect(dsn: str) -> psycopg.AsyncConnection[Any]:
+    """The owner's connection, as a request gets it: row-level security applies."""
+    from app.core.db import OWNER_ID, UserConnection  # late: the start-up tests time a process that loads this file
+
+    return await UserConnection.open_for(dsn, OWNER_ID)
+
+
+async def system_connect(dsn: str) -> psycopg.AsyncConnection[Any]:
+    """A connection that sees everything: migrations, and looking at the result of a test."""
+    return await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
+
+
+async def prepare_database(dsn: str) -> None:
+    """Apply the migrations and the owner's seeds."""
+    from app.core.migrate import migrate
+    from app.core.seed import seed
+
+    async with await system_connect(dsn) as conn:
+        await migrate(conn)
+    async with await owner_connect(dsn) as conn:
+        await seed(conn)
 
 
 def _find_bin(name: str) -> str:

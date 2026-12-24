@@ -112,7 +112,7 @@ async def test_new_labels_only_when_the_owner_allows(
     config = make_config()
     run_id = await make_run(conn, "classify-emails", [T1])
     assert (await apply(conn, run_id, classify((T1, "brand-new")), gmail, config)).status == "failed"
-    await conn.execute("insert into classification_rules (id) values (true) on conflict (id) do nothing")
+    await conn.execute("insert into classification_rules (id) values (true) on conflict (user_id) do nothing")
     await conn.execute("update classification_rules set allow_new_labels = true")
     await conn.commit()
     run_id = await make_run(conn, "classify-emails", [T1])

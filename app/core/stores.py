@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.api.schemas import ActionInput, ActionPatch, ClassificationInput, PipelineStep, SkillInfo
 from app.core.config import Config
+from app.core.db import OWNER_ID
 from app.core.errors import ApiError
 from app.core.seed import FORCED_HANDLERS
 from app.domain.models import (
@@ -51,6 +52,8 @@ __all__ = [
 ]
 
 _FORCED = list(FORCED_HANDLERS)
+MAX_ACTIONS = 500
+SAMPLE_FIRES_PER_HOUR = 60
 
 # ---------------------------------------------------------------- grouping settings
 
@@ -70,6 +73,8 @@ def _row_buttons(value: Any, default: int) -> int:
 
 async def get_fire_cap(conn: AsyncConnection[Any], config: Config) -> int:
     """Claude runs allowed per hour: the owner's saved setting, else ``RUNNER_MAX_FIRES_PER_HOUR`` (default 600)."""
+    if getattr(conn, "user_id", OWNER_ID) != OWNER_ID:
+        return SAMPLE_FIRES_PER_HOUR  # sample runs are kept in the database everyone shares
     cur = await conn.execute("select value from settings where key = 'runner_max_fires_per_hour'")
     row = await cur.fetchone()
     value = row["value"] if row else None
@@ -113,7 +118,7 @@ async def update_grouping_settings(
             )
         await conn.execute(
             "insert into settings (key, value) values ('row_buttons', %s) "
-            "on conflict (key) do update set value = excluded.value, updated_at = now()",
+            "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
             (Jsonb(row_buttons),),
         )
     if runner_max_fires_per_hour is not None:
@@ -128,7 +133,7 @@ async def update_grouping_settings(
             )
         await conn.execute(
             "insert into settings (key, value) values ('runner_max_fires_per_hour', %s) "
-            "on conflict (key) do update set value = excluded.value, updated_at = now()",
+            "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
             (Jsonb(runner_max_fires_per_hour),),
         )
     for key, value in (
@@ -139,7 +144,7 @@ async def update_grouping_settings(
         if value is not None:
             await conn.execute(
                 "insert into settings (key, value) values (%s, %s) "
-                "on conflict (key) do update set value = excluded.value, updated_at = now()",
+                "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
                 (key, Jsonb(_unique(value))),
             )
     return await get_grouping_settings(conn)
@@ -199,6 +204,10 @@ async def get_action(conn: AsyncConnection[Any], action_id: UUID) -> ActionDef |
 
 async def create_action(conn: AsyncConnection[Any], data: ActionInput) -> ActionDef:
     """Add an owner-made skill action at the end of the owner's order. Never locked, never forced."""
+    cur = await conn.execute("select count(*) as n from actions")
+    row = await cur.fetchone()
+    if row and row["n"] >= MAX_ACTIONS:
+        raise ApiError(422, "validation_error", f"There can be at most {MAX_ACTIONS} actions, deleted ones included")
     cur = await conn.execute(
         "insert into actions (label, icon, kind, skill, extra_prompt, input_mode, visibility, draft, position) "
         "values (%s, %s, 'skill', %s, %s, %s, %s, %s, "
@@ -305,7 +314,7 @@ _RULES_COLUMNS = "version, skill_synced_version, general, categories, archive_do
 
 async def get_classification_rules(conn: AsyncConnection[Any]) -> ClassificationRules:
     """The single rules row, created with defaults if the seed has not run."""
-    await conn.execute("insert into classification_rules (id) values (true) on conflict (id) do nothing")
+    await conn.execute("insert into classification_rules (id) values (true) on conflict (user_id) do nothing")
     cur = await conn.execute(f"select {_RULES_COLUMNS} from classification_rules where id")
     row = await cur.fetchone()
     assert row is not None
@@ -314,7 +323,7 @@ async def get_classification_rules(conn: AsyncConnection[Any]) -> Classification
 
 async def put_classification_rules(conn: AsyncConnection[Any], data: ClassificationInput) -> ClassificationRules:
     """Save the rules. ``version`` goes up by one only when something changed (one atomic statement)."""
-    await conn.execute("insert into classification_rules (id) values (true) on conflict (id) do nothing")
+    await conn.execute("insert into classification_rules (id) values (true) on conflict (user_id) do nothing")
     categories = [c.model_dump() for c in data.categories]
     cur = await conn.execute(
         "update classification_rules set "
@@ -338,7 +347,7 @@ async def put_classification_rules(conn: AsyncConnection[Any], data: Classificat
 
 async def mark_classification_synced(conn: AsyncConnection[Any]) -> ClassificationRules:
     """Record that the account skill now matches the saved rules (``skill_synced_version = version``)."""
-    await conn.execute("insert into classification_rules (id) values (true) on conflict (id) do nothing")
+    await conn.execute("insert into classification_rules (id) values (true) on conflict (user_id) do nothing")
     cur = await conn.execute(
         f"update classification_rules set skill_synced_version = version where id returning {_RULES_COLUMNS}"
     )
@@ -372,12 +381,12 @@ async def upsert_skills(
         if source == "runner":
             await conn.execute(
                 "insert into skills (name, description, source, seen_at) values (%s, %s, 'runner', %s) "
-                "on conflict (name) do update set description = excluded.description, source = 'runner', seen_at = excluded.seen_at",
+                "on conflict (user_id, name) do update set description = excluded.description, source = 'runner', seen_at = excluded.seen_at",
                 (name, description, now),
             )
         else:
             await conn.execute(
-                "insert into skills (name, description, source, seen_at) values (%s, %s, %s, %s) on conflict (name) do nothing",
+                "insert into skills (name, description, source, seen_at) values (%s, %s, %s, %s) on conflict (user_id, name) do nothing",
                 (name, description, source, now),
             )
 

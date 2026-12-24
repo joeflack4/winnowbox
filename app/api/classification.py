@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import Request, Response
 
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, release, runner_of, session_router, stored
+from app.api.common import Cfg, Conn, IdemKey, answer, gmail_of, idempotent, release, runner_of, session_router, stored
 from app.api.labelcache import classify_labels
 from app.api.views import run_view
 from app.core import clock
@@ -38,7 +38,7 @@ def _view(rules: ClassificationRules, label_names: list[str]) -> s.Classificatio
 )
 async def get_classification(request: Request, conn: Conn, config: Cfg) -> Response:
     rules = await get_classification_rules(conn)
-    return answer(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
+    return answer(_view(rules, await classify_labels(conn, gmail_of(request), config)))
 
 
 @router.put(
@@ -49,7 +49,7 @@ async def update_classification(
 ) -> Response:
     async def handler() -> StoredResponse:
         rules = await put_classification_rules(conn, body)
-        return stored(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
+        return stored(_view(rules, await classify_labels(conn, gmail_of(request), config)))
 
     return await idempotent(request, conn, key, handler)
 
@@ -66,7 +66,7 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
 
     async def handler() -> StoredResponse:
         rules = await get_classification_rules(conn)
-        names = await classify_labels(conn, request.app.state.gmail, config)
+        names = await classify_labels(conn, gmail_of(request), config)
         await release(conn)
         runs = await start_runs(
             conn,
@@ -95,6 +95,6 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
 async def mark_synced(request: Request, conn: Conn, config: Cfg, key: IdemKey = None) -> Response:
     async def handler() -> StoredResponse:
         rules = await mark_classification_synced(conn)
-        return stored(_view(rules, await classify_labels(conn, request.app.state.gmail, config)))
+        return stored(_view(rules, await classify_labels(conn, gmail_of(request), config)))
 
     return await idempotent(request, conn, key, handler)

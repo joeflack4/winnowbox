@@ -2,37 +2,50 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.testclient import TestClient
 from starlette.requests import Request as StarletteRequest
 
-from app.core import clock
 from app.core.auth import (
-    LOGIN_OVERALL_LIMIT,
     LOGIN_PER_ADDRESS_LIMIT,
+    LOGIN_PER_EMAIL_LIMIT,
     LOGIN_WINDOW,
+    SESSIONS_KEPT,
+    SESSIONS_PER_HOUR,
     SessionData,
-    check_login,
+    _read_session,
+    change_password,
     client_address,
-    configure_auth,
+    end_session,
     hash_agent_token,
     hash_password,
     make_session_cookie,
+    prepare_owner,
     require_agent,
     require_session,
+    session_cache,
     session_cookie_name,
+    sign_in,
+    sign_up,
     verify_password,
 )
 from app.core.config import Config, CoreSecrets
+from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError, install_error_handlers
 
-from .conftest import Conn, connect, make_config
+from .conftest import make_config, put_session
 
 T0 = datetime(2031, 5, 5, 12, 0, tzinfo=UTC)
+CONFIG = make_config(
+    core=CoreSecrets(
+        password_hash=hash_password("correct horse", n=2**4), session_key="k" * 40, owner_email="owner@example.com"
+    )
+)
+OPEN = CONFIG.model_copy(update={"signups_open": True})
 
 
 # ---------------------------------------------------------------- passwords
@@ -102,7 +115,7 @@ def test_garbage_or_missing_header_falls_back_to_the_peer() -> None:
 
 
 def test_ipv6_is_normalised() -> None:
-    assert client_address(request_with([(b"x-forwarded-for", b"2001:DB8:0:0::1")])) == "2001:db8::1"
+    assert client_address(request_with([(b"x-forwarded-for", b"2001:DB8:0:0::1")])) == "2001:db8::/64"
 
 
 # ---------------------------------------------------------------- an app that uses the pieces
@@ -119,9 +132,7 @@ def make_app(config: Config) -> FastAPI:
 
     @app.post("/set")
     async def set_cookie(request: Request, response: Response) -> dict[str, str]:
-        from app.core.auth import _make_cookie_value  # the same value check_login returns
-
-        make_session_cookie(response, _make_cookie_value(config.core.session_key.encode(), T0), config)  # type: ignore[union-attr]
+        make_session_cookie(response, put_session(app), config)
         return {}
 
     @app.get("/agent")
@@ -163,43 +174,13 @@ def test_cookie_name_depends_on_config_only() -> None:
     assert session_cookie_name(make_config()) == "winnowbox_session"
 
 
-def test_tampered_forged_and_expired_cookies_are_refused() -> None:
-    config = make_config()
-    c = TestClient(make_app(config), base_url="http://localhost:8000")
+def test_unknown_cookies_are_refused_without_a_lookup() -> None:
+    c = TestClient(make_app(make_config()), base_url="http://localhost:8000")
     c.post("/set")
-    value = c.cookies.get("winnowbox_session")
-    assert value is not None
-    payload, sig = value.split(".")
-    for bad in (f"{payload}.{sig[:-2]}xx", f"x{payload}.{sig}", payload, "", "a.b.c", f"{payload}."):
+    for bad in ("", "a.b", "x" * 101):  # none of these can be a session, so the database isn't asked
         c.cookies.clear()
         c.cookies.set("winnowbox_session", bad)
         assert c.get("/me").status_code == 401
-    # A cookie signed with another key is refused.
-    other = TestClient(make_app(make_config(core=CoreSecrets(session_key="z" * 40))), base_url="http://localhost:8000")
-    other.post("/set")
-    c.cookies.clear()
-    c.cookies.set("winnowbox_session", other.cookies.get("winnowbox_session") or "")
-    assert c.get("/me").status_code == 401
-
-
-def test_cookie_expires_after_14_days(monkeypatch: pytest.MonkeyPatch) -> None:
-    config = make_config()
-    c = TestClient(make_app(config), base_url="http://localhost:8000")
-    c.post("/set")  # signed as of T0
-    monkeypatch.setattr(clock, "now", lambda: T0 + timedelta(days=14) - timedelta(seconds=1))
-    assert c.get("/me").status_code == 200
-    monkeypatch.setattr(clock, "now", lambda: T0 + timedelta(days=14))
-    assert c.get("/me").status_code == 401
-
-
-def test_changing_the_session_key_signs_everyone_out() -> None:
-    config = make_config()
-    app = make_app(config)
-    c = TestClient(app, base_url="http://localhost:8000")
-    c.post("/set")
-    assert c.get("/me").status_code == 200
-    app.state.config = make_config(core=CoreSecrets(session_key="n" * 40))
-    assert c.get("/me").status_code == 401
 
 
 def test_csrf_token_is_stable_per_session_and_differs_between_sessions() -> None:
@@ -209,12 +190,6 @@ def test_csrf_token_is_stable_per_session_and_differs_between_sessions() -> None
     c2.post("/set")
     assert c1.get("/me").json() == c1.get("/me").json()
     assert c1.get("/me").json() != c2.get("/me").json()
-
-
-def test_no_session_key_means_no_session() -> None:
-    c = TestClient(make_app(make_config(core=CoreSecrets())), base_url="http://localhost:8000")
-    c.cookies.set("winnowbox_session", "a.b")
-    assert c.get("/me").status_code == 401
 
 
 # ---------------------------------------------------------------- agent token
@@ -250,137 +225,121 @@ def test_agent_token_cannot_open_a_session_route() -> None:
     assert TestClient(make_app(config)).get("/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-# ---------------------------------------------------------------- check_login (database)
+# ---------------------------------------------------------------- sign-in (database)
+
+EMAIL = "owner@example.com"
+RIGHT = "correct horse"
 
 
-async def attempt(conn: Conn, address: str, password: str, now: datetime) -> Any:
-    return await check_login(conn, address=address, password=password, now=now, config=make_config())
+@pytest.fixture
+async def db(dsn: str) -> Database:
+    database = Database(dsn)
+    await prepare_owner(database, CONFIG)
+    return database
 
 
-async def fail_code(conn: Conn, address: str, password: str, now: datetime) -> ApiError:
+async def attempt(db: Database, address: str, password: str = RIGHT, *, email: str = EMAIL, now: datetime = T0) -> str:
+    return (await sign_in(db, CONFIG, address=address, email=email, password=password, now=now)).token
+
+
+async def fail_code(
+    db: Database, address: str, password: str = "no", *, email: str = EMAIL, now: datetime = T0
+) -> ApiError:
     with pytest.raises(ApiError) as e:
-        await attempt(conn, address, password, now)
+        await attempt(db, address, password, email=email, now=now)
     return e.value
 
 
-async def test_login_success_returns_a_cookie_value(conn: Conn) -> None:
-    value = await attempt(conn, "198.51.100.1", "correct horse", T0)
-    assert "." in value and "correct" not in value
+async def test_sign_in_gives_a_session_that_ends_after_14_days_or_at_sign_out(db: Database) -> None:
+    token = await attempt(db, "10.0.0.1", email=" Owner@Example.com ")
+    session = await _read_session(db, token, T0)
+    assert session is not None and session.user.is_owner and session.user.email == EMAIL
+    session_cache(db).clear()
+    assert await _read_session(db, token, T0 + timedelta(days=14)) is None
+    assert await _read_session(db, token, T0) is not None
+    await end_session(db, token, OWNER_ID)
+    assert await _read_session(db, token, T0) is None
 
 
-async def test_wrong_password_is_invalid_credentials(conn: Conn) -> None:
-    e = await fail_code(conn, "198.51.100.1", "nope", T0)
-    assert (e.status_code, e.code) == (401, "invalid_credentials")
-
-
-async def test_lockout_after_five_failures_per_address(conn: Conn) -> None:
-    for i in range(LOGIN_PER_ADDRESS_LIMIT):
-        assert (await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=i))).code == "invalid_credentials"
-    e = await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=10))
-    assert (e.status_code, e.code) == (429, "rate_limited")
-    # Even the right password is refused while locked out.
-    assert (await fail_code(conn, "198.51.100.1", "correct horse", T0 + timedelta(seconds=11))).code == "rate_limited"
-    # Another address is not affected.
-    assert await attempt(conn, "198.51.100.2", "correct horse", T0 + timedelta(seconds=12))
-
-
-async def test_retry_after_counts_down_to_the_oldest_failure_leaving_the_window(conn: Conn) -> None:
-    for i in range(5):
-        await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=i * 10))
-    e = await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=100))
-    expected = int((T0 + LOGIN_WINDOW - (T0 + timedelta(seconds=100))).total_seconds()) + 1
-    assert int(e.headers["Retry-After"]) == expected
-
-
-async def test_lockout_ends_when_the_window_passes(conn: Conn) -> None:
-    for i in range(5):
-        await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=i))
+async def test_wrong_password_and_unknown_email_look_the_same(db: Database) -> None:
+    a = await fail_code(db, "10.0.0.1")
+    b = await fail_code(db, "10.0.0.2", email="nobody@example.com")
     assert (
-        await fail_code(conn, "198.51.100.1", "correct horse", T0 + LOGIN_WINDOW - timedelta(seconds=1))
-    ).code == "rate_limited"
-    assert await attempt(conn, "198.51.100.1", "correct horse", T0 + LOGIN_WINDOW + timedelta(seconds=5))
+        (a.status_code, a.code, a.message)
+        == (b.status_code, b.code, b.message)
+        == (401, "invalid_credentials", a.message)
+    )
 
 
-async def test_overall_limit_across_addresses(conn: Conn) -> None:
-    for i in range(LOGIN_OVERALL_LIMIT):
-        await fail_code(conn, f"198.51.100.{i % 250}", "nope", T0 + timedelta(seconds=i))  # never 5 from one address
-    e = await fail_code(conn, "203.0.113.200", "correct horse", T0 + timedelta(seconds=60))
-    assert (e.status_code, e.code) == (429, "rate_limited")
+async def test_an_address_is_stopped_after_five_wrong_tries_until_the_window_passes(db: Database) -> None:
+    for i in range(LOGIN_PER_ADDRESS_LIMIT):
+        assert (await fail_code(db, "10.0.0.1", email=f"p{i}@example.com")).status_code == 401
+    refused = await fail_code(db, "10.0.0.1", RIGHT)
+    assert refused.status_code == 429 and int(refused.headers["Retry-After"]) == 15 * 60 + 1
+    assert await attempt(db, "10.0.0.2")  # another address isn't stopped
+    assert await attempt(db, "10.0.0.1", now=T0 + LOGIN_WINDOW)
 
 
-async def test_success_clears_that_addresses_failures(conn: Conn) -> None:
-    for i in range(4):
-        await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=i))
-    await attempt(conn, "198.51.100.1", "correct horse", T0 + timedelta(seconds=5))
-    for i in range(4):  # four more are allowed again
-        assert (
-            await fail_code(conn, "198.51.100.1", "nope", T0 + timedelta(seconds=10 + i))
-        ).code == "invalid_credentials"
+async def test_a_stranger_cannot_lock_the_owner_out_of_a_browser_they_use(db: Database) -> None:
+    known = await sign_in(db, CONFIG, address="10.0.0.1", email=EMAIL, password=RIGHT, now=T0)
+    for i in range(LOGIN_PER_EMAIL_LIMIT):
+        assert (await fail_code(db, f"10.9.0.{i}")).status_code == 401
+    refused = await fail_code(db, "10.9.0.99", RIGHT)  # guessing from many addresses stops...
+    assert refused.status_code == 429
+    async with db.system() as conn:
+        assert "10.9.0" not in str(await (await conn.execute("select * from login_failures")).fetchall())
+    again = await sign_in(  # ...and the owner's own browser still gets in, from anywhere
+        db, CONFIG, address="10.0.0.77", email=EMAIL, password=RIGHT, now=T0, device=known.device
+    )
+    assert again.device == known.device and await _read_session(db, again.token, T0)
+    session = await _read_session(db, known.token, T0)
+    assert session is not None  # and can change the password
+    await change_password(db, CONFIG, session.user, address="b", current=RIGHT, new="a new password", now=T0)
 
 
-async def test_failed_tries_are_committed_even_if_the_request_rolls_back(dsn: str) -> None:
-    c = await connect(dsn)
-    try:
-        await fail_code(c, "198.51.100.1", "nope", T0)
-        await c.rollback()  # what get_conn does when the route raises
-    finally:
-        await c.close()
-    c2 = await connect(dsn)  # a "restart": new connection, nothing in memory
-    try:
-        cur = await c2.execute("select count(*) as n from login_failures")
-        row = await cur.fetchone()
-        assert row is not None and row["n"] == 1
-    finally:
-        await c2.close()
+async def test_right_passwords_are_limited_too(db: Database) -> None:
+    for _ in range(SESSIONS_PER_HOUR):
+        await attempt(db, "10.0.0.1")
+    assert (await fail_code(db, "10.0.0.1", RIGHT)).status_code == 429
+    later = T0 + timedelta(hours=2)
+    await attempt(db, "10.0.0.1", now=later)
+    async with db.system() as conn:
+        row = await (await conn.execute("select count(*) as n from sessions")).fetchone()
+    assert row == {"n": SESSIONS_KEPT}
 
 
-async def test_counters_survive_a_restart(dsn: str) -> None:
-    for _ in range(5):
-        c = await connect(dsn)
-        try:
-            await fail_code(c, "198.51.100.1", "nope", T0)
-        finally:
-            await c.close()
-    c = await connect(dsn)
-    try:
-        assert (await fail_code(c, "198.51.100.1", "correct horse", T0 + timedelta(seconds=1))).code == "rate_limited"
-    finally:
-        await c.close()
+async def test_guesses_at_the_same_moment_cannot_pass_the_limit(db: Database) -> None:
+    results = await asyncio.gather(*(attempt(db, "10.0.0.1", f"no{i}") for i in range(12)), return_exceptions=True)
+    codes = [r.status_code for r in results if isinstance(r, ApiError)]
+    assert codes.count(401) == LOGIN_PER_ADDRESS_LIMIT and codes.count(429) == 12 - LOGIN_PER_ADDRESS_LIMIT
 
 
-async def test_concurrent_wrong_guesses_cannot_exceed_the_limit(dsn: str) -> None:
-    import asyncio
-
-    async def one(i: int) -> str:
-        c = await connect(dsn)
-        try:
-            with pytest.raises(ApiError) as e:
-                await check_login(
-                    c, address="198.51.100.1", password="nope", now=T0 + timedelta(seconds=i), config=make_config()
-                )
-            return str(e.value.code)
-        finally:
-            await c.close()
-
-    codes = await asyncio.gather(*(one(i) for i in range(12)))
-    assert codes.count("invalid_credentials") == LOGIN_PER_ADDRESS_LIMIT
-    assert codes.count("rate_limited") == 12 - LOGIN_PER_ADDRESS_LIMIT
-
-
-async def test_addresses_are_stored_hashed(conn: Conn) -> None:
-    await fail_code(conn, "198.51.100.77", "nope", T0)
-    cur = await conn.execute("select addr_hash from login_failures")
-    rows = await cur.fetchall()
-    assert rows and "198.51.100.77" not in rows[0]["addr_hash"]
-
-
-async def test_login_is_refused_when_no_password_is_configured(conn: Conn) -> None:
-    config = make_config(core=CoreSecrets(session_key="k" * 40))
+async def test_the_owner_keeps_a_password_chosen_in_the_app(db: Database) -> None:
+    token = await attempt(db, "10.0.0.1")
+    other = await attempt(db, "10.0.0.1")
+    session = await _read_session(db, token, T0)
+    assert session is not None
     with pytest.raises(ApiError) as e:
-        await check_login(conn, address="198.51.100.1", password="anything", now=T0, config=config)
-    assert e.value.code == "invalid_credentials"
+        await change_password(db, CONFIG, session.user, address="a", current="wrong", new="a new password", now=T0)
+    assert e.value.status_code == 403
+    new = await change_password(db, CONFIG, session.user, address="a", current=RIGHT, new="a new password", now=T0)
+    assert await _read_session(db, other, T0) is None and await _read_session(db, new, T0) is not None
+    await prepare_owner(db, CONFIG)  # a restart
+    assert (await fail_code(db, "10.0.0.3", RIGHT)).status_code == 401
+    assert await attempt(db, "10.0.0.1", "a new password")
 
 
-async def test_check_login_uses_configure_auth_when_no_config_is_passed(conn: Conn) -> None:
-    configure_auth(make_config())
-    assert await check_login(conn, address="198.51.100.1", password="correct horse", now=T0)
+async def test_sign_up_limits_and_refusals(db: Database) -> None:
+    async def up(email: str, address: str = "10.0.0.7", config: Config = OPEN, password: str = "long enough") -> str:
+        try:
+            await sign_up(db, config, address=address, email=email, password=password, features=["inbox"], now=T0)
+        except ApiError as e:
+            return e.code
+        return "ok"
+
+    assert await up("a@example.com", config=CONFIG) == "signups_closed"
+    assert await up("not an address") == "validation_error"
+    assert await up("a@example.com") == "ok"
+    assert await up("A@example.com") == "email_taken"
+    assert await up(EMAIL) == "email_taken"
+    assert [await up(f"b{i}@example.com") for i in range(3)] == ["ok", "ok", "rate_limited"]

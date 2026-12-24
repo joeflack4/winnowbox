@@ -1,53 +1,73 @@
-"""Login, sessions and the agent token (guide 11.1).
+"""Accounts, sign-in, sessions and the agent token (guide 11.1, docs/plans/accounts-and-fresh-start.md).
 
-- Password: scrypt hash, ``hmac.compare_digest`` for every comparison.
-- Cookie: a signed value, 14 days, ``HttpOnly``, ``SameSite=Strict``, path ``/``. On an https
-  ``PUBLIC_BASE_URL`` it is named ``__Host-winnowbox_session`` and ``Secure``. For local use and
-  tests on plain ``http://localhost`` (the only http origin ``Config`` accepts) it is named
-  ``winnowbox_session`` without ``Secure``, because browsers and cookie jars refuse ``Secure``
-  cookies on http. The choice comes from configuration, never from the request, so production
-  cannot be downgraded by a header.
-- Failed logins are counted in the database (``login_failures``): 5 per client address and 30 in
-  total in 15 minutes.
-- The agent API uses a bearer token compared by sha256 hash.
+- Password: scrypt hash, compared in constant time. Hashing takes 32 MB and 50 ms or more, so it runs in a thread,
+  at most two at a time, and never while a database connection is held.
+- Session: a random value in a cookie, and its sha256 in the ``sessions`` table for 14 days. Sign-out and a password
+  change end sessions at once. The cookie is ``HttpOnly``, ``SameSite=Strict``, path ``/``. On an https
+  ``PUBLIC_BASE_URL`` it is named ``__Host-winnowbox_session`` and ``Secure``. For local use and tests on plain
+  ``http://localhost`` (the only http origin ``Config`` accepts) it is named ``winnowbox_session`` without
+  ``Secure``, because browsers and cookie jars refuse ``Secure`` cookies on http. The choice comes from
+  configuration, never from the request, so production cannot be downgraded by a header.
+- Tries are counted in the database before the password is checked, and taken back when it was right: per address,
+  and per email. The email limit doesn't stop a browser that signed in to that account in the last 90 days (it
+  has a cookie of its own for that), so a stranger can't lock people out of the browsers they use.
+- An unknown email and a wrong password get the same answer after the same work.
+- The agent API uses a bearer token compared by sha256 hash. It acts for the owner.
+
+These functions take the ``Database`` and open their own short system connections.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import ipaddress
-import json
 import os
+import re
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TypeGuard
+from uuid import UUID
 
 from fastapi import Request, Response
 from psycopg import AsyncConnection
 
 from app.core import clock
 from app.core.config import Config
+from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
+from app.core.seed import seed
 
 __all__ = [
     "AGENT_TOKEN_PREFIX",
     "COOKIE_MAX_AGE",
-    "LOGIN_OVERALL_LIMIT",
+    "FEATURES",
     "LOGIN_PER_ADDRESS_LIMIT",
+    "LOGIN_PER_EMAIL_LIMIT",
     "LOGIN_WINDOW",
     "SessionData",
-    "check_login",
+    "User",
+    "change_password",
     "clear_session_cookie",
     "client_address",
-    "configure_auth",
+    "device_cookie_name",
+    "end_session",
     "hash_agent_token",
     "hash_password",
     "make_session_cookie",
+    "make_sign_in_cookies",
+    "normalize_email",
+    "prepare_owner",
     "require_agent",
     "require_session",
     "session_cookie_name",
+    "set_features",
+    "sign_in",
+    "sign_up",
     "verify_password",
 ]
 
@@ -56,13 +76,30 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_MAXMEM = 128 * 1024 * 1024
 SALT_BYTES = 16
+#: Hashes at the same time (32 MB each, and the container has 512 MB), and how many may wait.
+HASHES_AT_ONCE = 2
+HASHES_WAITING = 20
 
 COOKIE_MAX_AGE = timedelta(days=14)
 LOGIN_WINDOW = timedelta(minutes=15)
 LOGIN_PER_ADDRESS_LIMIT = 5
-LOGIN_OVERALL_LIMIT = 30
-LOGIN_LOCK_KEY = 7_452_031_119
+LOGIN_PER_EMAIL_LIMIT = 30
+SESSIONS_PER_HOUR = 20
+SESSIONS_KEPT = 20
+SESSION_WINDOW = timedelta(hours=1)
+KNOWN_DEVICE_FOR = timedelta(days=90)
+SIGNUP_PER_ADDRESS_LIMIT = 5
+SIGNUP_ADDRESS_WINDOW = timedelta(hours=1)
+SIGNUP_OVERALL_LIMIT = 200
+SIGNUP_OVERALL_WINDOW = timedelta(days=1)
 AGENT_TOKEN_PREFIX = "Bearer "  # noqa: S105 (an HTTP scheme, not a secret)
+PLACEHOLDER_OWNER_EMAIL = "owner@localhost"
+FEATURES = ("inbox", "fresh_start")
+
+#: What a person with a temporary password may still do.
+_OPEN_BEFORE_PASSWORD_CHANGE = frozenset(
+    {("GET", "/api/session"), ("POST", "/api/logout"), ("POST", "/api/account/password")}
+)
 
 _b64 = base64.urlsafe_b64encode
 _unb64 = base64.urlsafe_b64decode
@@ -102,12 +139,53 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+#: Checked when an email has no account, so that it takes as long as a wrong password. No password matches it.
+_NO_ACCOUNT_HASH = f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${_enc(bytes(SALT_BYTES))}${_enc(bytes(32))}"
+
+
+class _HashGate:
+    """At most ``HASHES_AT_ONCE`` hashes run and ``HASHES_WAITING`` wait. More get "busy, try again"."""
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._running = asyncio.Semaphore(HASHES_AT_ONCE)
+        self._waiting = 0
+
+    async def run[T](self, func: Any, *args: Any) -> T:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:  # tests use a new loop each
+            self._loop, self._running, self._waiting = loop, asyncio.Semaphore(HASHES_AT_ONCE), 0
+        if self._waiting >= HASHES_WAITING:
+            raise ApiError(429, "rate_limited", "Busy. Try again in a moment.", headers={"Retry-After": "5"})
+        self._waiting += 1
+        try:
+            async with self._running:
+                result: T = await asyncio.to_thread(func, *args)
+                return result
+        finally:
+            self._waiting -= 1
+
+
+_gate = _HashGate()
+
+
 def hash_agent_token(token: str) -> str:
     """Hex sha256 of the agent bearer token: what ``agent_token_hash`` in the core secret holds."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-# ---------------------------------------------------------------- signed session values
+# ---------------------------------------------------------------- people and sessions
+
+
+@dataclass(frozen=True)
+class User:
+    """The signed-in person. ``require_session`` puts it on ``request.state.user``."""
+
+    id: UUID
+    email: str
+    is_owner: bool
+    must_change_password: bool
+    features: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -115,48 +193,146 @@ class SessionData:
     """What a valid session cookie gives a route. ``csrf_token`` is tied to this session."""
 
     csrf_token: str
+    user: User
+
+
+_USER_COLUMNS = "id, email, is_owner, must_change_password, features"
+_EMAIL = re.compile(r"[^\s@<>\"(),:;\\\x00-\x1f\x7f]{1,64}@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+
+
+def _user(row: dict[str, Any]) -> User:
+    return User(row["id"], row["email"], row["is_owner"], row["must_change_password"], tuple(row["features"]))
+
+
+def normalize_email(email: str) -> str | None:
+    """The address as it is stored (trimmed, lower case), or ``None`` when it can't be one."""
+    value = email.strip().lower()
+    return value if 3 <= len(value) <= 254 and value.isascii() and _EMAIL.fullmatch(value) else None
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(b"winnowbox-session:" + token.encode()).hexdigest()
+
+
+def _is_token(value: str | None) -> TypeGuard[str]:
+    return value is not None and re.fullmatch(r"[A-Za-z0-9_-]{20,100}", value) is not None
+
+
+def _csrf_for(token: str) -> str:
+    return _enc(hmac.new(token.encode(), b"winnowbox-csrf", hashlib.sha256).digest())
+
+
+class _SessionCache:
+    """Sessions read in the last seconds, so a request needs one database connection and not two.
+
+    Ending a session or changing a person removes the entry here at once. A second instance (only while a new
+    version replaces an old one) notices within ``SECONDS``.
+    """
+
+    SECONDS = 20.0
+    MAX = 500
+
+    def __init__(self) -> None:
+        self._items: dict[str, tuple[float, datetime, User]] = {}
+
+    def get(self, token_hash: str, now: datetime) -> User | None:
+        item = self._items.get(token_hash)
+        if item is None:
+            return None
+        read_at, expires, user = item
+        if time.monotonic() - read_at > self.SECONDS or expires <= now:
+            self._items.pop(token_hash, None)
+            return None
+        return user
+
+    def put(self, token_hash: str, expires: datetime, user: User) -> None:
+        if len(self._items) >= self.MAX:
+            self._items.clear()
+        self._items[token_hash] = (time.monotonic(), expires, user)
+
+    def clear(self) -> None:
+        self._items.clear()
+
+    def drop_user(self, user_id: UUID) -> None:
+        self._items = {k: v for k, v in self._items.items() if v[2].id != user_id}
+
+
+def session_cache(db: Database) -> _SessionCache:
+    """The cache that belongs to ``db`` (so two apps in one process share nothing)."""
+    cache: _SessionCache | None = getattr(db, "_winnowbox_sessions", None)
+    if cache is None:
+        cache = _SessionCache()
+        db._winnowbox_sessions = cache  # type: ignore[attr-defined]
+    return cache
 
 
 @dataclass(frozen=True)
-class _Auth:
-    password_hash: str | None
-    session_key: bytes | None
+class SignedIn:
+    """What a sign-in gives the browser: the session cookie's value, and the value that marks a known browser."""
+
+    token: str
+    device: str
 
 
-_auth = _Auth(None, None)
+async def _remember_device(conn: AsyncConnection[Any], user_id: UUID, device: str | None, now: datetime) -> str:
+    """Keep the browser's value if it has one that looks right, and note that it signed in to this account."""
+    value = device if _is_token(device) else _enc(os.urandom(32))
+    await conn.execute(
+        "insert into known_devices (user_id, device_hash, seen_at) values (%s, %s, %s) "
+        "on conflict (user_id, device_hash) do update set seen_at = excluded.seen_at",
+        (user_id, _token_hash(value), now),
+    )
+    await conn.execute(
+        "delete from known_devices where user_id = %s and device_hash not in "
+        "(select device_hash from known_devices where user_id = %s order by seen_at desc limit %s)",
+        (user_id, user_id, SESSIONS_KEPT),
+    )
+    return value
 
 
-def configure_auth(config: Config) -> None:
-    """Remember the password hash and session key for ``check_login`` (called by ``startup``)."""
-    global _auth
-    key = config.core.session_key
-    _auth = _Auth(config.core.password_hash, key.encode() if key else None)
+async def _new_session(conn: AsyncConnection[Any], user_id: UUID, now: datetime) -> str:
+    token = _enc(os.urandom(32))
+    await conn.execute(  # the oldest go when there are too many
+        "delete from sessions where user_id = %s and (expires_at <= %s or token_hash not in "
+        "(select token_hash from sessions where user_id = %s order by created_at desc limit %s))",
+        (user_id, now, user_id, SESSIONS_KEPT - 1),
+    )
+    await conn.execute(
+        "insert into sessions (token_hash, user_id, created_at, expires_at) values (%s, %s, %s, %s)",
+        (_token_hash(token), user_id, now, now + COOKIE_MAX_AGE),
+    )
+    return token
 
 
-def _sign(key: bytes, payload: str) -> str:
-    return _enc(hmac.new(key, payload.encode(), hashlib.sha256).digest())
-
-
-def _csrf_for(key: bytes, sid: str) -> str:
-    return _enc(hmac.new(key, b"csrf:" + sid.encode(), hashlib.sha256).digest())
-
-
-def _make_cookie_value(key: bytes, now: datetime) -> str:
-    payload = _enc(json.dumps({"sid": _enc(os.urandom(18)), "exp": int((now + COOKIE_MAX_AGE).timestamp())}).encode())
-    return f"{payload}.{_sign(key, payload)}"
-
-
-def _read_cookie_value(key: bytes, value: str, now: datetime) -> SessionData | None:
-    try:
-        payload, signature = value.split(".")
-        if not hmac.compare_digest(signature, _sign(key, payload)):
-            return None
-        data: dict[str, Any] = json.loads(_dec(payload))
-        if int(data["exp"]) <= now.timestamp():
-            return None
-        return SessionData(csrf_token=_csrf_for(key, str(data["sid"])))
-    except (ValueError, KeyError, TypeError):
+async def _read_session(db: Database, token: str, now: datetime) -> SessionData | None:
+    if not _is_token(token):
         return None
+    hashed = _token_hash(token)
+    cache = session_cache(db)
+    user = cache.get(hashed, now)
+    if user is None:
+        async with db.system() as conn:
+            cur = await conn.execute(
+                f"select {', '.join('u.' + c for c in _USER_COLUMNS.split(', '))}, s.expires_at "  # noqa: S608
+                "from sessions s join users u on u.id = s.user_id where s.token_hash = %s and s.expires_at > %s",
+                (hashed, now),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        user = _user(row)
+        cache.put(hashed, row["expires_at"], user)
+    return SessionData(csrf_token=_csrf_for(token), user=user)
+
+
+async def end_session(db: Database, token: str | None, user_id: UUID) -> None:
+    """Sign out: the session can't be used again, even by someone who copied the cookie."""
+    if token:
+        async with db.system() as conn:
+            await conn.execute(
+                "delete from sessions where token_hash = %s and user_id = %s", (_token_hash(token), user_id)
+            )
+    session_cache(db).drop_user(user_id)
 
 
 # ---------------------------------------------------------------- cookie helpers
@@ -167,8 +343,26 @@ def session_cookie_name(config: Config) -> str:
     return "__Host-winnowbox_session" if config.secure_cookies else "winnowbox_session"
 
 
+def device_cookie_name(config: Config) -> str:
+    return "__Host-winnowbox_device" if config.secure_cookies else "winnowbox_device"
+
+
+def make_sign_in_cookies(response: Response, signed_in: SignedIn, config: Config) -> None:
+    """Set the session cookie and the known browser's cookie, which only the sign-in limits use."""
+    make_session_cookie(response, signed_in.token, config)
+    response.set_cookie(
+        device_cookie_name(config),
+        signed_in.device,
+        max_age=int(KNOWN_DEVICE_FOR.total_seconds()),
+        path="/",
+        secure=config.secure_cookies,
+        httponly=True,
+        samesite="strict",
+    )
+
+
 def make_session_cookie(response: Response, value: str, config: Config) -> None:
-    """Set the session cookie (value from ``check_login``) on ``response``."""
+    """Set the session cookie (value from ``sign_in``) on ``response``."""
     response.set_cookie(
         session_cookie_name(config),
         value,
@@ -195,30 +389,47 @@ def client_address(request: Request) -> str:
 
     Cloud Run appends the real client address, so earlier entries are whatever the caller sent
     and are ignored. Without the header (or with garbage in the last entry) the socket peer is used.
+    An IPv6 network of 64 bits counts as one address, because one home has all of it.
     """
     values = request.headers.getlist("x-forwarded-for")
     entries = [e.strip() for v in values for e in v.split(",") if e.strip()]
     if entries:
         try:
-            return str(ipaddress.ip_address(entries[-1]))
+            address = ipaddress.ip_address(entries[-1])
         except ValueError:
             pass
+        else:
+            if isinstance(address, ipaddress.IPv6Address):
+                if address.ipv4_mapped:
+                    return str(address.ipv4_mapped)
+                return str(ipaddress.ip_network((address, 64), strict=False))
+            return str(address)
     return request.client.host if request.client else "unknown"
 
 
 async def require_session(request: Request) -> SessionData:
-    """Dependency: the signed-in session, or ``401 unauthorized``."""
+    """Dependency: the signed-in session, or ``401 unauthorized``. Sets ``request.state.user``, which decides whose
+    data, mailbox and settings the rest of the request can reach. Called more than once, it answers the same."""
+    known: SessionData | None = getattr(request.state, "session", None)
+    if known is not None:
+        return known
     config: Config = request.app.state.config
-    key = config.core.session_key
     value = request.cookies.get(session_cookie_name(config))
-    session = _read_cookie_value(key.encode(), value, clock.now()) if key and value else None
+    session = await _read_session(request.app.state.pool, value, clock.now()) if value else None
     if session is None:
         raise ApiError(401, "unauthorized", "Sign in required")
+    if (
+        session.user.must_change_password
+        and (request.method, request.scope.get("path", "")) not in _OPEN_BEFORE_PASSWORD_CHANGE
+    ):
+        raise ApiError(403, "password_change_required", "Choose a new password first")
+    request.state.session = session
+    request.state.user = session.user
     return session
 
 
 async def require_agent(request: Request) -> None:
-    """Dependency for the agent API: ``Authorization: Bearer <token>`` against the stored hash."""
+    """Dependency for the agent API: ``Authorization: Bearer <token>`` against the stored hash. Acts for the owner."""
     config: Config = request.app.state.config
     header = request.headers.get("authorization", "")
     stored = config.core.agent_token_hash
@@ -230,55 +441,259 @@ async def require_agent(request: Request) -> None:
     ok = stored is not None and bool(token) and hmac.compare_digest(hash_agent_token(token), stored.lower())
     if not ok:
         raise ApiError(401, "unauthorized", "Invalid agent token", headers={"WWW-Authenticate": "Bearer"})
+    act_as_owner(request)
 
 
-# ---------------------------------------------------------------- login
+def act_as_owner(request: Request) -> None:
+    """The rest of this request works on the owner's data: the agent API and the test hooks."""
+    request.state.user = User(OWNER_ID, PLACEHOLDER_OWNER_EMAIL, True, False, FEATURES)
 
 
-def _addr_hash(address: str) -> str:
-    return hashlib.sha256(b"winnowbox-login:" + address.encode()).hexdigest()[:32]
+# ---------------------------------------------------------------- limits
 
 
-async def check_login(
-    conn: AsyncConnection[Any], *, address: str, password: str, now: datetime, config: Config | None = None
-) -> str:
-    """Check the password and return a signed session cookie value.
+def _keyed(config: Config, kind: str, value: str) -> str:
+    """A hash that can't be turned back into the address or email without the app's key."""
+    key = (config.core.session_key or "").encode()
+    return hmac.new(key, f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    ``address`` is the client address (``client_address(request)``). Raises ``invalid_credentials``
-    (401) or ``rate_limited`` (429 with ``Retry-After``). **Commits**: the failed-try row is
-    committed before the error is raised, so a rolled-back request cannot undo it. ``config`` is
-    for tests; the app uses what ``configure_auth`` stored.
-    """
-    if config is not None:
-        configure_auth(config)
-    password_hash, key = _auth.password_hash, _auth.session_key
-    addr = _addr_hash(address)
-    since = now - LOGIN_WINDOW
 
-    await conn.rollback()  # leave nothing pending; the lock below starts a fresh transaction
-    await conn.execute("select pg_advisory_xact_lock(%s)", (LOGIN_LOCK_KEY,))
-    await conn.execute("delete from login_failures where failed_at <= %s", (since,))
-    cur = await conn.execute(
-        "select count(*) filter (where addr_hash = %s) as mine, count(*) as total, "
-        "min(failed_at) filter (where addr_hash = %s) as oldest_mine, min(failed_at) as oldest "
-        "from login_failures where failed_at > %s",
-        (addr, addr, since),
+async def _lock(conn: AsyncConnection[Any], names: Sequence[str]) -> None:
+    for name in sorted(names):  # always the same order, so two requests can't wait for each other
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (name,))
+
+
+def _too_many(oldest: datetime | None, window: timedelta, now: datetime, what: str) -> ApiError:
+    retry = max(1, int(((oldest or now) + window - now).total_seconds()) + 1)
+    return ApiError(
+        429, "rate_limited", f"Too many {what} attempts. Try again later.", headers={"Retry-After": str(retry)}
     )
-    row = await cur.fetchone()
-    assert row is not None
-    if row["mine"] >= LOGIN_PER_ADDRESS_LIMIT or row["total"] >= LOGIN_OVERALL_LIMIT:
-        oldest = row["oldest_mine"] if row["mine"] >= LOGIN_PER_ADDRESS_LIMIT else row["oldest"]
-        retry = max(1, int((oldest + LOGIN_WINDOW - now).total_seconds()) + 1)
-        await conn.commit()
-        raise ApiError(
-            429, "rate_limited", "Too many sign-in attempts. Try again later.", headers={"Retry-After": str(retry)}
+
+
+async def _count_login_try(
+    db: Database,
+    *,
+    addr: str,
+    email_hash: str,
+    email: str | None,
+    device: str | None,
+    now: datetime,
+    known: bool = False,
+) -> tuple[int, dict[str, Any] | None]:
+    """Record a try before the password is checked, so tries at the same moment can't pass the limit together.
+
+    Returns the try's id (deleted again when the password was right) and the account's row."""
+    since = now - LOGIN_WINDOW
+    refused: ApiError | None = None
+    async with db.system() as conn:
+        await _lock(conn, [f"login-addr:{addr}", f"login-email:{email_hash}"])
+        await conn.execute("delete from login_failures where failed_at <= %s", (since,))
+        cur = await conn.execute(
+            "select count(*) filter (where addr_hash = %(a)s) as by_addr, "
+            "min(failed_at) filter (where addr_hash = %(a)s) as oldest_addr, "
+            "count(*) filter (where email_hash = %(e)s) as by_email, "
+            "min(failed_at) filter (where email_hash = %(e)s) as oldest_email "
+            "from login_failures where addr_hash = %(a)s or email_hash = %(e)s",
+            {"a": addr, "e": email_hash},
         )
+        counts = await cur.fetchone()
+        assert counts is not None
+        cur = await conn.execute(
+            "select u.id, u.is_owner, u.password_hash, exists (select 1 from known_devices k where k.user_id = u.id "
+            "and k.device_hash = %s and k.seen_at > %s) as known, "
+            "(select count(*) from sessions s where s.user_id = u.id and s.created_at > %s) as new_sessions, "
+            "(select min(created_at) from sessions s where s.user_id = u.id and s.created_at > %s) as oldest_session "
+            "from users u where u.email = %s",
+            (_token_hash(device or ""), now - KNOWN_DEVICE_FOR, now - SESSION_WINDOW, now - SESSION_WINDOW, email),
+        )
+        account = await cur.fetchone()
+        try_id = 0
+        if counts["by_addr"] >= LOGIN_PER_ADDRESS_LIMIT:
+            refused = _too_many(counts["oldest_addr"], LOGIN_WINDOW, now, "sign-in")
+        elif counts["by_email"] >= LOGIN_PER_EMAIL_LIMIT and not (known or (account and account["known"])):
+            refused = _too_many(counts["oldest_email"], LOGIN_WINDOW, now, "sign-in")
+        elif account and account["new_sessions"] >= SESSIONS_PER_HOUR:  # right passwords cost work too
+            refused = _too_many(account["oldest_session"], SESSION_WINDOW, now, "sign-in")
+        else:
+            cur = await conn.execute(
+                "insert into login_failures (addr_hash, email_hash, failed_at) values (%s, %s, %s) returning id",
+                (addr, email_hash, now),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            try_id = row["id"]
+    if refused:
+        raise refused
+    return try_id, account
 
-    if password_hash and key and verify_password(password, password_hash):
-        await conn.execute("delete from login_failures where addr_hash = %s", (addr,))
-        await conn.commit()
-        return _make_cookie_value(key, now)
 
-    await conn.execute("insert into login_failures (addr_hash, failed_at) values (%s, %s)", (addr, now))
-    await conn.commit()
-    raise ApiError(401, "invalid_credentials", "Wrong password")
+async def _count_signup_try(db: Database, *, addr: str, now: datetime) -> None:
+    """At most a few tries from one address in an hour, and a number of new accounts in a day for everyone."""
+    refused: ApiError | None = None
+    async with db.system() as conn:
+        await _lock(conn, ["signup"])
+        await conn.execute("delete from signup_attempts where attempted_at <= %s", (now - SIGNUP_OVERALL_WINDOW,))
+        cur = await conn.execute(
+            "select (select count(*) from users where created_at > %(d)s and not is_owner) as total, "
+            "(select min(created_at) from users where created_at > %(d)s and not is_owner) as oldest, "
+            "count(*) as mine, min(attempted_at) as oldest_mine "
+            "from signup_attempts where addr_hash = %(a)s and attempted_at > %(s)s",
+            {"a": addr, "s": now - SIGNUP_ADDRESS_WINDOW, "d": now - SIGNUP_OVERALL_WINDOW},
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        if row["mine"] >= SIGNUP_PER_ADDRESS_LIMIT:
+            refused = _too_many(row["oldest_mine"], SIGNUP_ADDRESS_WINDOW, now, "sign-up")
+        elif row["total"] >= SIGNUP_OVERALL_LIMIT:
+            refused = _too_many(row["oldest"], SIGNUP_OVERALL_WINDOW, now, "sign-up")
+        else:
+            await conn.execute("insert into signup_attempts (addr_hash, attempted_at) values (%s, %s)", (addr, now))
+    if refused:
+        raise refused
+
+
+# ---------------------------------------------------------------- sign in, sign up, change
+
+
+async def sign_in(
+    db: Database, config: Config, *, address: str, email: str, password: str, now: datetime, device: str | None = None
+) -> SignedIn:
+    """Check the password and return the new cookies' values. ``device`` is the browser's own cookie, if it has one.
+
+    Raises ``invalid_credentials`` (401) or ``rate_limited`` (429 with ``Retry-After``)."""
+    clean = normalize_email(email)
+    addr = _keyed(config, "addr", address)
+    email_hash = _keyed(config, "email", clean or email.strip().lower()[:300])
+    try_id, account = await _count_login_try(db, addr=addr, email_hash=email_hash, email=clean, device=device, now=now)
+    stored = account["password_hash"] if account else None
+    try:
+        right: bool = await _gate.run(verify_password, password, stored or _NO_ACCOUNT_HASH)
+    except ApiError:  # busy: the password wasn't looked at, so it doesn't count
+        async with db.system() as conn:
+            await conn.execute("delete from login_failures where id = %s", (try_id,))
+        raise
+    if not (right and account and stored):
+        raise ApiError(401, "invalid_credentials", "Wrong email or password")
+    async with db.system() as conn:
+        # The password may have changed while it was being checked: then this sign-in is no longer good.
+        cur = await conn.execute(
+            "select 1 from users where id = %s and password_hash = %s for share", (account["id"], stored)
+        )
+        if await cur.fetchone() is None:
+            raise ApiError(401, "invalid_credentials", "Wrong email or password")
+        await conn.execute("delete from login_failures where addr_hash = %s and email_hash = %s", (addr, email_hash))
+        device = await _remember_device(conn, account["id"], device, now)
+        token = await _new_session(conn, account["id"], now)
+    async with db.connection(account["id"]) as conn:  # what a newer version of the app adds
+        await seed(conn, owner=account["is_owner"])
+    return SignedIn(token, device)
+
+
+async def sign_up(
+    db: Database, config: Config, *, address: str, email: str, password: str, features: Sequence[str], now: datetime
+) -> SignedIn:
+    """Make an account and return its cookies' values.
+
+    Raises ``signups_closed`` (403), ``validation_error`` (422), ``rate_limited`` (429) or ``email_taken`` (409)."""
+    if not config.signups_open:
+        raise ApiError(403, "signups_closed", "Sign-ups are closed at the moment")
+    clean = normalize_email(email)
+    if clean is None:
+        raise ApiError(422, "validation_error", "That doesn't look like an email address")
+    if password.strip().lower() == clean:
+        raise ApiError(422, "validation_error", "Choose a password that isn't your email address")
+    addr = _keyed(config, "addr", address)
+    await _count_signup_try(db, addr=addr, now=now)
+    hashed: str = await _gate.run(hash_password, password)
+    async with db.system() as conn:
+        cur = await conn.execute(
+            "insert into users (email, password_hash, features, created_at) values (%s, %s, %s, %s) "
+            "on conflict (email) do nothing returning id",
+            (clean, hashed, _ordered(features), now),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            raise ApiError(409, "email_taken", "There is already an account with that email")
+        user_id: UUID = row["id"]
+        device = await _remember_device(conn, user_id, None, now)
+        token = await _new_session(conn, user_id, now)
+    async with db.connection(user_id) as conn:  # if this fails, the next sign-in does it
+        await seed(conn, owner=False)
+    return SignedIn(token, device)
+
+
+def _ordered(features: Sequence[str]) -> list[str]:
+    chosen = [f for f in FEATURES if f in features]
+    if not chosen or set(features) - set(FEATURES):
+        raise ApiError(422, "validation_error", "Choose at least one feature")
+    return chosen
+
+
+async def change_password(
+    db: Database, config: Config, user: User, *, address: str, current: str, new: str, now: datetime
+) -> str:
+    """Set a new password, end every session of this person, and return a new session cookie's value."""
+    if current == new:
+        raise ApiError(422, "validation_error", "Choose a password that you haven't used here")
+    if new.strip().lower() == user.email:
+        raise ApiError(422, "validation_error", "Choose a password that isn't your email address")
+    addr = _keyed(config, "addr", address)
+    email_hash = _keyed(config, "email", user.email)
+    try_id, account = await _count_login_try(
+        db, addr=addr, email_hash=email_hash, email=user.email, device=None, now=now, known=True
+    )
+    stored = account["password_hash"] if account else None
+    try:
+        right = stored is not None and await _gate.run(verify_password, current, stored)
+        hashed: str = await _gate.run(hash_password, new) if right else ""
+    except ApiError:  # busy: the password wasn't looked at, so it doesn't count
+        async with db.system() as conn:
+            await conn.execute("delete from login_failures where id = %s", (try_id,))
+        raise
+    if not right:
+        raise ApiError(403, "invalid_credentials", "The current password isn't right")
+    async with db.system() as conn:
+        cur = await conn.execute(
+            "update users set password_hash = %s, must_change_password = false "
+            "where id = %s and password_hash = %s returning id",
+            (hashed, user.id, stored),
+        )
+        if await cur.fetchone() is None:
+            raise ApiError(403, "invalid_credentials", "The current password isn't right")
+        await conn.execute("delete from login_failures where id = %s", (try_id,))
+        await conn.execute("delete from sessions where user_id = %s", (user.id,))
+        token = await _new_session(conn, user.id, now)
+    session_cache(db).drop_user(user.id)
+    return token
+
+
+async def set_features(db: Database, user: User, features: Sequence[str]) -> User:
+    """Choose which parts of the app this person uses."""
+    async with db.system() as conn:
+        cur = await conn.execute(
+            f"update users set features = %s where id = %s returning {_USER_COLUMNS}",  # noqa: S608
+            (_ordered(features), user.id),
+        )
+        row = await cur.fetchone()
+    session_cache(db).drop_user(user.id)
+    if row is None:
+        raise ApiError(401, "unauthorized", "Sign in required")
+    return _user(row)
+
+
+async def prepare_owner(db: Database, config: Config) -> None:
+    """At start-up: give the owner's account the core secret's password and address where the database has none yet.
+
+    Never replaces a password or an address that is there, so a change made in the app stays."""
+    email = normalize_email(config.core.owner_email or "")
+    async with db.system() as conn:
+        await conn.execute(
+            "update users set password_hash = coalesce(password_hash, %s) where id = %s",
+            (config.core.password_hash, OWNER_ID),
+        )
+        if email:
+            await conn.execute(
+                "update users set email = %s where id = %s and email = %s "
+                "and not exists (select 1 from users where email = %s)",
+                (email, OWNER_ID, PLACEHOLDER_OWNER_EMAIL, email),
+            )

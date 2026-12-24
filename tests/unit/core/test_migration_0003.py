@@ -8,13 +8,22 @@ from typing import Any
 
 import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from app.core.migrate import MIGRATIONS_DIR, migrate
 from app.core.seed import seed
 from app.core.stores import list_actions
+from tests.pgfixtures import owner_connect, system_connect
 
 pytestmark = pytest.mark.db
+
+
+def only_to_0005(tmp_path: Path) -> Path:
+    """Running 0003 again only makes sense on the schema of its time, before accounts."""
+    folder = tmp_path / "to-0005"
+    folder.mkdir()
+    for f in sorted(MIGRATIONS_DIR.glob("*.sql"))[:5]:
+        shutil.copy(f, folder / f.name)
+    return folder
 
 
 async def live_database(fresh_db: str, tmp_path: Path) -> psycopg.AsyncConnection[Any]:
@@ -23,7 +32,7 @@ async def live_database(fresh_db: str, tmp_path: Path) -> psycopg.AsyncConnectio
     before.mkdir()
     for name in ("0001_init.sql", "0002_thread_counterpart.sql"):
         shutil.copy(MIGRATIONS_DIR / name, before / name)
-    conn = await psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row)
+    conn = await system_connect(fresh_db)
     await migrate(conn, directory=before)
     rows = [  # (seed_key, handler, icon, position)
         ("confirm-classification", "confirm_classification", "check-check", 1),
@@ -97,14 +106,16 @@ async def test_it_is_safe_to_run_twice_and_the_seed_does_not_bring_the_actions_b
 ) -> None:
     conn = await live_database(fresh_db, tmp_path)
     try:
-        await migrate(conn)
+        await migrate(conn, directory=only_to_0005(tmp_path))
         cur = await conn.execute("select id, position, deleted_at, icon, updated_at from actions order by id")
         first = await cur.fetchall()
         await conn.execute((MIGRATIONS_DIR / "0003_fixed_row_buttons.sql").read_text(encoding="utf-8"))  # again
         await conn.commit()
         cur = await conn.execute("select id, position, deleted_at, icon, updated_at from actions order by id")
         assert await cur.fetchall() == first  # nothing moved, nothing re-deleted (deleted_at kept)
-        await seed(conn)
+        await migrate(conn)
+        async with await owner_connect(fresh_db) as owner:
+            await seed(owner)
         keys = [a.key for a in await list_actions(conn)]
         assert "archive" not in keys and "trash" not in keys
         assert await migrate(conn) == []
@@ -113,10 +124,11 @@ async def test_it_is_safe_to_run_twice_and_the_seed_does_not_bring_the_actions_b
 
 
 async def test_a_fresh_database_has_no_archive_or_delete_action(fresh_db: str) -> None:
-    conn = await psycopg.AsyncConnection.connect(fresh_db, row_factory=dict_row)
+    conn = await system_connect(fresh_db)
     try:
         await migrate(conn)
-        await seed(conn)
+        async with await owner_connect(fresh_db) as owner:
+            await seed(owner)
         keys = [a.key for a in await list_actions(conn, include_deleted=True)]
         assert "archive" not in keys and "trash" not in keys
         by = {a.key: a for a in await list_actions(conn)}

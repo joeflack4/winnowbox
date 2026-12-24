@@ -21,6 +21,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from app.core.db import OWNER_ID
 from app.core.errors import ApiError
 
 __all__ = ["KEY_RETENTION", "StoredResponse", "purge_old_keys", "run_idempotent"]
@@ -28,6 +29,9 @@ __all__ = ["KEY_RETENTION", "StoredResponse", "purge_old_keys", "run_idempotent"
 logger = logging.getLogger("winnowbox.idempotency")
 
 KEY_RETENTION = timedelta(hours=48)
+CHANGES_PER_HOUR = 600
+CHANGES_KEPT = 5000  # in 48 hours
+ANSWER_BYTES_KEPT = 10_000_000
 
 
 @dataclass(frozen=True)
@@ -70,10 +74,11 @@ async def run_idempotent(
     if key is None:
         raise ApiError(422, "idempotency_key_missing", "Idempotency-Key header is required")
     request_hash = _request_hash(route, request_body)
+    await _check_allowance(conn, now)
 
     cur = await conn.execute(
         "insert into idempotency_keys (key, route, request_hash, status, created_at) "
-        "values (%s, %s, %s, 'running', %s) on conflict (key) do nothing returning key",
+        "values (%s, %s, %s, 'running', %s) on conflict (user_id, key) do nothing returning key",
         (key, route, request_hash, now),
     )
     claimed = await cur.fetchone() is not None
@@ -117,6 +122,26 @@ async def run_idempotent(
     )
     await conn.commit()
     return response
+
+
+async def _check_allowance(conn: AsyncConnection[Any], now: datetime) -> None:
+    """Everyone but the owner: a limit on changes and on what their stored answers take, so that one account can't
+    fill the database that all share. Their old keys are removed first."""
+    user_id = getattr(conn, "user_id", None)
+    if user_id is None or user_id == OWNER_ID:
+        return
+    await conn.execute("delete from idempotency_keys where created_at < %s", (now - KEY_RETENTION,))
+    cur = await conn.execute(
+        "select count(*) filter (where created_at > %s) as hour, count(*) as kept, "
+        "coalesce(sum(pg_column_size(response)), 0) as bytes from idempotency_keys",
+        (now - timedelta(hours=1),),
+    )
+    row = await cur.fetchone()
+    await conn.commit()
+    if row and (row["hour"] >= CHANGES_PER_HOUR or row["kept"] >= CHANGES_KEPT or row["bytes"] >= ANSWER_BYTES_KEPT):
+        raise ApiError(
+            429, "rate_limited", "That's a lot of changes. Please try again later.", headers={"Retry-After": "900"}
+        )
 
 
 async def purge_old_keys(conn: AsyncConnection[Any], *, now: datetime) -> int:

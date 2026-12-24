@@ -18,12 +18,14 @@ from fastapi import FastAPI
 from psycopg import AsyncConnection
 
 from app.core import clock
-from app.core.auth import configure_auth
-from app.core.config import Config, load_config
-from app.core.db import Database
+from app.core.auth import KNOWN_DEVICE_FOR, prepare_owner
+from app.core.config import Config, config_for, load_config
+from app.core.db import OWNER_ID, Database
 from app.core.idempotency import purge_old_keys
+from app.core.isolation import verify_isolation
 from app.core.migrate import migrate
 from app.core.seed import seed
+from app.gmail.tenants import SampleMailboxes
 
 __all__ = ["purge_expired", "shutdown", "startup"]
 
@@ -41,24 +43,28 @@ def _factory(module: str, name: str) -> Any | None:
 
 
 async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
-    """Delete idempotency keys older than 48 hours, finished runs older than 90 days and old login failures."""
+    """Delete idempotency keys older than 48 hours, finished runs older than 90 days and old
+    sign-in records, for everybody (a system connection)."""
     await purge_old_keys(conn, now=now)
     await conn.execute("delete from runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,))
     await conn.execute("delete from login_failures where failed_at < %s", (now - LOGIN_FAILURE_RETENTION,))
+    await conn.execute("delete from sessions where expires_at < %s", (now,))
+    await conn.execute("delete from signup_attempts where attempted_at < %s", (now - LOGIN_FAILURE_RETENTION,))
+    await conn.execute("delete from known_devices where seen_at < %s", (now - KNOWN_DEVICE_FOR,))
     await conn.commit()
 
 
 async def startup(app: FastAPI) -> None:
     """Load config, migrate, seed, build the adapters and put them on ``app.state``."""
     config: Config = load_config()
-    configure_auth(config)
-    if config.core.password_hash is None or config.core.session_key is None:
-        logger.warning("sign-in is disabled: the core secret has no password_hash or session_key")
     db = Database(config.database_url)
-    async with db.connection() as conn:
+    async with db.system() as conn:
         await migrate(conn)
-        await seed(conn)
         await purge_expired(conn, now=clock.now())
+    await verify_isolation(db)
+    await prepare_owner(db, config)
+    async with db.connection(OWNER_ID) as conn:
+        await seed(conn)
 
     make_gmail = _factory("app.gmail.sync", "make_gmail_client")
     make_runner = _factory("app.runner.service", "make_runner")
@@ -66,6 +72,8 @@ async def startup(app: FastAPI) -> None:
     app.state.pool = db
     app.state.gmail = make_gmail(config, config.gmail_secrets) if make_gmail else None
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
+    app.state.samples = SampleMailboxes()  # for everyone but the owner, whatever the deployed modes are
+    app.state.sample_runner = make_runner(config_for(config, is_owner=False), None) if make_runner else None
     app.state.clock = clock.now
     logger.info("started: gmail=%s runner=%s", config.gmail_mode, config.runner_mode)
 

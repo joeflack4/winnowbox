@@ -168,7 +168,7 @@ insert into threads_cache (id, subject, sender, last_date, last_message_id, last
                            counterpart, sender_kind)
 values (%(id)s, %(subject)s, %(sender)s, %(last_date)s, %(last_message_id)s, %(last_from_owner)s,
         %(label_ids)s::text[], %(history_id)s, %(marker)s, %(counterpart)s, %(sender_kind)s)
-on conflict (id) do update set
+on conflict (user_id, id) do update set
   subject = excluded.subject, sender = excluded.sender, last_date = excluded.last_date,
   last_from_owner = excluded.last_from_owner, label_ids = excluded.label_ids,
   history_id = excluded.history_id, counterpart = excluded.counterpart, sender_kind = excluded.sender_kind,

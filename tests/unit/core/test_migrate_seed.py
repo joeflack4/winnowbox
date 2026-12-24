@@ -12,6 +12,7 @@ from app.core import seed as seed_module
 from app.core.migrate import migrate
 from app.core.seed import ACTION_SEEDS, FORCED_HANDLERS, ActionSeed, seed
 from app.core.stores import get_grouping_settings, list_actions, list_pipeline_steps, list_skills
+from tests.pgfixtures import system_connect
 
 from .conftest import Conn, connect
 
@@ -21,7 +22,7 @@ TABLES = ("settings", "actions", "skills", "pipeline_steps", "classification_rul
 async def snapshot(conn: Conn) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
     for t in TABLES:
-        cur = await conn.execute(f"select * from {t} order by 1")  # noqa: S608
+        cur = await conn.execute(f"select * from {t} order by 1")
         out[t] = await cur.fetchall()
     return out
 
@@ -30,7 +31,7 @@ async def snapshot(conn: Conn) -> dict[str, list[dict[str, Any]]]:
 
 
 async def test_migrations_apply_once(fresh_db: str) -> None:
-    c = await connect(fresh_db)
+    c = await system_connect(fresh_db)
     try:
         assert await migrate(c) == [
             "0001_init.sql",
@@ -38,6 +39,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
             "0005_exclude_hierarchified_to_archive.sql",
+            "0006_accounts.sql",
         ]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
@@ -47,6 +49,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
             "0005_exclude_hierarchified_to_archive.sql",
+            "0006_accounts.sql",
         ]
     finally:
         await c.close()
@@ -54,7 +57,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
 
 async def test_a_later_file_is_applied_alone(fresh_db: str, tmp_path: Path) -> None:
     (tmp_path / "0001_a.sql").write_text("create table a (id int);")
-    c = await connect(fresh_db)
+    c = await system_connect(fresh_db)
     try:
         assert await migrate(c, directory=tmp_path) == ["0001_a.sql"]
         (tmp_path / "0002_b.sql").write_text("create table b (id int); insert into b values (1);")
@@ -66,7 +69,7 @@ async def test_a_later_file_is_applied_alone(fresh_db: str, tmp_path: Path) -> N
 async def test_a_failing_file_rolls_back_and_is_not_recorded(fresh_db: str, tmp_path: Path) -> None:
     (tmp_path / "0001_a.sql").write_text("create table a (id int);")
     (tmp_path / "0002_bad.sql").write_text("create table b (id int); select 1/0;")
-    c = await connect(fresh_db)
+    c = await system_connect(fresh_db)
     try:
         with pytest.raises(Exception, match="zero"):
             await migrate(c, directory=tmp_path)
@@ -75,7 +78,7 @@ async def test_a_failing_file_rolls_back_and_is_not_recorded(fresh_db: str, tmp_
         cur = await c.execute("select to_regclass('b') as b")
         assert (await cur.fetchone()) == {"b": None}
         # The lock was released: another connection can migrate.
-        c2 = await connect(fresh_db)
+        c2 = await system_connect(fresh_db)
         try:
             (tmp_path / "0002_bad.sql").write_text("create table b (id int);")
             assert await migrate(c2, directory=tmp_path) == ["0002_bad.sql"]
@@ -86,7 +89,7 @@ async def test_a_failing_file_rolls_back_and_is_not_recorded(fresh_db: str, tmp_
 
 
 async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: str) -> None:
-    conns = [await connect(fresh_db) for _ in range(4)]
+    conns = [await system_connect(fresh_db) for _ in range(4)]
     try:
         results = await asyncio.gather(*(migrate(c) for c in conns))
         assert sorted(name for r in results for name in r) == [
@@ -95,9 +98,10 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0003_fixed_row_buttons.sql",
             "0004_run_thread_subjects.sql",
             "0005_exclude_hierarchified_to_archive.sql",
+            "0006_accounts.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 5}
+        assert await cur.fetchone() == {"n": 6}
     finally:
         for c in conns:
             await c.close()
@@ -246,7 +250,8 @@ async def test_seeding_does_not_reorder_after_the_owner_reorders(conn: Conn) -> 
 async def test_concurrent_seeding_creates_no_duplicates(fresh_db: str) -> None:
     conns = [await connect(fresh_db) for _ in range(4)]
     try:
-        await migrate(conns[0])
+        async with await system_connect(fresh_db) as system:
+            await migrate(system)
         await asyncio.gather(*(seed(c) for c in conns))
         cur = await conns[0].execute("select count(*) as n, count(distinct seed_key) as d from actions")
         row = await cur.fetchone()

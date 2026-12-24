@@ -115,6 +115,8 @@ gh variable set RUNNER_DELIVERY --body callback
 | `GMAIL_MODE` | `demo`, `real` | `demo` is a fake mailbox of made-up emails |
 | `RUNNER_MODE` | `demo`, `disabled`, `routine`, `local` | `demo` returns canned results; `disabled` turns skill actions off |
 | `RUNNER_MAX_FIRES_PER_HOUR` | whole number, 1 to 10000 | Optional. Only the fallback for how many AI skill runs may start per hour (default 600). The **Claude runs per hour** setting on the Settings page overrides it, so you rarely need this |
+| `SIGNUPS_OPEN` | `0`, `1` | `1` lets anyone make an account (step 11). Unset means closed |
+| `LLM_MODE`, `LLM_MODEL` | `off`, `huggingface`; a model name | Who suggests labels in Fresh Start. `huggingface` needs the secret `winnowbox-hf` |
 | `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
 
 Before the first deploy, check that the planned address is free, so that no other service is replaced. The service is called `winnowbox`, and its address is `https://winnowbox-PROJECTNUMBER.REGION.run.app`. Request it and expect a 404:
@@ -193,13 +195,23 @@ Change a variable with `gh variable set NAME --body VALUE`, then deploy again (p
 
 If `GMAIL_MODE=real` but nothing is connected, the app starts and shows "Gmail is not connected". Nothing ever switches from real to demo on its own after an error.
 
-## 11. Change the password
+## 11. Sign-in address and password
+
+The first time, sign in as `owner@localhost` with the password from step 5. Then set your own address:
 
 ```bash
-.venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
+.venv/bin/python scripts/owner_account.py email
 ```
 
-This makes a new password, replaces the one in your Keychain, and stores its hash. It also replaces the session key, so every browser is signed out. If a later step fails, the Keychain keeps the old password. Deploy again for it to take effect at once. Nothing else in `winnowbox-core` changes.
+**Forgot the password?** This makes a temporary one, saves it in your Keychain as `winnowbox-temp-password`, and signs you out everywhere. The app asks for a new password at the next sign-in:
+
+```bash
+.venv/bin/python scripts/owner_account.py temporary-password
+```
+
+Once the app has a password for you, the one in `winnowbox-core` is no longer used.
+
+**Other people** can make accounts when `SIGNUPS_OPEN` is `1` (a repository variable; anything else means closed). They get a sample mailbox of made-up emails, and never your Gmail, Claude or settings.
 
 To replace the agent token, delete its Keychain item, run the script without options (it makes a new one and stores its hash), then update the routine's environment:
 
