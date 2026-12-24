@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { isRunnerReady, useSkills, useStatus } from "@/api/hooks";
+import { isRunnerReady, useSession, useSkills, useStatus } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
 import type { Action, ActionInput } from "@/api/models";
 import { useCreateAction, useUpdateAction } from "@/api/mutations";
@@ -292,6 +292,8 @@ function SkillField({
   const { toast } = useToast();
   const reasonId = useId();
   const ready = isRunnerReady(status.data);
+  // Reading the skills of a Claude account is for the owner alone.
+  const owner = useSession().data?.user.is_owner ?? true;
   const reason = status.data
     ? "Claude isn't connected, so the list can't be refreshed. Suggestions below still work, and you can type any skill name."
     : "Checking whether Claude is connected.";
@@ -307,23 +309,27 @@ function SkillField({
   return (
     <div className="space-y-2">
       <SkillCombobox id={id} value={value} onChange={onChange} suggestions={skills.data?.skills ?? []} describedBy={describedBy} invalid={invalid} />
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button
-          size="sm"
-          loading={refresh.isPending}
-          aria-disabled={!ready || undefined}
-          aria-describedby={ready ? undefined : reasonId}
-          onClick={start}
-        >
-          Refresh skills
-        </Button>
-        {skills.data?.refreshed_at ? <span className="text-xs text-muted">List updated {formatSyncedAt(skills.data.refreshed_at)}</span> : null}
-        {skills.isError ? <span className="text-xs text-danger">Couldn&rsquo;t load the suggestions. You can still type a name.</span> : null}
-      </div>
-      {!ready ? (
-        <p id={reasonId} className="text-xs text-muted">
-          {reason}
-        </p>
+      {owner ? (
+        <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Button
+              size="sm"
+              loading={refresh.isPending}
+              aria-disabled={!ready || undefined}
+              aria-describedby={ready ? undefined : reasonId}
+              onClick={start}
+            >
+              Refresh skills
+            </Button>
+            {skills.data?.refreshed_at ? <span className="text-xs text-muted">List updated {formatSyncedAt(skills.data.refreshed_at)}</span> : null}
+            {skills.isError ? <span className="text-xs text-danger">Couldn&rsquo;t load the suggestions. You can still type a name.</span> : null}
+          </div>
+          {!ready ? (
+            <p id={reasonId} className="text-xs text-muted">
+              {reason}
+            </p>
+          ) : null}
+        </>
       ) : null}
       {runId ? (
         <RunProgress

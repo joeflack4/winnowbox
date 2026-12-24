@@ -1,12 +1,14 @@
 import { createBrowserRouter, type RouteObject } from "react-router-dom";
+import { NewPasswordPage, SignupPage } from "@/features/account";
 import { ActionsPage } from "@/features/actions";
 import { PlansPage } from "@/features/billing";
 import { ClassificationPage } from "@/features/classification";
+import { FreshStartPage } from "@/features/fresh-start";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
 import { RunsPage } from "@/features/runs";
 import { SettingsPage } from "@/features/settings";
-import { Layout } from "./layout";
+import { Layout, Needs } from "./layout";
 
 /**
  * One route per page. Each page lives in its feature folder behind a fixed export name
@@ -15,13 +17,21 @@ import { Layout } from "./layout";
  */
 export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
+  { path: "/signup", element: <SignupPage /> },
+  { path: "/password", element: <NewPasswordPage /> },
   {
     element: <Layout />,
     children: [
-      { path: "/", element: <InboxPage /> },
-      { path: "/actions", element: <ActionsPage /> },
-      { path: "/runs", element: <RunsPage /> },
-      { path: "/classification", element: <ClassificationPage /> },
+      {
+        element: <Needs feature="inbox" />,
+        children: [
+          { path: "/", element: <InboxPage /> },
+          { path: "/actions", element: <ActionsPage /> },
+          { path: "/runs", element: <RunsPage /> },
+          { path: "/classification", element: <ClassificationPage /> },
+        ],
+      },
+      { element: <Needs feature="fresh_start" />, children: [{ path: "/fresh-start", element: <FreshStartPage /> }] },
       { path: "/settings", element: <SettingsPage /> },
       { path: "/plans", element: <PlansPage /> },
     ],

@@ -6,7 +6,9 @@
     "sections come in the owner's order, Uncategorized first",
     "a thread opens in place under its row, on the same page",
     "ticking adds at once, unticking removes at once, there is no Save",
-    "Classify one email: the row works, then moves to the AI section of the label chosen"
+    "Classify one email: the row works, then moves to the AI section of the label chosen",
+    "Fresh Start: set up, then approve a new label and one of your own",
+    "signing up for Fresh Start only shows Fresh Start and Settings"
   ],
   "phone-390": [
     "tapping the subject opens the email in place and a second tap closes it"

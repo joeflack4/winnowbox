@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Tags } from "lucide-react";
+import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Sparkles, Tags } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ApiError, request, setCsrfToken } from "@/api/client";
+import { ApiError } from "@/api/client";
+import type { Feature } from "@/api/models";
 import { isRunnerReady, useActions, useInbox, useSession, useStatus } from "@/api/hooks";
 import { useClassifyAll } from "@/api/mutations";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { signOut } from "@/features/account/signOut";
 import { Tooltip } from "@/components/ui/tooltip";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
@@ -18,13 +20,25 @@ import { cn } from "@/lib/cn";
 import { StatusBanners } from "./banners";
 import { SyncProvider, useSync } from "./sync";
 
+/** The pages, and the feature each one belongs to (Settings belongs to everybody). */
 const links = [
-  { to: "/", label: "Inbox", icon: Inbox, end: true },
-  { to: "/actions", label: "Actions", icon: ListChecks, end: false },
-  { to: "/runs", label: "Runs", icon: PlayCircle, end: false },
-  { to: "/classification", label: "Classification", icon: Tags, end: false },
-  { to: "/settings", label: "Settings", icon: Settings, end: false },
-];
+  { to: "/", label: "Inbox", icon: Inbox, end: true, feature: "inbox" },
+  { to: "/fresh-start", label: "Fresh Start", icon: Sparkles, end: false, feature: "fresh_start" },
+  { to: "/actions", label: "Actions", icon: ListChecks, end: false, feature: "inbox" },
+  { to: "/runs", label: "Runs", icon: PlayCircle, end: false, feature: "inbox" },
+  { to: "/classification", label: "Classification", icon: Tags, end: false, feature: "inbox" },
+  { to: "/settings", label: "Settings", icon: Settings, end: false, feature: null },
+] as const;
+
+function useHas(feature: Feature): boolean {
+  return useSession().data?.user.features.includes(feature) ?? false;
+}
+
+/** A page of one feature. Without it, `/` and every other page goes to the one the person has. */
+export function Needs({ feature }: { feature: Feature }) {
+  if (useHas(feature)) return <Outlet />;
+  return <Navigate to={feature === "inbox" ? "/fresh-start" : "/"} replace />;
+}
 
 /** The signed-in frame: top bar, banners and the page. Redirects to the login page without a session. */
 export function Layout() {
@@ -52,26 +66,36 @@ export function Layout() {
     );
   }
 
+  const { user } = session.data;
+  if (user.must_change_password) return <Navigate to="/password" replace />;
+  const inbox = user.features.includes("inbox");
+
   return (
-    <SyncProvider>
+    // Keyed by person, so nothing typed or ticked carries over to someone else.
+    <SyncProvider key={user.email} enabled={inbox}>
       <RunDetailsProvider>
-        <Shell />
+        <Shell inbox={inbox} />
       </RunDetailsProvider>
     </SyncProvider>
   );
 }
 
-function Shell() {
+function RunPolling() {
   useRunPolling();
+  return null;
+}
+
+function Shell({ inbox }: { inbox: boolean }) {
   return (
     <div className="min-h-screen">
+      {inbox ? <RunPolling /> : null}
       <a
         href="#main"
         className="sr-only z-50 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-fg focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
       >
         Skip to content
       </a>
-      <TopBar />
+      <TopBar inbox={inbox} />
       <div className="mx-auto max-w-5xl px-4 pt-4">
         <StatusBanners />
         <main id="main" className="mt-4 outline-none" tabIndex={-1}>
@@ -95,28 +119,66 @@ function Wordmark() {
   );
 }
 
-function TopBar() {
-  const { syncing, progress, sync } = useSync();
+function TopBar({ inbox }: { inbox: boolean }) {
+  const { syncing, progress } = useSync();
+  const session = useSession();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const features = session.data?.user.features ?? [];
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-border/70 bg-bg/85 backdrop-blur-md">
+      <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
+        <Wordmark />
+        <nav aria-label="Main" className="flex items-center gap-0.5">
+          {links
+            .filter((item) => item.feature === null || features.includes(item.feature))
+            .map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                aria-label={label}
+                className={({ isActive }) =>
+                  cn(
+                    "relative flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-sm whitespace-nowrap text-muted transition-colors hover:bg-surface-2 hover:text-text sm:px-2.5",
+                    isActive && "bg-surface-2 text-text after:absolute after:inset-x-2 after:-bottom-[0.5625rem] after:h-0.5 after:rounded-full after:bg-accent",
+                  )
+                }
+              >
+                <Icon aria-hidden className="size-4" strokeWidth={1.75} />
+                <span className="hidden lg:inline">{label}</span>
+              </NavLink>
+            ))}
+        </nav>
+
+        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+          {inbox ? <InboxTools /> : null}
+          <IconButton icon={LogOut} label="Sign out" onClick={() => void signOut(client).then(() => navigate("/login", { replace: true }))} />
+        </div>
+      </div>
+      {syncing ? (
+        <div className="mx-auto max-w-5xl px-4 pb-1.5">
+          <Progress label="Sync progress" done={progress?.done} total={progress?.total} />
+          <p role="status" className="mt-1 text-xs text-muted tabular-nums">
+            {progress ? `Syncing ${progress.done} of ${progress.total}` : "Syncing"}
+          </p>
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
+/** Sync and Classify all: only where there is an inbox. */
+function InboxTools() {
+  const { syncing, sync } = useSync();
   const inbox = useInbox();
   const status = useStatus();
   const actions = useActions();
   const classifyAll = useClassifyAll();
   const { toast } = useToast();
-  const client = useQueryClient();
-  const navigate = useNavigate();
   const runnerReady = isRunnerReady(status.data);
   const classifyLabel = actions.data?.find((action) => action.handler === "classify_all")?.label ?? "Classify all";
-
-  const signOut = async () => {
-    try {
-      await request("POST", "/api/logout", { idempotent: false });
-    } catch {
-      // Signing out locally is still right if the server is unreachable.
-    }
-    setCsrfToken(null);
-    client.clear();
-    navigate("/login", { replace: true });
-  };
 
   const startClassifyAll = () =>
     classifyAll.mutateAsync().then(
@@ -125,34 +187,11 @@ function TopBar() {
     );
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/70 bg-bg/85 backdrop-blur-md">
-      <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-2">
-        <Wordmark />
-        <nav aria-label="Main" className="flex items-center gap-0.5">
-          {links.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              aria-label={label}
-              className={({ isActive }) =>
-                cn(
-                  "relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-text sm:px-3",
-                  isActive && "bg-surface-2 text-text after:absolute after:inset-x-2.5 after:-bottom-[0.5625rem] after:h-0.5 after:rounded-full after:bg-accent",
-                )
-              }
-            >
-              <Icon aria-hidden className="size-4" strokeWidth={1.75} />
-              <span className="hidden md:inline">{label}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="ml-auto flex items-center gap-1.5">
+    <>
           <Tooltip content={`Last synced ${formatSyncedAt(inbox.data?.synced_at ?? null)}`}>
             <Button variant="ghost" size="sm" onClick={() => void sync()} disabled={syncing} aria-label="Sync">
               <RefreshCw aria-hidden className={cn("size-4", syncing && "animate-spin")} />
-              <span className="hidden sm:inline">Sync</span>
+              <span className="hidden md:inline">Sync</span>
             </Button>
           </Tooltip>
           <Tooltip content={runnerReady ? "Ask Claude to label every Uncategorized email" : "Claude is not connected"}>
@@ -165,22 +204,11 @@ function TopBar() {
               aria-label={classifyLabel}
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}
-              <span className="hidden sm:inline">
+              <span className="hidden md:inline">
                 {classifyAll.isPending && classifyAll.remaining ? `${classifyLabel}: ${classifyAll.remaining} left` : classifyLabel}
               </span>
             </Button>
           </Tooltip>
-          <IconButton icon={LogOut} label="Sign out" onClick={() => void signOut()} />
-        </div>
-      </div>
-      {syncing ? (
-        <div className="mx-auto max-w-5xl px-4 pb-1.5">
-          <Progress label="Sync progress" done={progress?.done} total={progress?.total} />
-          <p role="status" className="mt-1 text-xs text-muted tabular-nums">
-            {progress ? `Syncing ${progress.done} of ${progress.total}` : "Syncing"}
-          </p>
-        </div>
-      ) : null}
-    </header>
+    </>
   );
 }

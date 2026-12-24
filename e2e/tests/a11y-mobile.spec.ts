@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, httpError, PASSWORD, test } from "../helpers/app";
+import { EMAIL, expect, httpError, PASSWORD, test } from "../helpers/app";
 import { openInbox, openPage, openThread, row, rowButton, section } from "../helpers/ui";
 
 type Page = import("@playwright/test").Page;
@@ -45,6 +45,7 @@ test.describe("signed out", () => {
     await expectNoAxeViolations(page, "the sign-in page");
     await expectNoHorizontalScroll(page, "the sign-in page");
     // with an error showing, too
+    await page.getByLabel("Email").fill(EMAIL);
     await page.getByLabel("Password").fill("wrong-password-for-axe-check");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toBeVisible();
@@ -53,7 +54,9 @@ test.describe("signed out", () => {
 
   test("the main flow works by keyboard alone: sign in, select, open, reply, archive", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByLabel("Password")).toBeFocused();
+    await expect(page.getByLabel("Email")).toBeFocused();
+    await page.keyboard.type(EMAIL);
+    await page.keyboard.press("Tab");
     await page.keyboard.type(PASSWORD);
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();

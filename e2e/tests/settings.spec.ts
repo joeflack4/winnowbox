@@ -1,4 +1,4 @@
-import { expect, httpError, PASSWORD, test } from "../helpers/app";
+import { EMAIL, PASSWORD, expect, httpError, test } from "../helpers/app";
 import { openPage, row, section, sectionTitles } from "../helpers/ui";
 
 type Page = import("@playwright/test").Page;
@@ -115,6 +115,7 @@ test("settings are the owner's, saved on the server: they are there after signin
   await expect(page.getByRole("button", { name: "Move Family up" })).toBeEnabled();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();

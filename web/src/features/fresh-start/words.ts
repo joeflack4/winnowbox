@@ -1,0 +1,40 @@
+import type { FreshStartRun, PauseReason, Proposal } from "@/api/models";
+
+export const plural = (n: number, word = "email") => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The run is still reading emails, so `step` has to be called. */
+export function isReading(run: FreshStartRun): boolean {
+  return run.status === "collecting" || run.status === "pass1" || run.status === "pass2";
+}
+
+export const SURE: Record<NonNullable<Proposal["confidence"]>, string> = {
+  high: "Very sure",
+  medium: "Fairly sure",
+  low: "Not very sure",
+};
+
+const UNAVAILABLE = "Unavailable right now. Please check back later. Everything so far is saved.";
+
+export function pauseWords(reason: PauseReason, demoLimit: number): string {
+  switch (reason) {
+    case "demo_limit":
+      return `This is a demo version, and you've used its ${demoLimit} emails. Everything so far is saved.`;
+    case "daily_limit":
+      return "This demo has reached today's limit for everyone. Press Continue tomorrow. Everything so far is saved.";
+    case "busy":
+      return "The AI service is busy. Wait a minute, then press Continue. Everything so far is saved.";
+    default:
+      return UNAVAILABLE;
+  }
+}
+
+/** What approving a whole group will do, said before it is done. */
+export function approveSentence(label: string, isNew: boolean, count: number): string {
+  return isNew ? `Creates the label ${label} and adds it to ${plural(count)}.` : `Adds your label ${label} to ${plural(count)}.`;
+}
+
+/** "Name <address>" split for showing. */
+export function senderName(sender: string): { name: string; address: string } {
+  const match = /^\s*"?(.*?)"?\s*<([^>]+)>\s*$/.exec(sender);
+  return match?.[2] ? { name: match[1] || match[2], address: match[2] } : { name: sender, address: sender };
+}

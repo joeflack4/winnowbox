@@ -95,6 +95,17 @@ describe("errors", () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it("does not treat a wrong password as signed out, and does treat a temporary password that way", async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    const answer = (status: number, code: string) => () => HttpResponse.json({ error: { code, message: "No" } }, { status });
+    server.use(http.post("/api/account/password", answer(401, "invalid_credentials")), http.get("/api/inbox", answer(403, "password_change_required")));
+    await expect(api.post("/api/account/password", {}, { idempotent: false })).rejects.toMatchObject({ code: "invalid_credentials" });
+    expect(handler).not.toHaveBeenCalled();
+    await expect(api.get("/api/inbox")).rejects.toMatchObject({ status: 403 });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
   it("copes with a non-JSON error", async () => {
     server.use(http.get("/api/ping", () => new HttpResponse("oops", { status: 503 })));
     await expect(api.get("/api/ping")).rejects.toMatchObject({ status: 503, code: "unknown" });

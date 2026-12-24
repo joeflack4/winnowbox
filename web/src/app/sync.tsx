@@ -20,11 +20,11 @@ export interface SyncApi {
 const SyncContext = createContext<SyncApi | null>(null);
 
 /**
- * Owns Sync for the whole app: once on load, again when the tab regains focus (at most every 30
+ * Owns Sync for the whole app (off for people without the inbox): once on load, again when the tab regains focus (at most every 30
  * seconds), and whenever the Sync button is pressed. Each repeat after a 202 is a new request
  * with a new Idempotency-Key.
  */
-export function SyncProvider({ children }: { children: ReactNode }) {
+export function SyncProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const client = useQueryClient();
   const { toast } = useToast();
   const [syncing, setSyncing] = useState(false);
@@ -34,7 +34,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   const sync = useCallback(
     async (options?: { full?: boolean }) => {
-      if (running.current) return;
+      if (running.current || !enabled) return;
       running.current = true;
       lastStart.current = Date.now();
       setSyncing(true);
@@ -68,7 +68,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         void client.invalidateQueries({ queryKey: queryKeys.status });
       }
     },
-    [client, toast],
+    [client, toast, enabled],
   );
 
   useEffect(() => {

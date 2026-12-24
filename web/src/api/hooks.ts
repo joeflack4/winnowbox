@@ -3,12 +3,14 @@ import { useSyncExternalStore } from "react";
 import { api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
+import { resetDrafts } from "@/features/thread/drafts";
 import type {
   Action,
   Classification,
   Inbox,
   Label,
   PipelineStep,
+  PublicConfig,
   Run,
   SessionInfo,
   Settings,
@@ -17,13 +19,22 @@ import type {
   ThreadDetail,
 } from "./models";
 
-/** The signed-in session. A 401 here means "go to login". Also stores the CSRF token. */
+/**
+ * The signed-in session. A 401 here means "go to login". Also stores the CSRF token. When the answer is for
+ * another person than before (they signed in elsewhere in this browser), everything cached is thrown away.
+ */
 export function useSession() {
+  const client = useQueryClient();
   return useQuery({
     queryKey: queryKeys.session,
     queryFn: async () => {
       const session = await api.get<SessionInfo>("/api/session");
       setCsrfToken(session.csrf_token);
+      const before = client.getQueryData<SessionInfo>(queryKeys.session);
+      if (before && before.user.email !== session.user.email) {
+        resetDrafts();
+        void client.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
+      }
       return session;
     },
     staleTime: 5 * 60_000,
@@ -140,4 +151,9 @@ export function useDocumentVisible(): boolean {
     () => document.visibilityState !== "hidden",
     () => true,
   );
+}
+
+/** What the signed-out pages need: whether new people may sign up. */
+export function usePublicConfig() {
+  return useQuery({ queryKey: queryKeys.publicConfig, queryFn: () => api.get<PublicConfig>("/api/public-config"), staleTime: 60_000 });
 }

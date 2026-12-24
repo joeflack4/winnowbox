@@ -8,10 +8,17 @@ export function StatusBanners() {
   const status = useStatus();
   const gmail = status.data?.gmail.state;
   const runner = status.data?.runner.state;
-  const demo = gmail === "demo" || runner === "demo" || session.data?.mode.gmail === "demo";
+  const user = session.data?.user;
+  const sample = user?.mailbox === "sample";
+  const demo = !sample && (gmail === "demo" || runner === "demo" || session.data?.mode.gmail === "demo");
 
   return (
     <div className="space-y-2 empty:hidden">
+      {sample ? (
+        <Banner tone="info">
+          <strong className="font-medium">Sample mailbox:</strong> made-up emails. Nothing here touches a real mailbox.
+        </Banner>
+      ) : null}
       {demo ? (
         <Banner tone="info">
           <strong className="font-medium">Demo mode.</strong> You&rsquo;re looking at made-up mail. Nothing here touches a real mailbox.
@@ -27,7 +34,7 @@ export function StatusBanners() {
           Gmail is disconnected. Reconnect it to see your mail.
         </Banner>
       ) : null}
-      {runner === "not_connected" || runner === "disabled" ? (
+      {user?.features.includes("inbox") !== false && (runner === "not_connected" || runner === "disabled") ? (
         <Banner tone="warn" action={<Link to="/settings" className="font-medium text-accent hover:underline">Connections</Link>}>
           Claude isn&rsquo;t connected. Actions that need Claude are turned off; the rest still work.
         </Banner>

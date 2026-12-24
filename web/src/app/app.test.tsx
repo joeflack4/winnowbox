@@ -37,6 +37,7 @@ describe("signed in", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual([
       "Inbox",
+      "Fresh Start",
       "Actions",
       "Runs",
       "Classification",
@@ -52,9 +53,10 @@ describe("signed in", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("shows the demo banner in demo mode", async () => {
+  it("says the mail is made up, once", async () => {
     renderAt("/");
-    expect(await screen.findByText(/Demo mode\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Sample mailbox:/)).toBeInTheDocument();
+    expect(screen.queryByText(/Demo mode\./)).toBeNull();
   });
 
   it("shows banners when Gmail or Claude is not connected", async () => {

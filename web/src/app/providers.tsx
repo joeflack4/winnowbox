@@ -7,7 +7,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 /**
  * App-wide providers: TanStack Query, tooltips and toasts. A 401 from any call refetches the
- * session, which also fails with 401, and the layout then redirects to the login page.
+ * session, which also fails with 401, and the layout then redirects to the login page. A temporary
+ * password is found the same way: the session says so, and the layout redirects.
  */
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => {

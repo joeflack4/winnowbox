@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
-import { isRunnerReady, useClassification, useLabels, useSettings, useStatus } from "@/api/hooks";
+import { isRunnerReady, useClassification, useLabels, useSession, useSettings, useStatus } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
 import { useCreateLabel } from "@/api/mutations";
 import type { Classification } from "@/api/models";
@@ -64,6 +64,8 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
   const [openName, setOpenName] = useState<string | null>(null);
   const toggle = (name: string) => setOpenName((current) => (current === name ? null : name));
   const save = useSaveClassification();
+  // Keeping the Claude skill in step is the owner's job alone.
+  const owner = useSession().data?.user.is_owner ?? true;
   const { toast } = useToast();
   const generalId = useId();
   const archiveId = useId();
@@ -220,7 +222,7 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
       </div>
 
       <Preview text={data.preview} dirty={dirty} />
-      <SkillStatus data={data} dirty={dirty} />
+      {owner ? <SkillStatus data={data} dirty={dirty} /> : null}
     </form>
   );
 }

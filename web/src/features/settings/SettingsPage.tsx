@@ -5,6 +5,8 @@ import type { Status } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { AccountCard } from "@/features/account/AccountCard";
+import { AiAccountsCard } from "@/features/account/AiAccountsCard";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { MAX_ROW_BUTTONS, MIN_ROW_BUTTONS } from "@/features/inbox/rowlayout";
 import { ActionOrder } from "./ActionOrder";
@@ -21,16 +23,32 @@ const MAX_FIRES_PER_HOUR = 10000;
 
 /** Settings: how sections are ordered, which labels are not groups, action order, labels and connections. */
 export function SettingsPage() {
+  const session = useSession();
+  const inbox = session.data?.user.features.includes("inbox") ?? true;
+  // The Claude connection, its limit and the skills it runs are the owner's alone.
+  const owner = session.data?.user.is_owner ?? true;
   return (
     <div className="space-y-5 pb-10">
-      <PageHeader title="Settings" intro="How your inbox is arranged, and what Winnowbox is connected to. Changes show here only after the server has saved them." />
-      <Card
-        id="section-order-heading"
-        title="Section order"
-        intro="Base labels only. A label's unconfirmed ?label section always follows it, so it has no place of its own."
-      >
-        <SectionOrder />
-      </Card>
+      <PageHeader
+        title="Settings"
+        intro={
+          !inbox
+            ? "Your account and your labels. Changes show here only after the server has saved them."
+            : owner
+              ? "How your inbox is arranged, and what Winnowbox is connected to. Changes show here only after the server has saved them."
+              : "Your account, and how your inbox is arranged. Changes show here only after the server has saved them."
+        }
+      />
+      <AccountCard />
+      {inbox ? (
+        <Card
+          id="section-order-heading"
+          title="Section order"
+          intro="Base labels only. A label's unconfirmed ?label section always follows it, so it has no place of its own."
+        >
+          <SectionOrder />
+        </Card>
+      ) : null}
       <Card
         id="non-groups-heading"
         title="Labels that are not groups"
@@ -38,32 +56,43 @@ export function SettingsPage() {
       >
         <NonGroups />
       </Card>
-      <Card
-        id="row-buttons-heading"
-        title="Buttons on each row"
-        intro="The first N of Move to group, Label, Archive, then your actions. Anything cut is in the row's ellipsis menu, which is always there."
-      >
-        <RowButtons />
-      </Card>
-      <Card
-        id="fire-cap-heading"
-        title="Claude runs per hour"
-        intro="How many AI skill runs Winnowbox may start per hour; requests over the limit are refused."
-      >
-        <FireCap />
-      </Card>
-      <Card id="action-order-heading" title="Action order">
-        <ActionOrder />
-      </Card>
+      {inbox ? (
+        <Card
+          id="row-buttons-heading"
+          title="Buttons on each row"
+          intro="The first N of Move to group, Label, Archive, then your actions. Anything cut is in the row's ellipsis menu, which is always there."
+        >
+          <RowButtons />
+        </Card>
+      ) : null}
+      {inbox && owner ? (
+        <Card
+          id="fire-cap-heading"
+          title="Claude runs per hour"
+          intro="How many AI skill runs Winnowbox may start per hour; requests over the limit are refused."
+        >
+          <FireCap />
+        </Card>
+      ) : null}
+      {inbox ? (
+        <Card id="action-order-heading" title="Action order">
+          <ActionOrder />
+        </Card>
+      ) : null}
       <Card id="labels-heading" title="Labels">
         <LabelManager />
       </Card>
-      <Card id="connections-heading" title="Connections">
-        <Connections />
-      </Card>
-      <Card id="pipeline-heading" title="Pipeline steps" intro="The steps Apply to jobs can run. Read only for now.">
-        <PipelineSteps />
-      </Card>
+      <AiAccountsCard />
+      {inbox && owner ? (
+        <>
+          <Card id="connections-heading" title="Connections">
+            <Connections />
+          </Card>
+          <Card id="pipeline-heading" title="Pipeline steps" intro="The steps Apply to jobs can run. Read only for now.">
+            <PipelineSteps />
+          </Card>
+        </>
+      ) : null}
     </div>
   );
 }

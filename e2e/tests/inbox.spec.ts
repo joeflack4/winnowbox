@@ -6,12 +6,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the made-up mail is marked as such on every page", async ({ page }) => {
-  const banner = page.getByRole("status").filter({ hasText: "Demo mode." });
-  await expect(banner).toContainText("made-up mail");
+  const banner = page.getByRole("status").filter({ hasText: "Sample mailbox:" });
+  await expect(banner).toContainText("made-up emails");
   await expect(banner).toContainText("Nothing here touches a real mailbox");
   for (const path of ["/actions", "/settings", "/classification"]) {
     await page.goto(path);
-    await expect(page.getByRole("status").filter({ hasText: "Demo mode." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Sample mailbox:" })).toBeVisible();
   }
 });
 

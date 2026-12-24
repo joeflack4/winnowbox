@@ -44,7 +44,10 @@ export function setCsrfToken(token: string | null): void {
   csrfToken = token;
 }
 
-/** Called once for any 401 except from the session and login routes. */
+/**
+ * Called when the server says the browser may not go on as it is: signed out (401), or a temporary password
+ * that has to be changed first (403 `password_change_required`). A wrong password is neither.
+ */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
@@ -116,7 +119,8 @@ export async function request<T>(method: Method, path: string, options: RequestO
 
   if (!response.ok) {
     const error = await parseError(response);
-    if (response.status === 401 && !NO_401_HANDLER.has(path)) unauthorizedHandler?.();
+    const signedOut = response.status === 401 && error.code !== "invalid_credentials" && !NO_401_HANDLER.has(path);
+    if (signedOut || error.code === "password_change_required") unauthorizedHandler?.();
     throw error;
   }
   if (response.status === 204) return { status: 204, data: undefined as T };
