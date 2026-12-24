@@ -690,6 +690,160 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/fresh-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the Fresh Start page needs before a run.
+         * @description `unlabelled_count` counts the inbox, and stops at 3000 (which then means 3000 or more). It is
+         *     null when the mailbox is not connected or did not answer in time. The rest is still answered.
+         */
+        get: operations["getFreshStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a run. One unfinished run per person.
+         * @description Answers 409 `run_active` when the person has a run that is collecting, pass1, pass2 or paused.
+         *     `presets` are the keys of the preset labels switched on. An unknown key is a 422.
+         */
+        post: operations["startFreshStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run. */
+        get: operations["getFreshStartRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Do the next bounded part of a run (about 20 seconds at most).
+         * @description Call again (with a new idempotency key) while the status is `collecting`, `pass1` or `pass2`.
+         *     A `paused` run says why in `pause_reason`; calling `step` tries to continue it. While another
+         *     `step` of the same run is working, this one answers at once with the run as it is.
+         */
+        post: operations["stepFreshStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a run. Its suggestions stay. A finished run is returned unchanged. */
+        post: operations["cancelFreshStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of a run's suggestions (up to 100), newest email first. */
+        get: operations["listFreshStartProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject suggestions. Approving adds the label in the mailbox.
+         * @description Approving adds one label to each email and creates the label once if it is new. It never archives
+         *     and never removes a label. An email that got a label meanwhile is left alone and reported `failed`.
+         *     `label` replaces the suggested label, and is needed to approve an `unclear` email.
+         */
+        post: operations["decideFreshStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** AI accounts that could be connected later. None can be yet, and no route accepts a key. */
+        get: operations["listAiProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/runs/{id}/result": {
         parameters: {
             query?: never;
@@ -896,7 +1050,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "email_taken" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "email_taken" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1459,7 +1613,144 @@ export type components = {
             limits: components["schemas"]["JobLimits"];
         };
         /** @enum {string} */
-        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "get_thread" | "get_message" | "modify_thread" | "trash_thread" | "send" | "history_since";
+        FreshStartScope: "inbox" | "all_mail";
+        /**
+         * @description `headers` reads sender and subject. `bodies` also reads the newest message of the emails still unclear after that.
+         * @enum {string}
+         */
+        FreshStartDepth: "headers" | "bodies";
+        /**
+         * @description `ready` means there is nothing left to read.
+         * @enum {string}
+         */
+        FreshStartStatus: "collecting" | "pass1" | "pass2" | "paused" | "ready" | "cancelled" | "failed";
+        /** @enum {string} */
+        PauseReason: "demo_limit" | "daily_limit" | "out_of_credit" | "busy" | "provider_down" | "not_configured";
+        /** @enum {string} */
+        ProposalStatus: "proposed" | "unclear" | "applied" | "rejected" | "failed";
+        /** @enum {string} */
+        Confidence: "high" | "medium" | "low";
+        PresetLabel: {
+            key: string;
+            name: string;
+            description: string;
+            default_on: boolean;
+            /** @description The person's own label that stands for this preset. It is used instead. */
+            existing_label: string | null;
+        };
+        FreshStartProvider: {
+            name: string;
+            model: string;
+        };
+        FreshStartDemo: {
+            limit: number;
+            used: number;
+            remaining: number;
+        };
+        FreshStartOverview: {
+            /** @enum {string} */
+            mailbox: "gmail" | "sample" | "not_connected";
+            unlabelled_count: number | null;
+            ai_available: boolean;
+            provider: components["schemas"]["FreshStartProvider"];
+            demo: components["schemas"]["FreshStartDemo"];
+            max_per_run: number;
+            presets: components["schemas"]["PresetLabel"][];
+            existing_labels: string[];
+            latest_run: components["schemas"]["FreshStartRun"] | null;
+        };
+        FreshStartRunRequest: {
+            limit: number;
+            scope: components["schemas"]["FreshStartScope"];
+            depth: components["schemas"]["FreshStartDepth"];
+            presets: string[];
+        };
+        FreshStartRun: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["FreshStartStatus"];
+            scope: components["schemas"]["FreshStartScope"];
+            depth: components["schemas"]["FreshStartDepth"];
+            /** @description How many emails the person asked for. */
+            requested: number;
+            /** @description How many were found. It can go down a little when an email turns out to have a label. */
+            total: number;
+            /** @description Emails with a final answer: suggested or unclear, nothing left to read. */
+            processed: number;
+            pass1_done: number;
+            pass2_total: number;
+            pass2_done: number;
+            /** @description Suggestions waiting for a decision. */
+            proposed: number;
+            unclear: number;
+            approved: number;
+            rejected: number;
+            pause_reason: components["schemas"]["PauseReason"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        Proposal: {
+            /** Format: uuid */
+            id: string;
+            thread_id: string;
+            sender: string;
+            subject: string;
+            /** Format: date-time */
+            date: string;
+            label: string | null;
+            /** @description True when approving creates the label. */
+            is_new_label: boolean;
+            confidence: components["schemas"]["Confidence"] | null;
+            read: components["schemas"]["FreshStartDepth"];
+            status: components["schemas"]["ProposalStatus"];
+        };
+        ProposalGroup: {
+            label: string;
+            is_new_label: boolean;
+            count: number;
+            high_confidence: number;
+        };
+        ProposalPage: {
+            items: components["schemas"]["Proposal"][];
+            next_cursor: string | null;
+            groups: components["schemas"]["ProposalGroup"][];
+        };
+        DecideItem: {
+            /** Format: uuid */
+            proposal_id: string;
+            label?: string;
+        };
+        DecideRequest: {
+            /** @enum {string} */
+            decision: "approve" | "reject";
+            items: components["schemas"]["DecideItem"][];
+        };
+        DecideItemResult: {
+            /** Format: uuid */
+            proposal_id: string;
+            status: components["schemas"]["ProposalStatus"];
+            error?: string;
+        };
+        DecideResult: {
+            results: components["schemas"]["DecideItemResult"][];
+            created_labels: string[];
+        };
+        AiProvider: {
+            key: string;
+            name: string;
+            /** @description How a person would connect it. */
+            how: string;
+            /** @enum {boolean} */
+            enabled: false;
+            note: string;
+        };
+        AiProviderList: {
+            items: components["schemas"]["AiProvider"][];
+        };
+        /** @enum {string} */
+        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "list_unlabelled_thread_ids" | "get_thread" | "get_message" | "modify_thread" | "trash_thread" | "send" | "history_since";
         /**
          * @description Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).
          * @enum {string}
@@ -1568,7 +1859,7 @@ export type components = {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), or a run that is not active (`run_not_active`). */
+        /** @description A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), or an unfinished Fresh Start run (`run_active`). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1634,6 +1925,7 @@ export type components = {
         LabelId: string;
         ActionId: string;
         RunId: string;
+        FreshStartRunId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2821,6 +3113,247 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getFreshStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartOverview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    startFreshStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FreshStartRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The new run. Nothing has been read yet; call `step`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    getFreshStartRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    stepFreshStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run after the step. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    cancelFreshStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listFreshStartProposals: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ProposalStatus"];
+                /** @description Only suggestions of this label. */
+                label?: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. `groups` always covers every suggestion still waiting (`proposed`), whatever the filter. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    decideFreshStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideRequest"];
+            };
+        };
+        responses: {
+            /** @description One result per item, in request order. A partial failure is still 200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listAiProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProviderList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     postRunResult: {
