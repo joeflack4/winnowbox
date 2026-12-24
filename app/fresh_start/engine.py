@@ -16,7 +16,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -43,7 +43,7 @@ from app.fresh_start.prompt import (
     read_answers,
 )
 from app.fresh_start.store import Batch, Db, Header, Limits
-from app.gmail.base import GmailClient, GmailNotFound, GmailUnavailable
+from app.gmail.base import GmailClient, GmailMessage, GmailNotFound, GmailUnavailable
 
 __all__ = ["Worker", "step"]
 
@@ -60,6 +60,9 @@ STEP_SECONDS = 20.0
 LEAST_MODEL_SECONDS = 6.0
 GMAIL_SECONDS = 12.0
 TEXTS_SECONDS = 6.0
+#: Characters of a message that are parsed at all. Only the first 2,000 of the result are used.
+MAX_PLAIN = 20_000
+MAX_HTML = 100_000
 monotonic = time.monotonic  # a module attribute so tests can move time
 
 _REASONS: tuple[tuple[type[LlmError], str], ...] = (
@@ -189,10 +192,19 @@ async def _header(gmail: GmailClient, email_id: UUID, thread_id: str, user_label
         email_id,
         message_id=message.id,
         sender=clean_line(message.from_, MAX_SENDER),
-        sender_key=clean_line(address_key(message.from_), MAX_SENDER),
+        sender_key=_sender_key(message.from_),
         subject=clean_line(message.subject, MAX_SUBJECT),
         sent_at=thread.last_message.date,
     )
+
+
+def _sender_key(sender: str) -> str:
+    """The bare address. Strangers write this header, and Python's parser gives up on deeply nested ones."""
+    line = clean_line(sender, 2 * MAX_SENDER)
+    try:
+        return clean_line(address_key(line), MAX_SENDER)
+    except (RecursionError, ValueError):
+        return line[:MAX_SENDER]
 
 
 # ---------------------------------------------------------------- one batch
@@ -257,4 +269,15 @@ async def _text(gmail: GmailClient, message_id: str) -> str:
         message = await gmail.get_message(message_id)
     except GmailNotFound:
         return ""
-    return clean_text(message_text(message, strip_signature=True).text)
+    return await asyncio.to_thread(_new_text, message)  # parsing can take a while: keep it off the event loop
+
+
+def _new_text(message: GmailMessage) -> str:
+    """The new text of one message. Strangers write it, so it is cut before parsing, and a message that can't be
+    parsed is judged by its subject instead of stopping the run."""
+    plain, html = message.plain, message.html
+    short = replace(message, plain=plain and plain[:MAX_PLAIN], html=html and html[:MAX_HTML])
+    try:
+        return clean_text(message_text(short, strip_signature=True).text)
+    except (RecursionError, ValueError):
+        return ""

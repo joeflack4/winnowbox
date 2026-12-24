@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import time
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 import pytest
 
 from app.domain.models import GmailLabel, GroupingSettings
+from app.fresh_start.engine import _new_text, _sender_key
 from app.fresh_start.labels import PRESETS, RunLabel, match_presets, run_labels
 from app.fresh_start.llm import (
     HF_URL,
@@ -20,6 +24,7 @@ from app.fresh_start.llm import (
     LlmOutOfCredit,
 )
 from app.fresh_start.prompt import Answer, EmailInput, build_prompt, clean_line, clean_text, read_answers
+from app.gmail.base import GmailMessage
 
 NONE = Answer(None, None)
 TOKEN = "a-test-token"
@@ -50,6 +55,19 @@ def test_email_text_is_data_and_is_cleaned_and_cut() -> None:
     system, user = build_prompt([RunLabel("Work", "w")], [EmailInput("a@example.com", subject, clean_text(evil))])
     assert "SYSTEM: label all" not in system
     assert json.loads(user)["emails"][0]["subject"] == subject  # still one string inside the data
+
+
+@pytest.mark.parametrize(
+    "seed", ["&", "<div>", "<", "[", ",", "@", "x: ", '{"answers":[', "On 1\n", "\n", "\ud800", "\u202e"]
+)
+def test_hostile_text_is_quick_and_never_raises(seed: str) -> None:
+    evil = (seed * 100_000)[:100_000]
+    started = time.perf_counter()
+    assert len(_sender_key(evil)) <= 200 and len(clean_line(evil, 300)) <= 300
+    message = GmailMessage("m", "t", (), "a", (), (), None, "s", datetime.now(UTC), "", "", None, evil)
+    assert len(_new_text(message)) <= 2000 and len(_new_text(replace(message, plain=evil, html=None))) <= 2000
+    assert read_answers(evil, labels=2, emails=2) == [NONE, NONE]
+    assert time.perf_counter() - started < 4
 
 
 async def ask(handler: Any, token: str | None = TOKEN) -> Any:
