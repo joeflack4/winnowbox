@@ -117,6 +117,7 @@ gh variable set RUNNER_DELIVERY --body callback
 | `RUNNER_MAX_FIRES_PER_HOUR` | whole number, 1 to 10000 | Optional. Only the fallback for how many AI skill runs may start per hour (default 600). The **Claude runs per hour** setting on the Settings page overrides it, so you rarely need this |
 | `PAYMENTS_MODE` | `off`, `test`, `live` | Payment. Leave it unset (off). Turning it on needs a Stripe account, the secret `winnowbox-stripe` and deploy changes ([plan](plans/accounts-and-fresh-start.md)) |
 | `SIGNUPS_OPEN` | `0`, `1` | `1` lets anyone make an account (step 11). Unset means closed |
+| `GOOGLE_SIGN_IN` | `0`, `1` | `1` turns on "Continue with Google" on the sign-in page. Needs the secret `winnowbox-google` first (step 11). Unset means off |
 | `LLM_MODE`, `LLM_MODEL` | `off`, `huggingface`; a model name | Who suggests labels in Fresh Start. `huggingface` needs the secret `winnowbox-hf` |
 | `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
 
@@ -214,6 +215,54 @@ Once the app has a password for you, the one in `winnowbox-core` is no longer us
 
 **Other people** can make accounts when `SIGNUPS_OPEN` is `1` (a repository variable; anything else means closed). They get a sample mailbox of made-up emails, and never your Gmail, Claude or settings.
 
+### Sign in with Google (optional)
+
+Off until you do all of this. Nothing in the app changes before the last step. It lets people choose **Continue with Google** on the sign-in page instead of a password. It only learns who they are: it asks Google for `openid`, `email` and `profile`, never for mail. Use a client of its own, not the Gmail one from step 8.
+
+1. [Create a Google Cloud project](https://console.cloud.google.com/projectcreate) for the sign-in, separate from the Gmail one, for example "Winnowbox sign-in". It needs no billing and no APIs.
+2. In that project, open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Give the app name people will see ("Winnowbox") and a support email, choose the audience **External**, give a contact email, and agree to the policy. Don't upload a logo: a logo needs Google's brand review, and without one nothing is reviewed.
+3. On [Audience](https://console.cloud.google.com/auth/audience), choose **Publish app**, so that the status is **In production**. In "Testing" only the people you list can sign in, and their sign-in ends after 7 days.
+4. On [Data access](https://console.cloud.google.com/auth/scopes), choose **Add or remove scopes** and tick only these three, then save: `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`. All three are non-sensitive, so Google asks for no verification and shows no warning screen. Never add a Gmail scope here.
+5. On [Clients](https://console.cloud.google.com/auth/clients), choose **Create client**, type **Web application**. Leave "Authorised JavaScript origins" empty. Under **Authorised redirect URIs** add exactly this, with the address from step 7:
+
+   ```
+   https://YOUR-ADDRESS/api/auth/google/callback
+   ```
+
+   Create it and keep the page open: it shows the client ID and the client secret.
+6. Make the secret, and let the app's account (and nothing else) read it. This is the project the app runs in, not the new one:
+
+   ```bash
+   gcloud secrets create winnowbox-google --project YOUR_PROJECT --replication-policy automatic
+   gcloud secrets add-iam-policy-binding winnowbox-google --project YOUR_PROJECT \
+     --member "serviceAccount:winnowbox-runtime@YOUR_PROJECT.iam.gserviceaccount.com" \
+     --role roles/secretmanager.secretAccessor
+   ```
+
+7. Store the two values. The script asks for each with hidden input, and they are never arguments or output:
+
+   ```bash
+   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --google
+   ```
+
+8. Turn it on and deploy. The deploy names the secret only when this variable is `1`, because a deploy fails when a secret it names doesn't exist:
+
+   ```bash
+   gh variable set GOOGLE_SIGN_IN --body 1
+   git commit --allow-empty -m "Turn on Google sign-in" && git push
+   ```
+
+To turn it off again, set the variable to `0` and deploy.
+
+**Who gets in.** Someone who signed in with Google before gets their account back, found by Google's own id for them and not by their address. Someone new gets an account only while `SIGNUPS_OPEN` is `1`, with the sample mailbox. An address that already has a password account is **never** linked because the addresses match: that person sees a page that says to sign in with the password. An account made with Google has no password and can't set one yet.
+
+**Your own account** is linked only by this command, which you run. It asks for your Google address and opens a window of 30 minutes. Choose **Continue with Google** with that address in that time, and from then on Google opens your account too. Your password keeps working.
+
+```bash
+.venv/bin/python scripts/owner_account.py link-google
+.venv/bin/python scripts/owner_account.py unlink-google   # undo
+```
+
 To replace the agent token, delete its Keychain item, run the script without options (it makes a new one and stores its hash), then update the routine's environment:
 
 ```bash
@@ -233,7 +282,7 @@ The app logs every unhandled error with its stack frames and exception type only
 
 1. Delete the Cloud Run service: `gcloud run services delete winnowbox --region YOUR_REGION --project YOUR_PROJECT`.
 2. Run `terraform -chdir=terraform destroy -var-file=winnowbox.tfvars`. It removes only what it created, including the three secrets and their stored values. With `create_deployer = false`, the shared deploy accounts and pool stay as they were.
-3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you set up Google sign-in (step 11), delete its project too, and its secret, which Terraform doesn't know: `gcloud secrets delete winnowbox-google --project YOUR_PROJECT`.
 4. Delete the Claude routine.
 5. Delete the Keychain items: `for s in winnowbox-password winnowbox-agent-token winnowbox-neon-url; do security delete-generic-password -s $s; done`.
 6. Delete the GitHub secrets and variables, or the repository.

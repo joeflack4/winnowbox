@@ -122,7 +122,7 @@ async def make_wb(fresh_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             "TEST_HOOKS": "1" if test_hooks else "0",
             **(env or {}),
         }
-        for name in ("WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "K_SERVICE"):
+        for name in ("WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "WINNOWBOX_GOOGLE", "K_SERVICE"):
             monkeypatch.delenv(name, raising=False)
         for k, v in values.items():
             monkeypatch.setenv(k, v)

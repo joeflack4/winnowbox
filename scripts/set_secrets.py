@@ -5,6 +5,7 @@ gcloud, from the project's virtualenv (it imports the app's own password hashing
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT              # first time; safe to repeat
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --claude     # the Claude routine's fire URL and token
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --google     # the "Sign in with Google" client
 
 What it does:
 * Makes a login password and an agent token (random, 24 and 32 bytes) and keeps both in the Mac's Keychain, as
@@ -39,6 +40,8 @@ MAC = sys.platform == "darwin"
 CORE = "winnowbox-core"
 GMAIL = "winnowbox-gmail"
 CLAUDE = "winnowbox-claude"
+GOOGLE = "winnowbox-google"
+GOOGLE_CLIENT_ID = re.compile(r"^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$")
 KEYCHAIN_PASSWORD = "winnowbox-password"  # noqa: S105
 KEYCHAIN_AGENT = "winnowbox-agent-token"
 KEYCHAIN_NEON = "winnowbox-neon-url"
@@ -185,6 +188,20 @@ def set_claude(project: str, *, keep_old: bool) -> None:
     print(f"Saved {CLAUDE} (fields: {', '.join(fields)}).")
 
 
+def set_google(project: str, *, keep_old: bool) -> None:
+    """Store the "Sign in with Google" client's ID and secret, asking with hidden input."""
+    client_id = getpass.getpass("Google sign-in client ID (hidden): ").strip()
+    if not GOOGLE_CLIENT_ID.match(client_id):
+        raise SecretError(
+            "That isn't an OAuth client ID (NUMBER-LETTERS.apps.googleusercontent.com). Nothing was changed."
+        )
+    client_secret = getpass.getpass("Google sign-in client secret (hidden): ").strip()
+    if not client_secret or any(ch.isspace() for ch in client_secret):
+        raise SecretError("No client secret given. Nothing was changed.")
+    fields = write_secret(project, GOOGLE, {"client_id": client_id, "client_secret": client_secret}, keep_old=keep_old)
+    print(f"Saved {GOOGLE} (fields: {', '.join(fields)}).")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Put Winnowbox's secrets into Google Secret Manager.")
     parser.add_argument("--project", required=True, help="the Google Cloud project")
@@ -194,6 +211,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     group.add_argument(
         "--claude", action="store_true", help="store the Claude routine's fire URL and token (asked, hidden)"
+    )
+    group.add_argument(
+        "--google", action="store_true", help='store the "Sign in with Google" client ID and secret (asked, hidden)'
     )
     parser.add_argument(
         "--show-once", action="store_true", help="not a Mac: print the generated password and token one time"
@@ -205,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.claude:
             set_claude(args.project, keep_old=args.keep_old_versions)
+        elif args.google:
+            set_google(args.project, keep_old=args.keep_old_versions)
         else:
             set_core(
                 args.project, new_password=args.new_password, show_once=args.show_once, keep_old=args.keep_old_versions

@@ -75,6 +75,51 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/google/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Send the browser to Google to sign in. A page load, not a fetch.
+         * @description Only when `google_sign_in` is true in `GET /api/public-config`; otherwise 404. Asks Google for
+         *     `openid email profile` (authorisation code flow with PKCE). Sets a cookie for the callback
+         *     (`__Host-winnowbox_google`: HttpOnly, Secure, SameSite=Lax, 10 minutes).
+         */
+        get: operations["startGoogleSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where Google sends the browser back. Signs in, or makes an account while sign-ups are open.
+         * @description Not called by the app. An account that has this Google identity signs in. A new one gets an account, with
+         *     both features and no password, only while sign-ups are open. An address that already has an account is
+         *     never linked by its address alone: the answer is then a page that says to sign in with the password.
+         *     Tries are counted with the sign-in limits. Any failure redirects to `/login?error=google`, without the reason.
+         */
+        get: operations["finishGoogleSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/signup": {
         parameters: {
             query?: never;
@@ -2021,6 +2066,57 @@ export interface operations {
                     "application/json": components["schemas"]["PublicConfig"];
                 };
             };
+        };
+    };
+    startGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To Google's sign-in page. */
+            303: {
+                headers: {
+                    Location?: string;
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    finishGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A plain page. This address has an account that isn't linked to Google. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Signed in (sets the session cookie, as sign-in does) and on to `/`, or failed and on to `/login?error=google`. */
+            303: {
+                headers: {
+                    Location?: string;
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     signup: {

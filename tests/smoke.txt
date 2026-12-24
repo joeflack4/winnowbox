@@ -44,6 +44,10 @@ tests/unit/core/test_idempotency.py::test_same_key_other_body_or_route_is_422
 tests/unit/core/test_idempotency.py::test_simultaneous_requests_run_the_handler_once
 tests/unit/core/test_idempotency.py::test_unexpected_error_keeps_the_key_and_never_runs_again
 tests/api/test_security.py
+tests/api/test_google_sign_in.py::test_without_the_secret_the_routes_do_not_exist
+tests/api/test_google_sign_in.py::test_a_new_person_gets_an_account_and_signs_in_again
+tests/api/test_google_sign_in.py::test_a_wrong_or_missing_state_is_refused
+tests/api/test_google_sign_in.py::test_an_address_with_a_password_account_is_never_linked_by_its_address
 
 # --- sync ---
 tests/api/test_inbox.py::test_demo_inbox_shape

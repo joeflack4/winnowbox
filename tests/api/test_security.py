@@ -104,7 +104,13 @@ def calls(dependant: Dependant) -> set[Any]:
 def kind(route: Found) -> str:
     if route.path in ("/api/health",):
         return "health"
-    if route.path in ("/api/login", "/api/signup", "/api/public-config"):
+    if route.path in (
+        "/api/login",
+        "/api/signup",
+        "/api/public-config",
+        "/api/auth/google/start",
+        "/api/auth/google/callback",
+    ):
         return "login"
     if route.path == "/api/billing/webhook":
         return "signed"
@@ -139,7 +145,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 61
+    assert seen == 63
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:

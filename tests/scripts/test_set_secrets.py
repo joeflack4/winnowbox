@@ -210,6 +210,22 @@ def test_claude_stores_fire_url_and_token_with_hidden_input(
     assert "token-for-tests-123" not in seen.out + seen.err + ready.all_argv_text()
 
 
+def test_google_stores_the_sign_in_client_with_hidden_input(
+    mod: ModuleType, ready: Fakes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client_id = "1234567890-abcdefg.apps.googleusercontent.com"
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "not a client id")
+    assert run(mod, "--google") == 1
+    assert ready.secret_versions("winnowbox-google") == []
+    answers = iter([client_id, "client-secret-for-tests"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(answers))
+    assert run(mod, "--google") == 0
+    assert ready.live("winnowbox-google") == {"client_id": client_id, "client_secret": "client-secret-for-tests"}
+    seen = capsys.readouterr()
+    assert "client-secret-for-tests" not in seen.out + seen.err + ready.all_argv_text()
+    assert client_id not in seen.out + seen.err + ready.all_argv_text()
+
+
 def test_claude_refuses_a_foreign_url(mod: ModuleType, ready: Fakes, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": "https://evil.example.com/v1/claude_code/routines/x/fire")
     assert run(mod, "--claude") == 1

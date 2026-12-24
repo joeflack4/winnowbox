@@ -49,7 +49,7 @@ def main() -> int:
     dsn, server = _database()
     try:
         env = os.environ
-        for name in ("DATABASE_URL", "E2E_PG_ADMIN_URL", "WINNOWBOX_CORE_FILE", "WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE"):
+        for name in ("DATABASE_URL", "E2E_PG_ADMIN_URL", "WINNOWBOX_CORE_FILE", "WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "WINNOWBOX_GOOGLE"):
             env.pop(name, None)
         env["DATABASE_URL"] = dsn
         env["WINNOWBOX_CORE"] = json.dumps(

@@ -34,6 +34,7 @@ from app.api import (
     billing,
     classification,
     freshstart,
+    google,
     inbox,
     labels,
     runs,
@@ -54,6 +55,7 @@ Send = Callable[[Message], Awaitable[None]]
 ROUTERS: tuple[APIRouter, ...] = (
     session.router,
     account.router,
+    google.router,
     inbox.router,
     threads.router,
     labels.router,

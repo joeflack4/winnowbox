@@ -57,6 +57,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute("delete from sessions where expires_at < %s", (now,))
     await conn.execute("delete from signup_attempts where attempted_at < %s", (now - LOGIN_FAILURE_RETENTION,))
     await conn.execute("delete from known_devices where seen_at < %s", (now - KNOWN_DEVICE_FOR,))
+    await conn.execute("delete from google_sign_in_states where expires_at < %s", (now,))
     await conn.commit()
 
 

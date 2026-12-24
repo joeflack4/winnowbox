@@ -230,6 +230,7 @@ jobs:
       SIGNUPS_OPEN: ${{ vars.SIGNUPS_OPEN }}
       LLM_MODE: ${{ vars.LLM_MODE }}
       LLM_MODEL: ${{ vars.LLM_MODEL }}
+      GOOGLE_SIGN_IN: ${{ vars.GOOGLE_SIGN_IN }}
     steps:
       - name: Hide the project number from the log
         run: |

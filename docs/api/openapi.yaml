@@ -97,6 +97,48 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PublicConfig'}
 
+  /api/auth/google/start:
+    get:
+      tags: [session]
+      operationId: startGoogleSignIn
+      summary: Send the browser to Google to sign in. A page load, not a fetch.
+      description: |
+        Only when `google_sign_in` is true in `GET /api/public-config`; otherwise 404. Asks Google for
+        `openid email profile` (authorisation code flow with PKCE). Sets a cookie for the callback
+        (`__Host-winnowbox_google`: HttpOnly, Secure, SameSite=Lax, 10 minutes).
+      security: []
+      responses:
+        '303':
+          description: To Google's sign-in page.
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/auth/google/callback:
+    get:
+      tags: [session]
+      operationId: finishGoogleSignIn
+      summary: Where Google sends the browser back. Signs in, or makes an account while sign-ups are open.
+      description: |
+        Not called by the app. An account that has this Google identity signs in. A new one gets an account, with
+        both features and no password, only while sign-ups are open. An address that already has an account is
+        never linked by its address alone: the answer is then a page that says to sign in with the password.
+        Tries are counted with the sign-in limits. Any failure redirects to `/login?error=google`, without the reason.
+      security: []
+      responses:
+        '200':
+          description: A plain page. This address has an account that isn't linked to Google.
+          content:
+            text/html:
+              schema: {type: string}
+        '303':
+          description: Signed in (sets the session cookie, as sign-in does) and on to `/`, or failed and on to `/login?error=google`.
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
   /api/signup:
     post:
       tags: [session]

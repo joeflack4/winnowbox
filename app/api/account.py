@@ -29,7 +29,7 @@ router = session_router()
 async def get_public_config(request: Request) -> Response:
     """What the sign-in page needs to know. No session."""
     config: Config = request.app.state.config
-    return answer(s.PublicConfig(signups_open=config.signups_open, google_sign_in=False))
+    return answer(s.PublicConfig(signups_open=config.signups_open, google_sign_in=config.google_sign_in))
 
 
 @router.post("/signup", operation_id="signup", tags=["session"], status_code=204, response_class=Response,

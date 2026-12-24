@@ -81,6 +81,15 @@ PATCH /api/account          {features: Feature[1..2]} -> AccountUser
 Feature = "inbox" | "fresh_start"
 ```
 
+```
+GET  /api/auth/google/start     page load -> 303 to Google (openid email profile, code flow, PKCE S256, state, nonce)
+GET  /api/auth/google/callback  page load -> 303 to / with the session cookie; 303 to /login?error=google on any failure;
+                                200 plain page "sign in with your password" when the address has an unlinked account
+                                both 404 unless the secret winnowbox-google exists (google_sign_in in public-config)
+```
+
+Google sign-in finds an account by Google's id for the person (`users.google_sub`), never by the address. A new person gets an account only while sign-ups are open. An account made this way has no password and can't set one yet (the password change needs the current one). The owner's account is linked only by `scripts/owner_account.py link-google`. Linking other accounts is a later feature.
+
 While `must_change_password` is true, every other session route answers 403 `password_change_required`, except session, logout and the password change. Passwords are 10 to 200 characters.
 
 ### Fresh Start and AI accounts (part B)

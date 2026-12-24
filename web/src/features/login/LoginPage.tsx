@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LockKeyhole } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { ApiError, request } from "@/api/client";
+import { api, ApiError, request } from "@/api/client";
 import { useSession } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,10 @@ export function LoginPage() {
   const session = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("error") === "google" ? "Signing in with Google didn't work. Try again, or use your email and password." : null,
+  );
+  const [google, setGoogle] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const emailId = useId();
@@ -37,6 +40,7 @@ export function LoginPage() {
   const errorId = useId();
 
   useEffect(() => inputRef.current?.focus(), []);
+  useEffect(() => void api.get<{ google_sign_in: boolean }>("/api/public-config").then((config) => setGoogle(config.google_sign_in), () => undefined), []);
 
   const target = safeTarget((location.state as { from?: string } | null)?.from);
   if (session.data) return <Navigate to={target} replace />;
@@ -109,6 +113,11 @@ export function LoginPage() {
             {busy ? null : <LockKeyhole aria-hidden className="size-4" />}
             Sign in
           </Button>
+          {google ? (
+            <a href="/api/auth/google/start" className="block text-center text-sm font-medium text-accent hover:underline">
+              Continue with Google
+            </a>
+          ) : null}
         </form>
       </div>
     </main>

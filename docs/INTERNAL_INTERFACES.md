@@ -16,6 +16,7 @@ Conventions:
 A request that fails rolls back, so anything that must survive a failure, or be seen by a second request at the same time, commits by itself. These functions commit, and say so in their docstrings:
 
 - `sign_in`, `sign_up`, `change_password`, `set_features` (`app/core/auth.py`): they open their own short system connections, so no route holds one while a password is hashed.
+- Sign in with Google: the protocol (state, PKCE, code exchange, ID token check with Google's cached keys) is `app/core/google_signin.py`; who gets in is `sign_in_with_google` in `app/core/auth.py`; the two routes are `app/api/google.py`. Off without `Config.google_secrets`. An account is found by `users.google_sub`, never by its address.
 - `run_idempotent`: commits the `running` row before calling `handler`, and the stored answer after it. If `handler` raises before any outside call could have happened, the row is removed so the owner can try again. If the outcome of a send or a run start is not known, the row stays and answers `unknown`.
 - `start_runs`: commits the run as `firing` before the fire request, and the outcome after it. Two clicks at once must not create two active runs: enforce it in the database, not by checking first.
 - `claim_run_for_result` and `apply_run_result`: commit the claim (`applying`) before any Gmail call, and the final status after it.

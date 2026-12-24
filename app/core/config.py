@@ -15,7 +15,10 @@ Name                   Meaning
                        ``refresh_token``, ``address``. ``{}`` or unset means "not connected".
 ``WINNOWBOX_CLAUDE``   JSON of secret ``winnowbox-claude``: ``fire_url``, ``fire_token``.
                        ``{}`` or unset means "not connected".
-``<NAME>_FILE``        For each of the three names above, a path to a file holding the same JSON
+``WINNOWBOX_GOOGLE``   JSON of secret ``winnowbox-google``: ``client_id``, ``client_secret`` of the OAuth
+                       client for "Sign in with Google" (not the Gmail one). ``{}`` or unset means the
+                       feature is off: its routes answer 404.
+``<NAME>_FILE``        For each of the four names above, a path to a file holding the same JSON
                        (a mounted secret). Used only when ``<NAME>`` itself is not set.
 ``DATABASE_URL``       Postgres address. Wins over ``database_url`` in the core secret (CI, tests).
 ``PUBLIC_BASE_URL``    The app's public origin, for example ``https://app.example.com``. Builds the
@@ -66,6 +69,7 @@ __all__ = [
     "ConfigError",
     "CoreSecrets",
     "GmailSecrets",
+    "GoogleSecrets",
     "PaymentsMode",
     "StripeSecrets",
     "config_for",
@@ -83,6 +87,7 @@ SECRET_ENV_NAMES = {
     "gmail": "WINNOWBOX_GMAIL",
     "claude": "WINNOWBOX_CLAUDE",
     "hf": "WINNOWBOX_HF",
+    "google": "WINNOWBOX_GOOGLE",
 }
 DEFAULT_LLM_MODEL = (
     "openai/gpt-oss-20b:deepinfra"  # one named host, so it is known who reads the emails (docs/research/providers.md)
@@ -145,6 +150,17 @@ class StripeSecrets:
         return "StripeSecrets(<redacted>)"
 
 
+@dataclass(frozen=True, repr=False)
+class GoogleSecrets:
+    """The ``winnowbox-google`` secret: the OAuth client that "Sign in with Google" uses (``app/core/google_signin.py``)."""
+
+    client_id: str
+    client_secret: str
+
+    def __repr__(self) -> str:
+        return "GoogleSecrets(<redacted>)"
+
+
 # ---------------------------------------------------------------- config
 
 
@@ -173,6 +189,7 @@ class Config(BaseSettings):
     claude_secrets: ClaudeSecrets | None = Field(default=None, repr=False)
     stripe_secrets: StripeSecrets | None = Field(default=None, repr=False)
     hf_token: str | None = Field(default=None, repr=False)
+    google_secrets: GoogleSecrets | None = Field(default=None, repr=False)
 
     @classmethod
     def settings_customise_sources(
@@ -190,6 +207,11 @@ class Config(BaseSettings):
         """``scheme://host[:port]`` of ``public_base_url``: the one ``Origin`` the app accepts."""
         parts = urlsplit(self.public_base_url)
         return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def google_sign_in(self) -> bool:
+        """True when "Sign in with Google" has its client. Without it, the routes answer 404."""
+        return self.google_secrets is not None
 
     @property
     def secure_cookies(self) -> bool:
@@ -309,6 +331,12 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         if claude_raw
         else None
     )
+    google_raw = _read_secret_json(env, SECRET_ENV_NAMES["google"])
+    google = (
+        GoogleSecrets(**_required_keys(google_raw, "WINNOWBOX_GOOGLE", ("client_id", "client_secret")))
+        if google_raw
+        else None
+    )
 
     payments_mode = env.get("PAYMENTS_MODE") or "off"
     stripe = _stripe_secrets(env, payments_mode)
@@ -341,6 +369,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "stripe_secrets": stripe,
         "llm_mode": env.get("LLM_MODE") or ("fake" if gmail_mode == "demo" else "off"),
         "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
+        "google_secrets": google,
     }
     for field, name in (
         ("runner_delivery", "RUNNER_DELIVERY"),
@@ -386,6 +415,7 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "claude_secrets": None,
             "stripe_secrets": None,
             "hf_token": None,
+            "google_secrets": None,
         }
     )
 

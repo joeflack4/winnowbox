@@ -13,6 +13,12 @@
   has a cookie of its own for that), so a stranger can't lock people out of the browsers they use.
 - An unknown email and a wrong password get the same answer after the same work.
 - The agent API uses a bearer token compared by sha256 hash. It acts for the owner.
+- Google sign-in (``sign_in_with_google``; the protocol is in ``app/core/google_signin.py``): an account is found
+  by Google's own id for the person, never by the address. A new Google person gets a new account only while
+  sign-ups are open. An address that already has an account is never given the Google id here: only
+  ``scripts/owner_account.py link-google`` opens a short window for the owner's own account.
+- An account made with Google has no password. It can't set one with the password change route, which needs the
+  current password, and it can't sign in with a password. Adding a password to it is a later feature.
 
 These functions take the ``Database`` and open their own short system connections.
 """
@@ -49,13 +55,18 @@ __all__ = [
     "LOGIN_PER_ADDRESS_LIMIT",
     "LOGIN_PER_EMAIL_LIMIT",
     "LOGIN_WINDOW",
+    "USE_PASSWORD",
     "SessionData",
+    "SignedIn",
     "User",
+    "address_key",
     "change_password",
     "clear_session_cookie",
     "client_address",
+    "count_address_try",
     "device_cookie_name",
     "end_session",
+    "forget_try",
     "hash_agent_token",
     "hash_password",
     "make_session_cookie",
@@ -67,6 +78,7 @@ __all__ = [
     "session_cookie_name",
     "set_features",
     "sign_in",
+    "sign_in_with_google",
     "sign_up",
     "signed_message",
     "verify_password",
@@ -625,6 +637,109 @@ async def sign_up(
         token = await _new_session(conn, user_id, now)
     async with db.connection(user_id) as conn:  # if this fails, the next sign-in does it
         await seed(conn, owner=False)
+    return SignedIn(token, device)
+
+
+def address_key(config: Config, address: str) -> str:
+    """The caller's address as the limits store it: a keyed hash, never the address."""
+    return _keyed(config, "addr", address)
+
+
+async def count_address_try(db: Database, config: Config, *, address: str, now: datetime) -> int:
+    """Count a sign-in try that has no email yet (Google's), against the same per-address limit as wrong passwords.
+
+    Returns the try's id for ``forget_try`` when the sign-in was good. Raises ``rate_limited`` (429)."""
+    addr = address_key(config, address)
+    refused: ApiError | None = None
+    try_id = 0
+    async with db.system() as conn:
+        await _lock(conn, [f"login-addr:{addr}"])
+        await conn.execute("delete from login_failures where failed_at <= %s", (now - LOGIN_WINDOW,))
+        cur = await conn.execute(
+            "select count(*) as tries, min(failed_at) as oldest from login_failures where addr_hash = %s", (addr,)
+        )
+        counts = await cur.fetchone()
+        assert counts is not None
+        if counts["tries"] >= LOGIN_PER_ADDRESS_LIMIT:
+            refused = _too_many(counts["oldest"], LOGIN_WINDOW, now, "sign-in")
+        else:
+            cur = await conn.execute(
+                "insert into login_failures (addr_hash, failed_at) values (%s, %s) returning id", (addr, now)
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            try_id = row["id"]
+    if refused:
+        raise refused
+    return try_id
+
+
+async def forget_try(db: Database, try_id: int) -> None:
+    """Take back a try counted by ``count_address_try``: the sign-in was good."""
+    async with db.system() as conn:
+        await conn.execute("delete from login_failures where id = %s", (try_id,))
+
+
+#: ``sign_in_with_google`` answers this when the address has an account that Google was never linked to.
+USE_PASSWORD = "use_password"  # noqa: S105 (not a password)
+
+
+async def sign_in_with_google(
+    db: Database, config: Config, *, address: str, sub: str, email: str, now: datetime, device: str | None = None
+) -> SignedIn | str:
+    """Sign in the account that has this Google id, or make one. ``sub`` and ``email`` come from a checked ID token.
+
+    - An account with this ``google_sub`` signs in, whatever its address is by now.
+    - Otherwise, an account that ``scripts/owner_account.py link-google`` opened for this address in the last
+      minutes gets the id and signs in.
+    - Otherwise, an address that already has an account gets nothing: the answer is ``USE_PASSWORD``. The address
+      alone never links an account, because whoever controls a Google account with that address would get in.
+    - Otherwise a new account is made, with both features and no password, but only while sign-ups are open.
+
+    Raises ``signups_closed`` (403), ``rate_limited`` (429) or ``email_taken`` (409)."""
+    is_new = False
+    async with db.system() as conn:
+        cur = await conn.execute("select id, is_owner from users where google_sub = %s", (sub,))
+        account = await cur.fetchone()
+        if account is None:
+            cur = await conn.execute(
+                "update users set google_sub = %s, google_link_email = null, google_link_until = null "
+                "where google_sub is null and google_link_email = %s and google_link_until > %s "
+                "returning id, is_owner",
+                (sub, email, now),
+            )
+            account = await cur.fetchone()
+        if account is None:
+            cur = await conn.execute("select 1 from users where email = %s", (email,))
+            if await cur.fetchone() is not None:
+                return USE_PASSWORD
+    if account is None:
+        if not config.signups_open:
+            raise ApiError(403, "signups_closed", "Sign-ups are closed at the moment")
+        await _count_signup_try(db, addr=address_key(config, address), now=now)
+        is_new = True
+    async with db.system() as conn:
+        if account is None:
+            cur = await conn.execute(
+                "insert into users (email, google_sub, features, created_at) values (%s, %s, %s, %s) "
+                "on conflict do nothing returning id, is_owner",
+                (email, sub, list(FEATURES), now),
+            )
+            account = await cur.fetchone()
+            if account is None:  # the address or the id got an account a moment ago
+                raise ApiError(409, "email_taken", "There is already an account with that email")
+        else:
+            cur = await conn.execute(
+                "select count(*) as n, min(created_at) as oldest from sessions where user_id = %s and created_at > %s",
+                (account["id"], now - SESSION_WINDOW),
+            )
+            recent = await cur.fetchone()
+            if recent is not None and recent["n"] >= SESSIONS_PER_HOUR:
+                raise _too_many(recent["oldest"], SESSION_WINDOW, now, "sign-in")
+        device = await _remember_device(conn, account["id"], None if is_new else device, now)
+        token = await _new_session(conn, account["id"], now)
+    async with db.connection(account["id"]) as conn:  # if this fails, the next sign-in does it
+        await seed(conn, owner=account["is_owner"])
     return SignedIn(token, device)
 
 
