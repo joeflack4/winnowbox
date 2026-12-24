@@ -120,6 +120,10 @@ tests/runner/test_service.py::test_demo_run_completes_after_the_delay_through_ap
 tests/runner/test_service.py::test_canned_answers_are_never_applied_with_a_real_mailbox
 tests/runner/test_service.py::test_two_clicks_at_once_make_one_run
 
+# --- Fresh Start: approval, limits, isolation, untrusted answers ---
+tests/fresh_start/test_flow.py
+tests/fresh_start/test_model.py
+
 # --- deploy rules (the checks on ci.yml and scripts/deploy.sh) ---
 tests/scripts/test_deploy_and_infra.py::test_deploy_job_runs_only_on_main_pushes_with_deploy_true_after_the_tests
 tests/scripts/test_deploy_and_infra.py::test_untrusted_pull_requests_cannot_reach_the_deploy_credentials

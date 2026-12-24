@@ -32,6 +32,7 @@ from app.gmail.base import (
     LabelExists,
 )
 from app.gmail.fake import FakeGmail
+from app.gmail.real import UNLABELLED_QUERY
 
 PAGE = 10
 """Threads per page of ``threads.list`` (small, so paging is exercised)."""
@@ -200,10 +201,15 @@ class GmailServer:
         raise AssertionError(f"unexpected request {method} {path}")  # also catches any DELETE of mail
 
     async def _list(self, params: dict[str, list[str]]) -> httpx.Response:
-        assert params.get("labelIds") == ["INBOX"]
         wanted = int(params["maxResults"][0])
         start = int(params.get("pageToken", ["0"])[0])
-        everything = await self.backend.list_inbox_thread_ids(10_000)
+        inbox = params.get("labelIds") == ["INBOX"]
+        if "q" in params:
+            assert params["q"] == [UNLABELLED_QUERY]
+            everything = await self.backend.list_unlabelled_thread_ids("inbox" if inbox else "all_mail", 10_000)
+        else:
+            assert inbox
+            everything = await self.backend.list_inbox_thread_ids(10_000)
         size = min(wanted, PAGE)
         page = everything[start : start + size]
         out: dict[str, Any] = {"threads": [{"id": t, "snippet": "", "historyId": "1"} for t in page]}

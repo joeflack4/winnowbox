@@ -50,6 +50,9 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     sign-in records, for everybody (a system connection)."""
     await purge_old_keys(conn, now=now)
     await conn.execute("delete from runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,))
+    await conn.execute(
+        "delete from fresh_start_runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,)
+    )
     await conn.execute("delete from login_failures where failed_at < %s", (now - LOGIN_FAILURE_RETENTION,))
     await conn.execute("delete from sessions where expires_at < %s", (now,))
     await conn.execute("delete from signup_attempts where attempted_at < %s", (now - LOGIN_FAILURE_RETENTION,))
@@ -85,7 +88,7 @@ async def startup(app: FastAPI) -> None:
     app.state.pool = db
     app.state.gmail = make_gmail(config, config.gmail_secrets) if make_gmail else None
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
-    app.state.samples = SampleMailboxes()  # for everyone but the owner, whatever the deployed modes are
+    app.state.samples = SampleMailboxes(db)  # for everyone but the owner, whatever the deployed modes are
     app.state.sample_runner = make_runner(config_for(config, is_owner=False), None) if make_runner else None
     app.state.billing = _make_billing(config, db)
     app.state.clock = clock.now

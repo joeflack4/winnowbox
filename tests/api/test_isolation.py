@@ -22,7 +22,8 @@ from tests.pgfixtures import owner_connect, system_connect
 SECRET = "OWNERS-PRIVATE-WORDS"
 PERSONAL_TABLES = (
     "settings", "actions", "skills", "pipeline_steps", "classification_rules", "runs", "run_threads",
-    "idempotency_keys", "sync_state", "labels_cache", "threads_cache",
+    "idempotency_keys", "sync_state", "labels_cache", "threads_cache", "fresh_start_runs", "fresh_start_emails",
+    "fresh_start_batches", "fresh_start_usage", "sample_mailboxes",
 )  # fmt: skip
 
 
@@ -122,11 +123,12 @@ async def test_a_new_person_gets_sample_mail_the_sample_runner_and_no_secrets(li
     assert owner["mode"] == {"gmail": "real", "runner": "routine"} and owner["user"]["mailbox"] == "gmail"
     keys = {a["key"] for a in (await bea.get("/api/actions")).json()}
     assert not keys & {"apply-to-jobs", "list-job-postings", "update-workflowy"}
-    # the same thread and label names, and still three mailboxes
-    assert (await bea.post("/api/threads/archive", {"thread_ids": ["t01"]})).status_code == 200
-    assert "t01" not in (await bea.inbox())["threads"]
-    assert "t01" in (await cal.inbox())["threads"]
-    assert "t01" in (await live.inbox())["threads"]
+    # the same made-up emails, and still each their own mailbox
+    assert (await bea.post("/api/threads/archive", {"thread_ids": ["s001"]})).status_code == 200
+    assert "s001" not in (await bea.inbox())["threads"]
+    assert "s001" in (await cal.inbox())["threads"]
+    samples, owners = set((await cal.inbox())["threads"]), set((await live.inbox())["threads"])
+    assert owners and not samples & owners
 
     config = live.app.state.config.model_copy(update={"core": CoreSecrets(session_key="s" * 40, database_url="x")})
     theirs = config_for(config, is_owner=False)
@@ -245,13 +247,19 @@ async def test_one_account_cannot_slow_or_fill_the_app(live: Wb, monkeypatch: py
     assert time.perf_counter() - started < 2
 
     bea = await sign_up(live)
-    messages = (await bea.get("/api/threads/t01")).json()["messages"]
+    messages = (await bea.get("/api/threads/s001")).json()["messages"]
     body = {"to": ["a@example.com"], "cc": [], "text": "x" * 90_000, "in_reply_to_message_id": messages[-1]["id"]}
     codes = []
     for i in range(14):
         body["text"] = f"{i}" + "x" * 90_000
-        codes.append((await bea.post("/api/threads/t01/reply", body)).status_code)
-    assert 200 in codes and codes[-1] == 502  # the sample mailbox is full
+        codes.append((await bea.post("/api/threads/s001/reply", body)).status_code)
+    assert set(codes) == {200}
+    async with await system_connect(live.dsn) as conn:  # the text of replies is not kept, so they take little room
+        cur = await conn.execute("select length(state::text) as n from sample_mailboxes")
+        row = await cur.fetchone()
+    assert row is not None and row["n"] < 20_000
+    monkeypatch.setattr("app.gmail.sample.MAX_STATE_CHARS", 100)
+    assert (await bea.post("/api/threads/s001/reply", body | {"text": "one more"})).status_code == 502
 
     monkeypatch.setattr(idempotency, "CHANGES_PER_HOUR", 16)
     codes = [(await bea.send("PATCH", "/api/settings", {"row_buttons": 3})).status_code for _ in range(4)]

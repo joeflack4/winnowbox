@@ -28,6 +28,13 @@ Name                   Meaning
 ``RUNNER_DELIVERY``    ``callback`` (default) or ``connector``.
 ``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``  integers.
 ``RUNNER_MAX_FIRES_PER_HOUR``  integer, 1 to 10000, default 600. Only the fallback: the owner's Settings page value wins.
+``LLM_MODE``           The model behind Fresh Start: ``off``, ``fake`` (made-up answers, never with real
+                       Gmail) or ``huggingface``. Default: ``fake`` with ``GMAIL_MODE=demo``, else ``off``.
+``LLM_MODEL``          The Hugging Face model, ``owner/name`` with an optional ``:provider``.
+``WINNOWBOX_HF``       JSON of secret ``winnowbox-hf``: ``token``. Unset or ``{}`` means Fresh Start says it is
+                       not available. ``WINNOWBOX_HF_FILE`` works as for the others.
+``FRESH_START_DEMO_LIMIT``, ``FRESH_START_DAILY_LIMIT``  integers: emails read by AI per person in total
+                       (default 100) and units a day for everyone together (default 1000).
 ``SIGNUPS_OPEN``       ``1`` lets anyone make an account. Default: closed.
 ``PAYMENTS_MODE``      ``off`` (default), ``standin`` (no money, never on Cloud Run), ``test`` or ``live``.
                        ``live`` also needs ``ALLOW_LIVE_PAYMENTS=1``.
@@ -71,7 +78,15 @@ LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 PaymentsMode = Literal["off", "standin", "test", "live"]
 
-SECRET_ENV_NAMES = {"core": "WINNOWBOX_CORE", "gmail": "WINNOWBOX_GMAIL", "claude": "WINNOWBOX_CLAUDE"}
+SECRET_ENV_NAMES = {
+    "core": "WINNOWBOX_CORE",
+    "gmail": "WINNOWBOX_GMAIL",
+    "claude": "WINNOWBOX_CLAUDE",
+    "hf": "WINNOWBOX_HF",
+}
+DEFAULT_LLM_MODEL = (
+    "openai/gpt-oss-20b:deepinfra"  # one named host, so it is known who reads the emails (docs/research/providers.md)
+)
 
 
 class ConfigError(RuntimeError):
@@ -146,6 +161,10 @@ class Config(BaseSettings):
     inbox_max_threads: int = Field(default=300, ge=1, le=5000)
     run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
     runner_max_fires_per_hour: int = Field(default=600, ge=1, le=10000)
+    llm_mode: Literal["off", "fake", "huggingface"] = "off"
+    llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=200, pattern=r"^[\w.-]+/[\w.-]+(:[\w.-]+)?$")
+    fresh_start_demo_limit: int = Field(default=100, ge=0, le=1_000_000)
+    fresh_start_daily_limit: int = Field(default=1000, ge=0, le=10_000_000)
     test_hooks: bool = False
     signups_open: bool = False
     payments_mode: PaymentsMode = "off"
@@ -153,6 +172,7 @@ class Config(BaseSettings):
     gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
     claude_secrets: ClaudeSecrets | None = Field(default=None, repr=False)
     stripe_secrets: StripeSecrets | None = Field(default=None, repr=False)
+    hf_token: str | None = Field(default=None, repr=False)
 
     @classmethod
     def settings_customise_sources(
@@ -292,6 +312,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
 
     payments_mode = env.get("PAYMENTS_MODE") or "off"
     stripe = _stripe_secrets(env, payments_mode)
+    hf_raw = _read_secret_json(env, SECRET_ENV_NAMES["hf"]) or {}
 
     database_url = env.get("DATABASE_URL") or core.database_url
     if not database_url:
@@ -318,12 +339,17 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "claude_secrets": claude,
         "payments_mode": payments_mode,
         "stripe_secrets": stripe,
+        "llm_mode": env.get("LLM_MODE") or ("fake" if gmail_mode == "demo" else "off"),
+        "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
     }
     for field, name in (
         ("runner_delivery", "RUNNER_DELIVERY"),
         ("inbox_max_threads", "INBOX_MAX_THREADS"),
         ("run_timeout_minutes", "RUN_TIMEOUT_MINUTES"),
         ("runner_max_fires_per_hour", "RUNNER_MAX_FIRES_PER_HOUR"),
+        ("llm_model", "LLM_MODEL"),
+        ("fresh_start_demo_limit", "FRESH_START_DEMO_LIMIT"),
+        ("fresh_start_daily_limit", "FRESH_START_DAILY_LIMIT"),
     ):
         if env.get(name):
             values[field] = env[name]
@@ -339,6 +365,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         raise ConfigError("TEST_HOOKS=1 is refused when GMAIL_MODE=real")
     if config.gmail_mode == "real" and config.runner_mode == "demo":
         raise ConfigError("GMAIL_MODE=real is refused with RUNNER_MODE=demo")
+    if config.gmail_mode == "real" and config.llm_mode == "fake":
+        raise ConfigError("GMAIL_MODE=real is refused with LLM_MODE=fake")
     return config
 
 
@@ -357,6 +385,7 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "gmail_secrets": None,
             "claude_secrets": None,
             "stripe_secrets": None,
+            "hf_token": None,
         }
     )
 

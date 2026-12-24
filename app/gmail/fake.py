@@ -19,8 +19,10 @@ from email import message_from_bytes, policy
 
 from app.gmail._parse import message_from_raw, split_addresses
 from app.gmail.base import (
+    DRAFT,
     INBOX,
     SENT,
+    SPAM,
     TRASH,
     GmailAuthError,
     GmailError,
@@ -35,6 +37,7 @@ from app.gmail.base import (
     HistoryDelta,
     HistoryExpired,
     LabelExists,
+    MailScope,
     Profile,
 )
 from app.gmail.fixtures import OWNER_ADDRESS, fixture_labels, fixture_threads
@@ -261,6 +264,20 @@ class FakeGmail:
         self._check("list_inbox_thread_ids")
         rows = [(msgs[-1].date, tid) for tid, msgs in self._threads.items() if any(INBOX in m.label_ids for m in msgs)]
         rows.sort(key=lambda r: (r[0], r[1]), reverse=True)
+        return [tid for _, tid in rows[: max(0, limit)]]
+
+    async def list_unlabelled_thread_ids(self, scope: MailScope, limit: int) -> list[str]:
+        self._check("list_unlabelled_thread_ids")
+        users = {x.id for x in self._labels if x.type == "user"}
+        never = {SENT, DRAFT, SPAM, TRASH, "CHAT"}
+        rows = []
+        for tid, messages in self._threads.items():
+            for m in messages:
+                ids = set(m.label_ids)
+                if not ids & (users | never) and (scope == "all_mail" or INBOX in ids):
+                    rows.append((messages[-1].date, tid))
+                    break
+        rows.sort(reverse=True)
         return [tid for _, tid in rows[: max(0, limit)]]
 
     async def get_thread(self, thread_id: str, *, full: bool) -> GmailThread:

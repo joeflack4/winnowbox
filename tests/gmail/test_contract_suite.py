@@ -102,6 +102,21 @@ async def test_deleting_a_label_removes_it_from_threads(world: World) -> None:
 # ---------------------------------------------------------------- listing and reading
 
 
+async def test_unlabelled_ids_have_no_user_label_and_leave_out_sent_and_trash(world: World) -> None:
+    c = world.client
+    users = {x.id for x in await c.list_labels() if x.type == "user"}
+    inbox, everything = (
+        await c.list_unlabelled_thread_ids("inbox", 3000),
+        await c.list_unlabelled_thread_ids("all_mail", 3000),
+    )
+    assert inbox and set(inbox) <= set(everything) and THREAD_IDS["trashed"] not in everything
+    for tid in inbox:
+        thread = await c.get_thread(tid, full=False)
+        assert INBOX in thread.label_ids and any(not users & set(m.label_ids) for m in thread.messages)
+    assert THREAD_IDS["news"] not in everything
+    assert await c.list_unlabelled_thread_ids("inbox", 2) == inbox[:2]
+
+
 async def test_inbox_ids_newest_first_without_archived_or_trashed(world: World) -> None:
     ids = await world.client.list_inbox_thread_ids(300)
     assert len(ids) == len(set(ids)) >= 20

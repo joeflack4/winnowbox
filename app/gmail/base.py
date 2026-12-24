@@ -34,6 +34,7 @@ GmailOp = Literal[
     "rename_label",
     "delete_label",
     "list_inbox_thread_ids",
+    "list_unlabelled_thread_ids",
     "get_thread",
     "get_message",
     "modify_thread",
@@ -41,6 +42,9 @@ GmailOp = Literal[
     "send",
     "history_since",
 ]
+
+MailScope = Literal["inbox", "all_mail"]
+"""Which emails ``list_unlabelled_thread_ids`` looks at."""
 
 #: Error kinds the fake can be told to raise.
 GmailFailure = Literal["auth", "rate_limited", "not_found", "unavailable", "label_exists", "history_expired"]
@@ -203,6 +207,14 @@ class GmailClient(Protocol):
 
     async def list_inbox_thread_ids(self, limit: int) -> list[str]:
         """Newest first, at most ``limit`` IDs of threads that have the ``INBOX`` label."""
+        ...
+
+    async def list_unlabelled_thread_ids(self, scope: MailScope, limit: int) -> list[str]:
+        """Newest first, at most ``limit`` IDs of threads with a message that has no user label.
+
+        Never sent mail, chats, drafts, spam or trash. Gmail searches message by message, so a labelled thread
+        can appear when only its newest message lacks the label: check ``GmailThread.label_ids`` before use.
+        """
         ...
 
     async def get_thread(self, thread_id: str, *, full: bool) -> GmailThread:

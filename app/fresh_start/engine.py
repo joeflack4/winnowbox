@@ -1,0 +1,260 @@
+"""Moving a run forward: collect, pass 1, pass 2. Plain Python on rows in Postgres.
+
+``step`` does a bounded part of the work, because Cloud Run gives no CPU between requests: the browser calls it
+until the run is done. One ``step`` at a time holds the run (a lease). Inside it, up to three batches are read side
+by side, and each is saved as it ends. No database connection is open while Gmail or the model is asked.
+
+1. **Collect** lists the IDs of emails without a label. Their senders and subjects are read a hundred at a time, just
+   before they are needed: Gmail allows about 100 a minute, so reading 3,000 first would take half an hour.
+2. **Pass 1** judges 25 emails at a time by sender and subject, emails of one sender together.
+3. **Pass 2**, when the person chose it, judges the ones still unclear by the text of the newest message, 5 at a time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from app.domain.models import address_key
+from app.domain.text import message_text
+from app.fresh_start import store
+from app.fresh_start.labels import RunLabel
+from app.fresh_start.llm import (
+    LlmBusy,
+    LlmDown,
+    LlmError,
+    LlmNotConfigured,
+    LlmOutOfCredit,
+    LlmProvider,
+)
+from app.fresh_start.prompt import (
+    MAX_SENDER,
+    MAX_SUBJECT,
+    EmailInput,
+    answer_schema,
+    build_prompt,
+    clean_line,
+    clean_text,
+    read_answers,
+)
+from app.fresh_start.store import Batch, Db, Header, Limits
+from app.gmail.base import GmailClient, GmailNotFound, GmailUnavailable
+
+__all__ = ["Worker", "step"]
+
+logger = logging.getLogger("winnowbox.fresh_start")
+
+MAX_PER_RUN = 3000
+SIDE_BY_SIDE = 3
+BATCH_SIZE: dict[store.Pass, int] = {1: 25, 2: 5}
+HEADERS_AT_ONCE = 100
+GMAIL_SIDE_BY_SIDE = 5
+#: No new work starts after ``START_WITHIN`` seconds, and requests to the model end at about ``STEP_SECONDS``.
+START_WITHIN = 8.0
+STEP_SECONDS = 20.0
+LEAST_MODEL_SECONDS = 6.0
+GMAIL_SECONDS = 12.0
+TEXTS_SECONDS = 6.0
+monotonic = time.monotonic  # a module attribute so tests can move time
+
+_REASONS: tuple[tuple[type[LlmError], str], ...] = (
+    (LlmNotConfigured, "not_configured"),
+    (LlmOutOfCredit, "out_of_credit"),
+    (LlmBusy, "busy"),
+    (LlmDown, "provider_down"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Worker:
+    """What a step needs. ``now`` is the request's time; the daily limit goes by its UTC date."""
+
+    db: Db
+    gmail: GmailClient
+    provider: LlmProvider
+    limits: Limits
+    now: datetime
+
+
+async def step(w: Worker, run_id: UUID) -> None:
+    """Do the next part of a run. Does nothing when it is finished or another step is working on it.
+
+    A limit or a failing model pauses the run with the reason. A Gmail error is raised, after what was done is saved.
+    """
+    run = await store.take_lease(w.db, run_id)
+    if run is None:
+        return
+    token: UUID = run["lease_token"]
+    reason: str | None = None
+    try:
+        reason = await _work(w, run, token)
+    finally:
+        await store.release_lease(w.db, run_id, token, reason)
+
+
+async def _work(w: Worker, run: store.Row, token: UUID) -> str | None:
+    """Returns why the run must pause, or ``None``."""
+    started = monotonic()
+    deadline = started + START_WITHIN
+    run_id: UUID = run["id"]
+    labels = [RunLabel(x["name"], x["about"]) for x in run["labels"]]
+    phase = run["phase"]
+    if phase == "collecting":
+        await _collect(w, run, token)
+        phase = "pass1"
+    if not w.provider.available:
+        return "not_configured"
+    while monotonic() < deadline:
+        c = await store.counts(w.db, run_id, w.limits)
+        if c.listed and c.read < BATCH_SIZE[1] and c.demo_left > c.read:
+            await _read_headers(w, run_id, min(HEADERS_AT_ONCE, c.demo_left - c.read), deadline)
+            continue
+        if c.read and c.demo_left:
+            pass_no: store.Pass = 1
+        elif c.unsure:  # also at the demo limit: these emails were counted already
+            pass_no = 2
+        elif c.read or c.listed:
+            return "demo_limit"
+        else:
+            await store.set_phase(w.db, run_id, token, "ready", finished_at=w.now)
+            return None
+        if phase != f"pass{pass_no}":
+            phase = f"pass{pass_no}"
+            await store.set_phase(w.db, run_id, token, phase)
+        done = await asyncio.gather(
+            *(_batch(w, run, token, pass_no, labels, started + STEP_SECONDS) for _ in range(SIDE_BY_SIDE)),
+            return_exceptions=True,
+        )
+        for result in done:
+            if isinstance(result, BaseException):
+                raise result
+        reasons = [r for r in done if isinstance(r, str)]
+        if "demo_limit" in reasons and len(set(reasons)) == 1:
+            continue  # pass 2 may still have work; the counts decide
+        if reasons:
+            return next(r for r in reasons if r != "demo_limit")
+        if all(r is None for r in done):
+            return None  # cancelled or taken over
+    return None
+
+
+# ---------------------------------------------------------------- collect
+
+
+async def _collect(w: Worker, run: store.Row, token: UUID) -> None:
+    try:
+        async with asyncio.timeout(GMAIL_SECONDS):
+            ids = await w.gmail.list_unlabelled_thread_ids(run["scope"], min(run["requested"], MAX_PER_RUN))
+    except TimeoutError:
+        raise GmailUnavailable("listing took too long") from None
+    await store.save_listed(w.db, run["id"], token, list(dict.fromkeys(ids)))
+
+
+async def _read_headers(w: Worker, run_id: UUID, limit: int, deadline: float) -> None:
+    """Read senders and subjects until ``deadline``. What was read is saved, also when Gmail then fails."""
+    todo = await store.next_listed(w.db, run_id, limit)
+    found: list[Header] = []
+    queue = iter(todo)
+
+    async def reader(user_labels: set[str]) -> None:
+        for email_id, thread_id in queue:
+            found.append(await _header(w.gmail, email_id, thread_id, user_labels))
+
+    try:
+        async with asyncio.timeout(max(1.0, deadline - monotonic())):
+            users = {x.id for x in await w.gmail.list_labels() if x.type == "user"}
+            results = await asyncio.gather(*(reader(users) for _ in range(GMAIL_SIDE_BY_SIDE)), return_exceptions=True)
+        failure = next((r for r in results if isinstance(r, BaseException)), None)
+    except TimeoutError:
+        failure = None if found else GmailUnavailable("reading took too long")
+    await store.save_headers(w.db, found)
+    if failure is not None:
+        raise failure
+
+
+async def _header(gmail: GmailClient, email_id: UUID, thread_id: str, user_labels: set[str]) -> Header:
+    try:
+        thread = await gmail.get_thread(thread_id, full=False)
+    except GmailNotFound:
+        return Header(email_id, skip=True)
+    if user_labels & thread.label_ids:
+        return Header(email_id, skip=True)
+    message = next((m for m in reversed(thread.messages) if not m.sent_by_owner), thread.last_message)
+    return Header(
+        email_id,
+        message_id=message.id,
+        sender=clean_line(message.from_, MAX_SENDER),
+        sender_key=clean_line(address_key(message.from_), MAX_SENDER),
+        subject=clean_line(message.subject, MAX_SUBJECT),
+        sent_at=thread.last_message.date,
+    )
+
+
+# ---------------------------------------------------------------- one batch
+
+
+async def _batch(
+    w: Worker, run: store.Row, token: UUID, pass_no: store.Pass, labels: Sequence[RunLabel], end: float
+) -> str | bool | None:
+    """Read one batch. ``True`` when it was saved, a pause reason, or ``None`` when there was nothing to do."""
+    batch = await store.reserve(
+        w.db, run["id"], token, pass_no, size=BATCH_SIZE[pass_no], limits=w.limits, day=w.now.date()
+    )
+    if batch is None or isinstance(batch, str):
+        return batch
+    asked = False
+    try:
+        emails = await _inputs(w.gmail, batch)
+        system, user = build_prompt(labels, emails)
+        asked = True
+        reply = await w.provider.complete(
+            system=system,
+            user=user,
+            schema=answer_schema(len(labels), len(emails)),
+            max_tokens=1000 + 60 * len(emails),
+            seconds=max(LEAST_MODEL_SECONDS, end - monotonic()),
+        )
+    except LlmError as exc:
+        await store.return_batch(w.db, batch, keep_units=exc.maybe_spent)
+        reason = next(name for kind, name in _REASONS if isinstance(exc, kind))
+        logger.warning("fresh start paused: %s", reason)
+        return reason
+    except BaseException:
+        await store.return_batch(w.db, batch, keep_units=asked)
+        raise
+    answers = read_answers(reply.text, labels=len(labels), emails=len(emails))
+    await store.finish_batch(
+        w.db,
+        batch,
+        answers,
+        labels,
+        read_bodies=run["depth"] == "bodies",
+        input_tokens=reply.input_tokens,
+        output_tokens=reply.output_tokens,
+    )
+    return True
+
+
+async def _inputs(gmail: GmailClient, batch: Batch) -> list[EmailInput]:
+    if batch.pass_no == 1:
+        return [EmailInput(e.sender, e.subject) for e in batch.emails]
+    try:
+        async with asyncio.timeout(TEXTS_SECONDS):
+            texts = await asyncio.gather(*(_text(gmail, e.message_id) for e in batch.emails))
+    except TimeoutError:
+        raise GmailUnavailable("reading took too long") from None
+    return [EmailInput(e.sender, e.subject, text) for e, text in zip(batch.emails, texts, strict=True)]
+
+
+async def _text(gmail: GmailClient, message_id: str) -> str:
+    """The start of the newest message, new text only. In memory for one request, never stored or logged."""
+    try:
+        message = await gmail.get_message(message_id)
+    except GmailNotFound:
+        return ""
+    return clean_text(message_text(message, strip_signature=True).text)

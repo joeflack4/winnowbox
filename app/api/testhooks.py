@@ -24,6 +24,9 @@ from app.runner.service import get_run
 router = APIRouter(route_class=WbRoute, dependencies=[Depends(act_as_owner)])  # they work on the owner's data
 
 _RESET_TABLES = (
+    "fresh_start_runs",  # cascades to its emails and batches
+    "fresh_start_usage",
+    "sample_mailboxes",
     "runs",  # cascades to run_threads
     "idempotency_keys",
     "threads_cache",
@@ -62,6 +65,7 @@ async def reset(request: Request, conn: Conn) -> Response:
     async with request.app.state.pool.system() as system:
         for table in ("login_failures", "signup_attempts", "known_devices", "sessions"):
             await system.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
+        await system.execute("delete from fresh_start_daily")
         await system.execute("delete from users where not is_owner")
         await system.execute(
             "update users set features = '{inbox,fresh_start}', must_change_password = false where is_owner"

@@ -57,6 +57,10 @@ BODIES: dict[str, Any] = {
     "updateClassification": {"general": "", "categories": [], "archive_done": True, "allow_new_labels": False},
     "sendClassificationToClaude": None,
     "markClassificationSynced": None,
+    "startFreshStart": {"limit": 5, "scope": "inbox", "depth": "headers", "presets": ["work"]},
+    "stepFreshStart": None,
+    "cancelFreshStart": None,
+    "decideFreshStart": {"decision": "reject", "items": [{"proposal_id": "00000000-0000-4000-8000-000000000009"}]},
 }
 NO_KEY = {"logout", "changePassword"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -135,7 +139,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 53
+    assert seen == 61
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -148,7 +152,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 41
+    assert checked == 49
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -179,7 +183,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 28
+    assert checked == 32
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

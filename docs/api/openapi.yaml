@@ -31,6 +31,7 @@ tags:
   - {name: runs}
   - {name: settings}
   - {name: classification}
+  - {name: fresh start}
   - {name: agent}
   - {name: billing}
   - {name: test hooks}
@@ -949,6 +950,193 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
 
+  /api/fresh-start:
+    get:
+      tags: [fresh start]
+      operationId: getFreshStart
+      summary: What the Fresh Start page needs before a run.
+      description: |
+        `unlabelled_count` counts the inbox, and stops at 3000 (which then means 3000 or more). It is
+        null when the mailbox is not connected or did not answer in time. The rest is still answered.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The overview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartOverview'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/fresh-start/runs:
+    post:
+      tags: [fresh start]
+      operationId: startFreshStart
+      summary: Start a run. One unfinished run per person.
+      description: |
+        Answers 409 `run_active` when the person has a run that is collecting, pass1, pass2 or paused.
+        `presets` are the keys of the preset labels switched on. An unknown key is a 422.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FreshStartRunRequest'}
+      responses:
+        '201':
+          description: The new run. Nothing has been read yet; call `step`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}:
+    get:
+      tags: [fresh start]
+      operationId: getFreshStartRun
+      summary: One run.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/fresh-start/runs/{id}/step:
+    post:
+      tags: [fresh start]
+      operationId: stepFreshStart
+      summary: Do the next bounded part of a run (about 20 seconds at most).
+      description: |
+        Call again (with a new idempotency key) while the status is `collecting`, `pass1` or `pass2`.
+        A `paused` run says why in `pause_reason`; calling `step` tries to continue it. While another
+        `step` of the same run is working, this one answers at once with the run as it is.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: The run after the step.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}/cancel:
+    post:
+      tags: [fresh start]
+      operationId: cancelFreshStart
+      summary: Stop a run. Its suggestions stay. A finished run is returned unchanged.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: The run after the call.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/fresh-start/runs/{id}/proposals:
+    get:
+      tags: [fresh start]
+      operationId: listFreshStartProposals
+      summary: A page of a run's suggestions (up to 100), newest email first.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {name: status, in: query, required: false, schema: {$ref: '#/components/schemas/ProposalStatus'}}
+        - {name: label, in: query, required: false, description: 'Only suggestions of this label.', schema: {type: string, maxLength: 225}}
+        - {name: cursor, in: query, required: false, description: 'The `next_cursor` of the page before.', schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: One page. `groups` always covers every suggestion still waiting (`proposed`), whatever the filter.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProposalPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/fresh-start/runs/{id}/decide:
+    post:
+      tags: [fresh start]
+      operationId: decideFreshStart
+      summary: Approve or reject suggestions. Approving adds the label in the mailbox.
+      description: |
+        Approving adds one label to each email and creates the label once if it is new. It never archives
+        and never removes a label. An email that got a label meanwhile is left alone and reported `failed`.
+        `label` replaces the suggested label, and is needed to approve an `unclear` email.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecideRequest'}
+      responses:
+        '200':
+          description: One result per item, in request order. A partial failure is still 200.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DecideResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/ai-providers:
+    get:
+      tags: [fresh start]
+      operationId: listAiProviders
+      summary: AI accounts that could be connected later. None can be yet, and no route accepts a key.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiProviderList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
   /api/agent/runs/{id}/result:
     post:
       tags: [agent]
@@ -1186,6 +1374,11 @@ components:
       in: path
       required: true
       schema: {type: string, pattern: '^run_[0-9A-Z]{26}$'}
+    FreshStartRunId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
 
   responses:
     Unauthorized:
@@ -1209,7 +1402,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     Conflict:
-      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), or a run that is not active (`run_not_active`).
+      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), or an unfinished Fresh Start run (`run_active`).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -1271,6 +1464,7 @@ components:
         - job_request_invalid
         - duplicate_send
         - run_not_active
+        - run_active
         - result_invalid
         - gmail_unavailable
         - runner_unavailable
@@ -2028,9 +2222,165 @@ components:
         callback_url: {type: string}
         limits: {$ref: '#/components/schemas/JobLimits'}
 
+    FreshStartScope:
+      type: string
+      enum: [inbox, all_mail]
+    FreshStartDepth:
+      type: string
+      description: '`headers` reads sender and subject. `bodies` also reads the newest message of the emails still unclear after that.'
+      enum: [headers, bodies]
+    FreshStartStatus:
+      type: string
+      description: '`ready` means there is nothing left to read.'
+      enum: [collecting, pass1, pass2, paused, ready, cancelled, failed]
+    PauseReason:
+      type: string
+      enum: [demo_limit, daily_limit, out_of_credit, busy, provider_down, not_configured]
+    ProposalStatus:
+      type: string
+      enum: [proposed, unclear, applied, rejected, failed]
+    Confidence:
+      type: string
+      enum: [high, medium, low]
+    PresetLabel:
+      type: object
+      required: [key, name, description, default_on, existing_label]
+      properties:
+        key: {type: string}
+        name: {type: string}
+        description: {type: string}
+        default_on: {type: boolean}
+        existing_label: {type: string, nullable: true, description: 'The person''s own label that stands for this preset. It is used instead.'}
+    FreshStartProvider:
+      type: object
+      required: [name, model]
+      properties:
+        name: {type: string}
+        model: {type: string}
+    FreshStartDemo:
+      type: object
+      required: [limit, used, remaining]
+      properties:
+        limit: {type: integer, minimum: 0}
+        used: {type: integer, minimum: 0}
+        remaining: {type: integer, minimum: 0}
+    FreshStartOverview:
+      type: object
+      required: [mailbox, unlabelled_count, ai_available, provider, demo, max_per_run, presets, existing_labels, latest_run]
+      properties:
+        mailbox: {type: string, enum: [gmail, sample, not_connected]}
+        unlabelled_count: {type: integer, minimum: 0, nullable: true}
+        ai_available: {type: boolean}
+        provider: {$ref: '#/components/schemas/FreshStartProvider'}
+        demo: {$ref: '#/components/schemas/FreshStartDemo'}
+        max_per_run: {type: integer}
+        presets: {type: array, items: {$ref: '#/components/schemas/PresetLabel'}}
+        existing_labels: {type: array, items: {type: string}}
+        latest_run: {allOf: [{$ref: '#/components/schemas/FreshStartRun'}], nullable: true}
+    FreshStartRunRequest:
+      type: object
+      required: [limit, scope, depth, presets]
+      additionalProperties: false
+      properties:
+        limit: {type: integer, minimum: 1, maximum: 3000}
+        scope: {$ref: '#/components/schemas/FreshStartScope'}
+        depth: {$ref: '#/components/schemas/FreshStartDepth'}
+        presets: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 60}}
+    FreshStartRun:
+      type: object
+      required: [id, status, scope, depth, requested, total, processed, pass1_done, pass2_total, pass2_done, proposed, unclear, approved, rejected, pause_reason, created_at, finished_at]
+      properties:
+        id: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/FreshStartStatus'}
+        scope: {$ref: '#/components/schemas/FreshStartScope'}
+        depth: {$ref: '#/components/schemas/FreshStartDepth'}
+        requested: {type: integer, description: 'How many emails the person asked for.'}
+        total: {type: integer, description: 'How many were found. It can go down a little when an email turns out to have a label.'}
+        processed: {type: integer, description: 'Emails with a final answer: suggested or unclear, nothing left to read.'}
+        pass1_done: {type: integer}
+        pass2_total: {type: integer}
+        pass2_done: {type: integer}
+        proposed: {type: integer, description: 'Suggestions waiting for a decision.'}
+        unclear: {type: integer}
+        approved: {type: integer}
+        rejected: {type: integer}
+        pause_reason: {allOf: [{$ref: '#/components/schemas/PauseReason'}], nullable: true}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time, nullable: true}
+    Proposal:
+      type: object
+      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status]
+      properties:
+        id: {type: string, format: uuid}
+        thread_id: {type: string}
+        sender: {type: string}
+        subject: {type: string}
+        date: {type: string, format: date-time}
+        label: {type: string, nullable: true}
+        is_new_label: {type: boolean, description: 'True when approving creates the label.'}
+        confidence: {allOf: [{$ref: '#/components/schemas/Confidence'}], nullable: true}
+        read: {$ref: '#/components/schemas/FreshStartDepth'}
+        status: {$ref: '#/components/schemas/ProposalStatus'}
+    ProposalGroup:
+      type: object
+      required: [label, is_new_label, count, high_confidence]
+      properties:
+        label: {type: string}
+        is_new_label: {type: boolean}
+        count: {type: integer}
+        high_confidence: {type: integer}
+    ProposalPage:
+      type: object
+      required: [items, next_cursor, groups]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Proposal'}}
+        next_cursor: {type: string, nullable: true}
+        groups: {type: array, items: {$ref: '#/components/schemas/ProposalGroup'}}
+    DecideItem:
+      type: object
+      required: [proposal_id]
+      additionalProperties: false
+      properties:
+        proposal_id: {type: string, format: uuid}
+        label: {type: string, minLength: 1, maxLength: 100}
+    DecideRequest:
+      type: object
+      required: [decision, items]
+      additionalProperties: false
+      properties:
+        decision: {type: string, enum: [approve, reject]}
+        items: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DecideItem'}}
+    DecideItemResult:
+      type: object
+      required: [proposal_id, status]
+      properties:
+        proposal_id: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/ProposalStatus'}
+        error: {type: string}
+    DecideResult:
+      type: object
+      required: [results, created_labels]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
+        created_labels: {type: array, items: {type: string}}
+    AiProvider:
+      type: object
+      required: [key, name, how, enabled, note]
+      properties:
+        key: {type: string}
+        name: {type: string}
+        how: {type: string, description: 'How a person would connect it.'}
+        enabled: {type: boolean, enum: [false]}
+        note: {type: string}
+    AiProviderList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AiProvider'}}
+
     GmailOp:
       type: string
-      enum: [profile, list_labels, create_label, rename_label, delete_label, list_inbox_thread_ids, get_thread, get_message, modify_thread, trash_thread, send, history_since]
+      enum: [profile, list_labels, create_label, rename_label, delete_label, list_inbox_thread_ids, list_unlabelled_thread_ids, get_thread, get_message, modify_thread, trash_thread, send, history_since]
     GmailFailure:
       type: string
       description: Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).

@@ -65,6 +65,7 @@ ErrorCode = Literal[
     "job_request_invalid",
     "duplicate_send",
     "run_not_active",
+    "run_active",
     "result_invalid",
     "gmail_unavailable",
     "runner_unavailable",
@@ -110,6 +111,7 @@ GmailOp = Literal[
     "rename_label",
     "delete_label",
     "list_inbox_thread_ids",
+    "list_unlabelled_thread_ids",
     "get_thread",
     "get_message",
     "modify_thread",
@@ -632,6 +634,133 @@ class JobSpec(Model):
     delivery: Delivery
     callback_url: str
     limits: JobLimits
+
+
+# ---------------------------------------------------------------- Fresh Start and AI accounts
+
+FreshStartScope = Literal["inbox", "all_mail"]
+FreshStartDepth = Literal["headers", "bodies"]
+FreshStartStatus = Literal["collecting", "pass1", "pass2", "paused", "ready", "cancelled", "failed"]
+PauseReason = Literal["demo_limit", "daily_limit", "out_of_credit", "busy", "provider_down", "not_configured"]
+ProposalStatus = Literal["proposed", "unclear", "applied", "rejected", "failed"]
+Confidence = Literal["high", "medium", "low"]
+
+
+class PresetLabel(Model):
+    key: str
+    name: str
+    description: str
+    default_on: bool
+    existing_label: str | None
+
+
+class FreshStartProvider(Model):
+    name: str
+    model: str
+
+
+class FreshStartDemo(Model):
+    limit: int
+    used: int
+    remaining: int
+
+
+class FreshStartRunRequest(StrictModel):
+    limit: Annotated[int, Field(ge=1, le=3000, strict=True)]
+    scope: FreshStartScope
+    depth: FreshStartDepth
+    presets: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=60)]], Field(max_length=50)]
+
+
+class FreshStartRun(Model):
+    id: UUID
+    status: FreshStartStatus
+    scope: FreshStartScope
+    depth: FreshStartDepth
+    requested: int
+    total: int
+    processed: int
+    pass1_done: int
+    pass2_total: int
+    pass2_done: int
+    proposed: int
+    unclear: int
+    approved: int
+    rejected: int
+    pause_reason: PauseReason | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class FreshStartOverview(Model):
+    mailbox: Literal["gmail", "sample", "not_connected"]
+    unlabelled_count: int | None
+    ai_available: bool
+    provider: FreshStartProvider
+    demo: FreshStartDemo
+    max_per_run: int
+    presets: list[PresetLabel]
+    existing_labels: list[str]
+    latest_run: FreshStartRun | None
+
+
+class Proposal(Model):
+    id: UUID
+    thread_id: str
+    sender: str
+    subject: str
+    date: datetime
+    label: str | None
+    is_new_label: bool
+    confidence: Confidence | None
+    read: FreshStartDepth
+    status: ProposalStatus
+
+
+class ProposalGroup(Model):
+    label: str
+    is_new_label: bool
+    count: int
+    high_confidence: int
+
+
+class ProposalPage(Model):
+    items: list[Proposal]
+    next_cursor: str | None
+    groups: list[ProposalGroup]
+
+
+class DecideItem(StrictModel):
+    proposal_id: UUID
+    label: _Name100 | None = None
+
+
+class DecideRequest(StrictModel):
+    decision: Literal["approve", "reject"]
+    items: Annotated[list[DecideItem], Field(min_length=1, max_length=100)]
+
+
+class DecideItemResult(Model):
+    proposal_id: UUID
+    status: ProposalStatus
+    error: str | None = None
+
+
+class DecideResult(Model):
+    results: list[DecideItemResult]
+    created_labels: list[str]
+
+
+class AiProvider(Model):
+    key: str
+    name: str
+    how: str
+    enabled: Literal[False]
+    note: str
+
+
+class AiProviderList(Model):
+    items: list[AiProvider]
 
 
 # ---------------------------------------------------------------- test hooks

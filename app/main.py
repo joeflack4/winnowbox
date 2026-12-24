@@ -33,6 +33,7 @@ from app.api import (
     agent,
     billing,
     classification,
+    freshstart,
     inbox,
     labels,
     runs,
@@ -62,6 +63,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     classification.router,
     agent.router,
     billing.router,
+    freshstart.router,
 )
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"

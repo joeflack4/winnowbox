@@ -233,6 +233,21 @@ Dependencies a route normally takes: `conn = Depends(get_conn)`, `config = Depen
 
 The served OpenAPI is `create_app().openapi()` (the app serves no docs UI or `/openapi.json`). WP5's contract test compares its paths, methods and operation IDs with `docs/api/openapi.yaml`.
 
+## Fresh Start, `app/fresh_start/` and `app/api/freshstart.py`
+
+Plan and limits: [accounts-and-fresh-start.md](plans/accounts-and-fresh-start.md).
+
+- `labels.py` (pure): the presets, `match_presets`, `run_labels` (what one run may suggest, fixed when it starts).
+- `prompt.py` (pure): `build_prompt`, `read_answers`, `clean_line`, `clean_text`. Everything the model says goes through `read_answers`.
+- `llm.py`: `LlmProvider` (`off`, `fake`, `huggingface`), `make_provider(config)`. Errors carry a kind, never the provider's text.
+- `store.py`: the only module that touches the tables. Functions take `db`, which opens one of the person's connections for a short transaction. `reserve` counts emails before a request, `finish_batch` or `return_batch` settles them once, and a dead worker's batches are settled by the next one.
+- `engine.py`: `step(worker, run_id)`, about 20 seconds at most, under a lease.
+- `review.py`: `approve` and `reject`. The only place that changes a mailbox, and it only adds one label.
+- `GmailClient.list_unlabelled_thread_ids(scope, limit)`: IDs only (10 units per 500). Gmail searches by message, so check the thread's labels before use. Headers cost 40 units each, so they are read 100 at a time, just before pass 1.
+- The fresh start tables are deleted with the user. The daily counter has no `user_id` and can be changed only through `fresh_start_take_units` and `fresh_start_return_units`.
+- `app/gmail/sample.py`: `SampleGmail` is a `FakeGmail` whose changes are saved in `sample_mailboxes`.
+- `scripts/try_fresh_start.py` measures a real model on the sample emails.
+
 ## Web (WP6 to WP8), `web/src/`
 
 Fixed export names, so nobody edits another package's files:

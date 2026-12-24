@@ -42,6 +42,7 @@ from app.gmail.base import (
     HistoryDelta,
     HistoryExpired,
     LabelExists,
+    MailScope,
     Profile,
 )
 from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
@@ -66,6 +67,7 @@ BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/"
 TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105  (a public endpoint, not a secret)
 SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 _HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References"]
+UNLABELLED_QUERY = "has:nouserlabels -in:sent -in:chats -in:drafts -in:spam -in:trash"
 _RATE_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"}
 _TOKEN_MARGIN = 60.0  # refresh this many seconds before expiry
 _AUTH_ERRORS = ("invalid_grant", "invalid_client", "unauthorized_client", "access_denied")
@@ -323,10 +325,18 @@ class RealGmail:
         await self._request("DELETE", f"labels/{label_id}", cost=COST_LABELS_WRITE)
 
     async def list_inbox_thread_ids(self, limit: int) -> list[str]:
+        return await self._list_threads({"labelIds": "INBOX"}, limit)
+
+    async def list_unlabelled_thread_ids(self, scope: MailScope, limit: int) -> list[str]:
+        """``threads.list`` with a fixed search. Up to 500 IDs per page, so 3,000 emails are 6 requests."""
+        where: dict[str, Any] = {"labelIds": "INBOX"} if scope == "inbox" else {}
+        return await self._list_threads({**where, "q": UNLABELLED_QUERY}, limit)
+
+    async def _list_threads(self, where: dict[str, Any], limit: int) -> list[str]:
         ids: list[str] = []
         token: str | None = None
         while len(ids) < limit:
-            params: dict[str, Any] = {"labelIds": "INBOX", "maxResults": min(500, limit - len(ids))}
+            params: dict[str, Any] = {**where, "maxResults": min(500, limit - len(ids))}
             if token:
                 params["pageToken"] = token
             data = await self._request("GET", "threads", cost=COST_THREADS_LIST, params=params) or {}
