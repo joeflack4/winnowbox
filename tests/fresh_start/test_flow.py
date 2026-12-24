@@ -327,3 +327,15 @@ async def test_the_limit_on_changes_counts_these_routes_too(join: Join, monkeypa
     monkeypatch.setattr("app.core.idempotency.CHANGES_PER_HOUR", 1)
     r = await wb.post(f"/api/fresh-start/runs/{run['id']}/step")
     assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
+
+
+async def test_without_an_ai_account_only_sample_mailboxes_get_the_built_in_sorter(make_wb: WbFactory) -> None:
+    from tests.api.test_isolation import sign_up
+
+    wb = await make_wb(gmail_mode="real", real_fake_gmail=True, env={"SIGNUPS_OPEN": "1"})
+    mine = (await wb.get("/api/fresh-start")).json()
+    assert mine["ai_available"] is False and mine["provider"]["name"] == "Off"  # real mail waits for a real model
+    bea = await sign_up(wb, features=["fresh_start"])
+    hers = (await bea.get("/api/fresh-start")).json()
+    assert hers["mailbox"] == "sample" and hers["ai_available"] is True
+    assert hers["provider"]["name"] == "Built-in demo"

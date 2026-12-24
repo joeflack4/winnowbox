@@ -41,7 +41,7 @@ from app.fresh_start import store
 from app.fresh_start.ai_providers import AI_PROVIDERS
 from app.fresh_start.engine import MAX_PER_RUN, Worker, step
 from app.fresh_start.labels import PRESETS, match_presets, run_labels, unknown_presets
-from app.fresh_start.llm import LlmProvider, make_provider
+from app.fresh_start.llm import FakeProvider, LlmProvider, make_provider
 from app.fresh_start.review import Decisions, UnknownProposal, approve, reject
 from app.fresh_start.store import Conn, Db, Limits, RunActive
 from app.gmail.base import GmailClient, GmailError, GmailLabel
@@ -126,6 +126,14 @@ def _provider(request: Request) -> LlmProvider:
     provider: LlmProvider | None = getattr(state, "llm", None)
     if provider is None:
         provider = state.llm = make_provider(_deployed(request))
+    user = getattr(request.state, "user", None)
+    if not provider.available and user is not None and not user.is_owner:
+        # No AI account is set up yet. A sample mailbox holds only made-up emails, so the built-in keyword sorter
+        # may stand in, and the page says so. It never judges real mail: the owner's mailbox waits for a real model.
+        fallback: LlmProvider | None = getattr(state, "sample_llm", None)
+        if fallback is None:
+            fallback = state.sample_llm = FakeProvider()
+        return fallback
     return provider
 
 
