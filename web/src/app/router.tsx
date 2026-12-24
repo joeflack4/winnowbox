@@ -1,5 +1,6 @@
 import { createBrowserRouter, type RouteObject } from "react-router-dom";
 import { ActionsPage } from "@/features/actions";
+import { PlansPage } from "@/features/billing";
 import { ClassificationPage } from "@/features/classification";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
@@ -22,6 +23,7 @@ export const routes: RouteObject[] = [
       { path: "/runs", element: <RunsPage /> },
       { path: "/classification", element: <ClassificationPage /> },
       { path: "/settings", element: <SettingsPage /> },
+      { path: "/plans", element: <PlansPage /> },
     ],
   },
 ];

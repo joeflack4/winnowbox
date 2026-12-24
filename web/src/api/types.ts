@@ -732,6 +732,74 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans, and the person's own. */
+        get: operations["getBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The address of Stripe's page for paying. 403 `payments_closed` when payments are off. */
+        post: operations["startCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The address of Stripe's page for changing or ending a plan. 403 `payments_closed` when payments are off. */
+        post: operations["openPortal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A message from Stripe. No session; the `Stripe-Signature` header proves who sent it. */
+        post: operations["billingWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/test/reset": {
         parameters: {
             query?: never;
@@ -828,7 +896,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "email_taken" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "email_taken" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1425,6 +1493,42 @@ export type components = {
         ClockRequest: {
             /** Format: date-time */
             now: string | null;
+        };
+        /** @enum {string} */
+        PlanId: "free" | "plus" | "pro";
+        /**
+         * @description `off` shows the plans and takes no payment.
+         * @enum {string}
+         */
+        PaymentsMode: "off" | "standin" | "test" | "live";
+        /** @enum {string} */
+        PlanState: "free" | "paid" | "pending" | "problem";
+        Plan: {
+            id: components["schemas"]["PlanId"];
+            name: string;
+            usd_per_month: number;
+            for_whom: string;
+            includes: string[];
+        };
+        CurrentPlan: {
+            plan: components["schemas"]["PlanId"];
+            state: components["schemas"]["PlanState"];
+            /** Format: date-time */
+            renews_at: string | null;
+            /** Format: date-time */
+            ends_at: string | null;
+        };
+        BillingInfo: {
+            payments: components["schemas"]["PaymentsMode"];
+            prices_are_examples: boolean;
+            plans: components["schemas"]["Plan"][];
+            current: components["schemas"]["CurrentPlan"];
+        };
+        CheckoutRequest: {
+            plan: components["schemas"]["PlanId"];
+        };
+        PageAddress: {
+            url: string;
         };
     };
     responses: {
@@ -2773,6 +2877,111 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getBilling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plans and the current plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingInfo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    startCheckout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAddress"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    openPortal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAddress"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    billingWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Handled, or nothing to do. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
         };
     };
     testReset: {

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from app.api.schemas import GmailState
 from app.core import clock
-from app.core.auth import User, require_agent, require_session
+from app.core.auth import User, require_agent, require_session, signed_message
 from app.core.config import Config, get_config
 from app.core.csrf import require_csrf, require_origin
 from app.core.db import get_conn
@@ -177,7 +177,7 @@ class WbRouter(APIRouter):
         super().add_api_route(path, endpoint, dependencies=deps, **kwargs)
 
 
-OWN_AUTH: frozenset[Any] = frozenset({require_origin, require_agent})
+OWN_AUTH: frozenset[Any] = frozenset({require_origin, require_agent, signed_message})
 
 
 def session_router() -> WbRouter:

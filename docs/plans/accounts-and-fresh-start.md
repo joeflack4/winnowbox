@@ -117,7 +117,7 @@ GET  /api/billing           -> {payments: "off"|"standin"|"test"|"live", prices_
 POST /api/billing/checkout  {plan} -> {url}      403 payments_closed when off
 POST /api/billing/portal    -> {url}             403 payments_closed when off
 POST /api/billing/webhook   signed by Stripe, no session
-Plan { id: "free"|"plus"|"pro", name, usd_per_month: int, for: string, includes: string[] }
+Plan { id: "free"|"plus"|"pro", name, usd_per_month: int, for_whom: string, includes: string[] }
 CurrentPlan { plan, state: "free"|"paid"|"pending"|"problem", renews_at, ends_at }
 ```
 
@@ -137,7 +137,7 @@ Signing in with Google needs neither: only a sign-in client that Joe creates.
 | A. Accounts, isolation, migration `0006`, then Google sign-in behind a switch | Lead | `app/core/`, `app/api/session.py`, `account.py`, `common.py`, `app/gmail/tenants.py`, `scripts/` |
 | B. Fresh Start engine, sample mailbox, migration `0007` | Opus | `app/fresh_start/`, `app/api/freshstart.py`, `app/gmail/sample.py`, additions to `app/gmail/{base,fake,real}.py` |
 | C. Screens for A and B | Sonnet | `web/src/`, `e2e/` |
-| D. Plans and payment, migration `0008`, with its page | Sonnet | `app/billing/`, `app/api/billing.py`, `web/src/features/billing/` |
+| D. Plans and payment, migration `0008`, with its page | Lead | `app/billing/`, `app/api/billing.py`, `web/src/features/billing/` |
 | Lead: plan, reviews, migration rehearsal, deploy settings, issues | Opus | `docs/`, `scripts/deploy.sh`, `.github/`, `terraform/` |
 
 ## Going live

@@ -11,8 +11,10 @@ from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
-from app.core.auth import require_agent, require_session
+from app.core.auth import require_agent, require_session, signed_message
+from app.core.config import get_config
 from app.core.csrf import require_csrf, require_origin
+from app.core.db import get_conn
 from tests.conftest import AGENT_TOKEN, ORIGIN, OWNER_EMAIL, PASSWORD, Wb, WbFactory
 
 DUMMY = "00000000-0000-0000-0000-000000000000"
@@ -29,6 +31,8 @@ SAMPLE_ACTION = {
 BODIES: dict[str, Any] = {
     "logout": None,
     "changePassword": {"current_password": "not this one", "new_password": "something new"},
+    "startCheckout": {"plan": "plus"},
+    "openPortal": None,
     "updateAccount": {"features": ["inbox"]},
     "syncInbox": {},
     "changeThreadLabels": {"thread_ids": ["t01"], "add": [], "remove": []},
@@ -98,6 +102,8 @@ def kind(route: Found) -> str:
         return "health"
     if route.path in ("/api/login", "/api/signup", "/api/public-config"):
         return "login"
+    if route.path == "/api/billing/webhook":
+        return "signed"
     if route.path.startswith("/api/agent/"):
         return "agent"
     if route.path.startswith("/api/test/"):
@@ -125,9 +131,11 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert require_agent in used and require_session not in used, route.path
         elif k == "login":
             assert require_origin in used and require_session not in used
+        elif k == "signed":
+            assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 49
+    assert seen == 53
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -140,7 +148,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 38
+    assert checked == 41
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -171,7 +179,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 26
+    assert checked == 28
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

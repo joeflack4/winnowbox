@@ -32,6 +32,7 @@ tags:
   - {name: settings}
   - {name: classification}
   - {name: agent}
+  - {name: billing}
   - {name: test hooks}
 
 paths:
@@ -989,6 +990,78 @@ paths:
         '204': {description: 'Nothing queued.'}
         '401': {$ref: '#/components/responses/Unauthorized'}
 
+  /api/billing:
+    get:
+      tags: [billing]
+      operationId: getBilling
+      summary: The plans, and the person's own.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Plans and the current plan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BillingInfo'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/billing/checkout:
+    post:
+      tags: [billing]
+      operationId: startCheckout
+      summary: The address of Stripe's page for paying. 403 `payments_closed` when payments are off.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CheckoutRequest'}
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PageAddress'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/billing/portal:
+    post:
+      tags: [billing]
+      operationId: openPortal
+      summary: The address of Stripe's page for changing or ending a plan. 403 `payments_closed` when payments are off.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PageAddress'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/billing/webhook:
+    post:
+      tags: [billing]
+      operationId: billingWebhook
+      summary: A message from Stripe. No session; the `Stripe-Signature` header proves who sent it.
+      security: []
+      responses:
+        '204': {description: 'Handled, or nothing to do.'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
   /api/test/reset:
     post:
       tags: [test hooks]
@@ -1180,6 +1253,8 @@ components:
         - password_change_required
         - signups_closed
         - email_taken
+        - payments_closed
+        - payments_unavailable
         - csrf_failed
         - origin_not_allowed
         - not_found
@@ -2006,3 +2081,50 @@ components:
       additionalProperties: false
       properties:
         now: {type: string, format: date-time, nullable: true}
+
+    PlanId:
+      type: string
+      enum: [free, plus, pro]
+    PaymentsMode:
+      type: string
+      description: '`off` shows the plans and takes no payment.'
+      enum: ['off', standin, test, live]
+    PlanState:
+      type: string
+      enum: [free, paid, pending, problem]
+    Plan:
+      type: object
+      required: [id, name, usd_per_month, for_whom, includes]
+      properties:
+        id: {$ref: '#/components/schemas/PlanId'}
+        name: {type: string}
+        usd_per_month: {type: integer}
+        for_whom: {type: string}
+        includes: {type: array, items: {type: string}}
+    CurrentPlan:
+      type: object
+      required: [plan, state, renews_at, ends_at]
+      properties:
+        plan: {$ref: '#/components/schemas/PlanId'}
+        state: {$ref: '#/components/schemas/PlanState'}
+        renews_at: {type: string, format: date-time, nullable: true}
+        ends_at: {type: string, format: date-time, nullable: true}
+    BillingInfo:
+      type: object
+      required: [payments, prices_are_examples, plans, current]
+      properties:
+        payments: {$ref: '#/components/schemas/PaymentsMode'}
+        prices_are_examples: {type: boolean}
+        plans: {type: array, items: {$ref: '#/components/schemas/Plan'}}
+        current: {$ref: '#/components/schemas/CurrentPlan'}
+    CheckoutRequest:
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: {$ref: '#/components/schemas/PlanId'}
+    PageAddress:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}

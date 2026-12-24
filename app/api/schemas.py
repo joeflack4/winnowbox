@@ -47,6 +47,8 @@ ErrorCode = Literal[
     "password_change_required",
     "signups_closed",
     "email_taken",
+    "payments_closed",
+    "payments_unavailable",
     "csrf_failed",
     "origin_not_allowed",
     "not_found",
@@ -663,3 +665,40 @@ class RunnerCompleteRequest(StrictModel):
 
 class ClockRequest(StrictModel):
     now: datetime | None
+
+
+# ---------------------------------------------------------------- plans and payment
+
+PlanId = Literal["free", "plus", "pro"]
+PaymentsMode = Literal["off", "standin", "test", "live"]
+PlanState = Literal["free", "paid", "pending", "problem"]
+
+
+class Plan(Model):
+    id: PlanId
+    name: str
+    usd_per_month: int
+    for_whom: str
+    includes: list[str]
+
+
+class CurrentPlan(Model):
+    plan: PlanId
+    state: PlanState
+    renews_at: datetime | None
+    ends_at: datetime | None
+
+
+class BillingInfo(Model):
+    payments: PaymentsMode
+    prices_are_examples: bool
+    plans: list[Plan]
+    current: CurrentPlan
+
+
+class CheckoutRequest(StrictModel):
+    plan: PlanId
+
+
+class PageAddress(Model):
+    url: str

@@ -27,7 +27,20 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 
 from app import __version__
-from app.api import account, actions, agent, classification, inbox, labels, runs, session, settings, testhooks, threads
+from app.api import (
+    account,
+    actions,
+    agent,
+    billing,
+    classification,
+    inbox,
+    labels,
+    runs,
+    session,
+    settings,
+    testhooks,
+    threads,
+)
 from app.api.schemas import Health
 from app.core.errors import install_error_handlers
 
@@ -48,6 +61,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     settings.router,
     classification.router,
     agent.router,
+    billing.router,
 )
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"

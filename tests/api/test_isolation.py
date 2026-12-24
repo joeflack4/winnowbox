@@ -96,7 +96,10 @@ async def test_no_route_lets_a_new_person_see_or_change_the_owners_data(live: Wb
                 r = await bea.send(method, route.path.replace("{id}", str(owned)), body)
                 assert r.status_code < 500 or r.json()["error"]["code"] == "gmail_unavailable", (op, r.text)
                 assert SECRET not in r.text, op
-                assert r.status_code != 403 or r.json()["error"]["code"] == "action_locked", (op, r.text)
+                assert r.status_code != 403 or r.json()["error"]["code"] in ("action_locked", "payments_closed"), (
+                    op,
+                    r.text,
+                )
                 tried += 1
                 if "{id}" not in route.path:
                     break

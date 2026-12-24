@@ -3,6 +3,8 @@ import type { components } from "./types";
 /** Short names for the wire types. Never hand-write a wire type: add an alias here instead. */
 type S = components["schemas"];
 
+export type BillingInfo = S["BillingInfo"];
+export type Plan = S["Plan"];
 export type ErrorCode = S["ErrorCode"];
 export type SessionInfo = S["SessionInfo"];
 export type Status = S["Status"];

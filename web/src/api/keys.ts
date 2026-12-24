@@ -14,5 +14,6 @@ export const queryKeys = {
   skills: ["skills"] as const,
   pipelineSteps: ["pipeline-steps"] as const,
   settings: ["settings"] as const,
+  billing: ["billing"] as const,
   classification: ["classification"] as const,
 };

@@ -68,6 +68,7 @@ __all__ = [
     "set_features",
     "sign_in",
     "sign_up",
+    "signed_message",
     "verify_password",
 ]
 
@@ -442,6 +443,11 @@ async def require_agent(request: Request) -> None:
     if not ok:
         raise ApiError(401, "unauthorized", "Invalid agent token", headers={"WWW-Authenticate": "Bearer"})
     act_as_owner(request)
+
+
+async def signed_message(request: Request) -> None:
+    """Marks a route that has no session because another service signs what it sends. The route checks the signature
+    itself, and gets nobody's connection, mailbox or runner."""
 
 
 def act_as_owner(request: Request) -> None:

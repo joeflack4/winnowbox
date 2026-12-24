@@ -29,6 +29,9 @@ Name                   Meaning
 ``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``  integers.
 ``RUNNER_MAX_FIRES_PER_HOUR``  integer, 1 to 10000, default 600. Only the fallback: the owner's Settings page value wins.
 ``SIGNUPS_OPEN``       ``1`` lets anyone make an account. Default: closed.
+``PAYMENTS_MODE``      ``off`` (default), ``standin`` (no money, never on Cloud Run), ``test`` or ``live``.
+                       ``live`` also needs ``ALLOW_LIVE_PAYMENTS=1``.
+``WINNOWBOX_STRIPE``   JSON: ``secret_key`` and ``webhook_secret``. Needed for ``test`` and ``live`` only.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -56,6 +59,8 @@ __all__ = [
     "ConfigError",
     "CoreSecrets",
     "GmailSecrets",
+    "PaymentsMode",
+    "StripeSecrets",
     "config_for",
     "get_config",
     "load_config",
@@ -63,6 +68,8 @@ __all__ = [
 
 DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+PaymentsMode = Literal["off", "standin", "test", "live"]
 
 SECRET_ENV_NAMES = {"core": "WINNOWBOX_CORE", "gmail": "WINNOWBOX_GMAIL", "claude": "WINNOWBOX_CLAUDE"}
 
@@ -112,6 +119,17 @@ class ClaudeSecrets:
         return "ClaudeSecrets(<redacted>)"
 
 
+@dataclass(frozen=True, repr=False)
+class StripeSecrets:
+    """The ``winnowbox-stripe`` secret."""
+
+    secret_key: str
+    webhook_secret: str
+
+    def __repr__(self) -> str:
+        return "StripeSecrets(<redacted>)"
+
+
 # ---------------------------------------------------------------- config
 
 
@@ -130,9 +148,11 @@ class Config(BaseSettings):
     runner_max_fires_per_hour: int = Field(default=600, ge=1, le=10000)
     test_hooks: bool = False
     signups_open: bool = False
+    payments_mode: PaymentsMode = "off"
     core: CoreSecrets = Field(default_factory=CoreSecrets, repr=False)
     gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
     claude_secrets: ClaudeSecrets | None = Field(default=None, repr=False)
+    stripe_secrets: StripeSecrets | None = Field(default=None, repr=False)
 
     @classmethod
     def settings_customise_sources(
@@ -206,6 +226,21 @@ def _required_keys(data: Mapping[str, Any], name: str, keys: tuple[str, ...]) ->
     return {key: value for key, value in values.items() if value is not None}
 
 
+def _stripe_secrets(env: Mapping[str, str], mode: str) -> StripeSecrets | None:
+    """Stripe's keys, only when they are used, and only the kind that fits the mode."""
+    if mode == "standin" and env.get("K_SERVICE"):
+        raise ConfigError("PAYMENTS_MODE=standin is refused on Cloud Run")
+    if mode not in ("test", "live"):
+        return None
+    if mode == "live" and not _parse_bool("ALLOW_LIVE_PAYMENTS", env.get("ALLOW_LIVE_PAYMENTS", "")):
+        raise ConfigError("PAYMENTS_MODE=live also needs ALLOW_LIVE_PAYMENTS=1")
+    raw = _read_secret_json(env, "WINNOWBOX_STRIPE") or {}
+    secrets = StripeSecrets(**_required_keys(raw, "WINNOWBOX_STRIPE", ("secret_key", "webhook_secret")))
+    if not secrets.secret_key.startswith((f"sk_{mode}_", f"rk_{mode}_")):
+        raise ConfigError(f"WINNOWBOX_STRIPE.secret_key isn't a key for the {mode} mode")
+    return secrets
+
+
 def _check_public_url(url: str, *, on_cloud_run: bool) -> str:
     parts = urlsplit(url.strip())
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -255,6 +290,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         else None
     )
 
+    payments_mode = env.get("PAYMENTS_MODE") or "off"
+    stripe = _stripe_secrets(env, payments_mode)
+
     database_url = env.get("DATABASE_URL") or core.database_url
     if not database_url:
         raise ConfigError("DATABASE_URL is not set and the core secret has no database_url")
@@ -278,6 +316,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "core": core,
         "gmail_secrets": gmail,
         "claude_secrets": claude,
+        "payments_mode": payments_mode,
+        "stripe_secrets": stripe,
     }
     for field, name in (
         ("runner_delivery", "RUNNER_DELIVERY"),
@@ -316,6 +356,7 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "core": CoreSecrets(),
             "gmail_secrets": None,
             "claude_secrets": None,
+            "stripe_secrets": None,
         }
     )
 

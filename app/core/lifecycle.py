@@ -11,12 +11,15 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import logging
+import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI
 from psycopg import AsyncConnection
 
+from app.billing.service import Billing
+from app.billing.stripe import BillingApi, StandInApi, StripeApi
 from app.core import clock
 from app.core.auth import KNOWN_DEVICE_FOR, prepare_owner
 from app.core.config import Config, config_for, load_config
@@ -54,6 +57,16 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.commit()
 
 
+def _make_billing(config: Config, db: Database) -> Billing:
+    api: BillingApi | None = None
+    secret = ""
+    if config.payments_mode == "standin":
+        api, secret = StandInApi(config.origin), secrets.token_hex(32)
+    elif config.stripe_secrets is not None:
+        api, secret = StripeApi(config.stripe_secrets.secret_key), config.stripe_secrets.webhook_secret
+    return Billing(db, config.payments_mode, api, secret, config.origin)
+
+
 async def startup(app: FastAPI) -> None:
     """Load config, migrate, seed, build the adapters and put them on ``app.state``."""
     config: Config = load_config()
@@ -74,6 +87,7 @@ async def startup(app: FastAPI) -> None:
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
     app.state.samples = SampleMailboxes()  # for everyone but the owner, whatever the deployed modes are
     app.state.sample_runner = make_runner(config_for(config, is_owner=False), None) if make_runner else None
+    app.state.billing = _make_billing(config, db)
     app.state.clock = clock.now
     logger.info("started: gmail=%s runner=%s", config.gmail_mode, config.runner_mode)
 
