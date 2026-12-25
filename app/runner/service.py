@@ -31,7 +31,7 @@ from app.runner.base import (
     SkillRunner,
 )
 from app.runner.disabled import DisabledRunner
-from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, rebuild_spec
+from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, ready_to_rebuild, rebuild_spec
 from app.runner.fake import FAKE_RUNNER_DELAY_SECONDS, FakeRunner
 from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, new_run_id
 from app.runner.local import LocalRunner
@@ -186,6 +186,7 @@ async def start_runs(
     config: Config,
     now: datetime,
     label_names: Sequence[str] | None = None,
+    gmail: GmailClient | None = None,
 ) -> list[Run]:
     """One run per chunk of 50 threads, each queued, then fired while there is room (``dispatch.drain``).
     The rest stay ``queued``: no request is refused for being large.
@@ -247,7 +248,7 @@ async def start_runs(
         if new_id is not None:
             own.append(new_id)
     context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
-    await drain(conn, runner, config=config, now=now, context=context)
+    await drain(conn, runner, config=config, now=now, context=context, gmail=gmail)
     for run_id in own:
         queued = await fetch_run(conn, run_id)
         assert queued is not None
@@ -315,9 +316,11 @@ async def next_queued_job(
     "runs at once" limit are in flight. It gets a fresh nonce (see ``dispatch.rebuild_spec``)."""
     if config.runner_mode != "local":
         return None
+    if not await ready_to_rebuild(conn, config, gmail):
+        return None
     claimed = await claim_next(conn, config=config, now=now, to_status="running", fired=False)
     if claimed is None:
         return None
     run = await fetch_run(conn, claimed[0])
     assert run is not None
-    return await rebuild_spec(conn, run, nonce=claimed[1], config=config, gmail=gmail)
+    return await rebuild_spec(conn, run, nonce=claimed[1], config=config)

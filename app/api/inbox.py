@@ -25,7 +25,7 @@ from app.api.inboxdata import build_inbox
 from app.core import clock
 from app.core.idempotency import KEY_RETENTION, StoredResponse
 from app.gmail.base import GmailClient
-from app.gmail.headerstore import MemoryStore, store_for
+from app.gmail.headerstore import MemoryStore, clear_database, store_for
 from app.gmail.sync import sync_inbox
 
 router = session_router()
@@ -99,6 +99,9 @@ async def _sync(request: Request, conn: Any, config: Any, gmail: GmailClient, bo
     if config.gmail_mode == "real":
         store = await store_for(conn)
         await conn.commit()
+        if isinstance(store, MemoryStore):
+            await clear_database(conn)
+            await conn.commit()
         if isinstance(store, MemoryStore) and store.empty:
             if body.checkpoint is not None:
                 store.restore(body.checkpoint, *_signing(conn, config))  # unusable: the sync reads everything

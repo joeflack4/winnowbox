@@ -80,6 +80,7 @@ async def send_to_claude(request: Request, conn: Conn, config: Cfg, key: IdemKey
             config=config,
             now=clock.now(),
             label_names=names,
+            gmail=gmail_of(request),
         )
         return stored(run_view(runs[0]), 202)
 
