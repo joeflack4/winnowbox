@@ -1,8 +1,7 @@
 name: Desktop app
 
 # Builds the desktop app (apps/desktop). Only by hand or on a desktop-v* tag: it is not part of CI, never deploys,
-# and nothing waits for it. A run leaves the installer as an artifact; a tag also puts it on a GitHub release.
-# A Windows job goes beside `mac`, uploading its own artifact, and is added to `release`'s `needs`.
+# and nothing waits for it. A run leaves each installer as an artifact; a tag also puts it on a GitHub release.
 on:
   workflow_dispatch:
   push:
@@ -42,9 +41,86 @@ jobs:
           path: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
+  # The same project as a Windows installer, then installed and driven on the runner against the demo server
+  # (apps/desktop/smoke). Unsigned: issue #81.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: npm ci --no-fund --no-audit
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winnowbox-windows-setup
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Set up the demo server and the test's browser driver
+        shell: bash
+        working-directory: .
+        run: |
+          pip install -r requirements.txt "$(grep -iE '^pytest==' requirements-dev.txt)"
+          (cd web && npm ci --no-fund --no-audit && npm run build)
+          npm install --prefix "$RUNNER_TEMP/driver" --no-fund --no-audit playwright-core@1
+      # Only for the video of the test run; the test passes or fails the same without it.
+      - run: choco install ffmpeg -y --no-progress
+        continue-on-error: true
+      - name: Smoke test the installed app
+        working-directory: .
+        env:
+          E2E_PG_ADMIN_URL: postgresql://postgres:root@127.0.0.1:5432/postgres
+          E2E_PORT: "8000"
+        run: |
+          Set-Service -Name (Get-Service postgresql*).Name -StartupType Manual
+          Start-Service (Get-Service postgresql*).Name
+          $env:E2E_PASSWORD = [guid]::NewGuid().ToString()
+          $env:PLAYWRIGHT_DIR = "$env:RUNNER_TEMP\driver"
+          $out = "$env:RUNNER_TEMP\smoke"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $server = Start-Process python -ArgumentList "apps/desktop/smoke/serve_windows.py" -PassThru -NoNewWindow
+          foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8000/api/health | Out-Null; break } catch { Start-Sleep 1 } }
+          $video = $null
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+            $start = [System.Diagnostics.ProcessStartInfo]::new("ffmpeg", "-y -f gdigrab -framerate 10 -i desktop -pix_fmt yuv420p -vf crop=trunc(iw/2)*2:trunc(ih/2)*2 `"$out\windows-app.mp4`"")
+            $start.RedirectStandardInput = $true
+            $start.UseShellExecute = $false
+            $video = [System.Diagnostics.Process]::Start($start)
+          }
+          $setup = (Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          node apps/desktop/smoke/windows.mjs $setup $out
+          $result = $LASTEXITCODE
+          if ($video) { $video.StandardInput.Write("q"); $video.WaitForExit(30000) | Out-Null }
+          Stop-Process -Id $server.Id -Force
+          exit $result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winnowbox-windows-smoke
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [mac]
+    needs: [mac, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
