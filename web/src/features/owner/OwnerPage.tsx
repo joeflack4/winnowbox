@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "@/api/client";
 import { useSession } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
-import type { OwnerAccount, OwnerAccounts } from "@/api/models";
+import type { OwnerAccount, OwnerAccounts, OwnerAccountState } from "@/api/models";
 import { useApiMutation } from "@/api/mutations";
 import { Badge } from "@/components/ui/badge";
 import { FEATURE_CHOICES } from "@/features/account/words";
@@ -57,7 +57,7 @@ function Accounts() {
 
 function Row({ account }: { account: OwnerAccount }) {
   const client = useQueryClient();
-  const change = useApiMutation<boolean, OwnerAccount>({
+  const change = useApiMutation<boolean, OwnerAccountState>({
     send: (enabled, ctx) => api.patch(`/api/owner/accounts/${account.id}`, { enabled }, { idempotencyKey: ctx.key }),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.ownerAccounts }),
     errorTitle: "Couldn't switch the account",

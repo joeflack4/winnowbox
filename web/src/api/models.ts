@@ -6,6 +6,7 @@ type S = components["schemas"];
 export type BillingInfo = S["BillingInfo"];
 export type Plan = S["Plan"];
 export type OwnerAccount = S["OwnerAccount"];
+export type OwnerAccountState = S["OwnerAccountState"];
 export type OwnerAccounts = S["OwnerAccounts"];
 export type ErrorCode = S["ErrorCode"];
 export type SessionInfo = S["SessionInfo"];

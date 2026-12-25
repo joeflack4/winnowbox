@@ -50,7 +50,7 @@ async def get_accounts(request: Request) -> Response:
     )
 
 
-@router.patch("/owner/accounts/{id}", operation_id="switchAccount", tags=["owner"], response_model=s.OwnerAccount,
+@router.patch("/owner/accounts/{id}", operation_id="switchAccount", tags=["owner"], response_model=s.OwnerAccountState,
               dependencies=[Depends(require_owner)])  # fmt: skip
 async def patch_account_switch(
     id: UUID,
@@ -60,13 +60,12 @@ async def patch_account_switch(
     session: SessionData = Depends(require_owner),  # noqa: B008
     key: IdemKey = None,
 ) -> Response:
-    """Switch an account off or on."""
-    config: Config = request.app.state.config
+    """Switch an account off or on. The answer has no address: it is kept with the idempotency key."""
 
     async def handler() -> StoredResponse:
-        row = await owner.set_enabled(
+        await owner.set_enabled(
             request.app.state.pool, account_id=id, enabled=body.enabled, by=session.user.id, now=clock.now()
         )
-        return stored(_view(row, config.fresh_start_demo_limit))
+        return stored(s.OwnerAccountState(id=id, enabled=body.enabled))
 
     return await idempotent(request, conn, key, handler)
