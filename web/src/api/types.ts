@@ -889,6 +889,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/fresh-start/runs/{id}/proposals/{proposal_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The text pass 2 sent to the model for one suggestion, read from the mailbox again. */
+        get: operations["readFreshStartText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fresh-start/runs/{id}/decide": {
         parameters: {
             query?: never;
@@ -1817,12 +1834,19 @@ export type components = {
             confidence: components["schemas"]["Confidence"] | null;
             read: components["schemas"]["FreshStartDepth"];
             status: components["schemas"]["ProposalStatus"];
+            /** @description The email seems to give instructions to the sorter. */
+            suspicious: boolean;
         };
         ProposalGroup: {
             label: string;
             is_new_label: boolean;
             count: number;
             high_confidence: number;
+            /** @description How many of `count` seem to give instructions to the sorter. */
+            flagged: number;
+        };
+        ProposalText: {
+            text: string;
         };
         ProposalPage: {
             items: components["schemas"]["Proposal"][];
@@ -1833,6 +1857,8 @@ export type components = {
             /** Format: uuid */
             proposal_id: string;
             label?: string;
+            /** @description The person looked at this one email. Needed, in a request of its own, for a `suspicious` one. */
+            checked?: boolean;
         };
         DecideRequest: {
             /** @enum {string} */
@@ -3513,6 +3539,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    readFreshStartText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The excerpt. Empty when the message had no text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalText"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            502: components["responses"]["BadGateway"];
         };
     };
     decideFreshStart: {

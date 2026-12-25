@@ -24,6 +24,7 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
+from app.fresh_start.detect import call_groups
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.prompt import Answer
 
@@ -71,6 +72,8 @@ class Header:
     sender_key: str = ""
     subject: str = ""
     sent_at: datetime | None = None
+    suspicious: bool = False
+    """Its sender or subject seems to give the model orders."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +82,8 @@ class BatchEmail:
     message_id: str
     sender: str
     subject: str
+    sender_key: str
+    suspicious: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +275,7 @@ async def save_headers(db: Db, headers: Sequence[Header]) -> None:
     async with db() as conn:
         await conn.cursor().executemany(
             "update fresh_start_emails set status = %s, message_id = %s, sender = %s, sender_key = %s, subject = %s, "
-            "sent_at = %s where id = %s and status = 'listed'",
+            "sent_at = %s, suspicious = %s where id = %s and status = 'listed'",
             [
                 (
                     "skipped" if h.skip else "read",
@@ -279,6 +284,7 @@ async def save_headers(db: Db, headers: Sequence[Header]) -> None:
                     h.sender_key,
                     h.subject,
                     h.sent_at,
+                    h.suspicious,
                     h.email_id,
                 )
                 for h in headers
@@ -309,6 +315,8 @@ async def reserve(
 
     ``None``: nothing left for this pass, or the run was cancelled or taken over. A limit that is nearly reached
     gives a smaller batch. An email counts against the person's limit once, in pass 1.
+
+    Flagged emails come last, and a batch of them holds one sender's only, so that it is still one request.
     """
     async with db() as conn:
         cur = await conn.execute(
@@ -318,13 +326,16 @@ async def reserve(
         if await cur.fetchone() is None:
             return None
         cur = await conn.execute(
-            "select id, message_id, sender, subject from fresh_start_emails "
-            "where run_id = %s and status = %s and batch_id is null order by sender_key, subject, position limit %s",
+            "select id, message_id, sender, subject, sender_key, suspicious from fresh_start_emails "
+            "where run_id = %s and status = %s and batch_id is null "
+            "order by suspicious, sender_key, subject, position limit %s",
             (run_id, "read" if pass_no == 1 else "unsure", size),
         )
         rows = await cur.fetchall()
         if not rows:
             return None
+        first = call_groups([(r["sender_key"], r["suspicious"]) for r in rows])[0]
+        rows = [rows[i] for i in first]
         n = len(rows)
         if pass_no == 1:
             await conn.execute("insert into fresh_start_usage (emails) values (0) on conflict do nothing")
@@ -353,7 +364,10 @@ async def reserve(
         )
         batch = await cur.fetchone()
         assert batch is not None
-        emails = tuple(BatchEmail(r["id"], r["message_id"] or "", r["sender"], r["subject"]) for r in rows[:n])
+        emails = tuple(
+            BatchEmail(r["id"], r["message_id"] or "", r["sender"], r["subject"], r["sender_key"], r["suspicious"])
+            for r in rows[:n]
+        )
         await conn.execute(
             "update fresh_start_emails set batch_id = %s where id = any(%s)", (batch["id"], [e.id for e in emails])
         )
@@ -366,21 +380,41 @@ async def finish_batch(
     answers: Sequence[Answer],
     labels: Sequence[RunLabel],
     *,
+    flagged: Sequence[bool],
     read_bodies: bool,
     input_tokens: int,
     output_tokens: int,
+    last: bool = True,
 ) -> bool:
     """Save a batch's suggestions. False when it was settled before (its worker was taken for dead): then the
     emails are somebody else's to read, and this answer is dropped.
 
     ``read_bodies``: an email still unclear after pass 1 goes on to pass 2. After pass 2, a guess from pass 1
     stays when the text did not help.
+
+    Not ``last``: ``batch`` holds only the emails of one of the batch's requests. They are saved and counted for
+    good, and the batch stays open for the rest, so that returning it gives back only what was never answered.
     """
     async with db() as conn:
         await _lock_run(conn, batch.run_id)
-        if not await _settle(conn, batch.id, "done"):
-            return False
-        for email, answer in zip(batch.emails, answers, strict=True):
+        if last:
+            if not await _settle(conn, batch.id, "done"):
+                return False
+        else:
+            n = len(batch.emails)
+            cur = await conn.execute(
+                "update fresh_start_batches set units = greatest(0, units - %s), emails = greatest(0, emails - %s) "
+                "where id = %s and state = 'reserved' returning id",
+                (n * UNITS_PER_EMAIL[batch.pass_no], n, batch.id),
+            )
+            if await cur.fetchone() is None:
+                return False
+        for email, answer, suspicious in zip(batch.emails, answers, flagged, strict=True):
+            if suspicious:  # never unset: a later pass does not clear what an earlier one saw
+                await conn.execute(
+                    "update fresh_start_emails set suspicious = true where id = %s and batch_id = %s",
+                    (email.id, batch.id),
+                )
             label = None if answer.label is None else labels[answer.label].name
             if batch.pass_no == 1:
                 more = read_bodies and (label is None or answer.confidence == "low")
@@ -500,7 +534,8 @@ async def list_proposals(
 async def proposal_groups(db: Db, run_id: UUID) -> list[Row]:
     async with db() as conn:
         cur = await conn.execute(
-            "select label, count(*) as count, count(*) filter (where confidence = 'high') as high_confidence "
+            "select label, count(*) as count, count(*) filter (where confidence = 'high') as high_confidence, "
+            "count(*) filter (where suspicious) as flagged "
             "from fresh_start_emails where run_id = %s and status in ('proposed', 'applying') and label is not null "
             "group by label order by count(*) desc, label",
             (run_id,),

@@ -37,6 +37,8 @@ A Fresh Start run is a fixed list of steps with no choices for the model and no 
 3. **Pass 2, only if the person chose it, and only for emails still unclear:** the text of the newest message, 5 per request, at most 2,000 characters each. Never attachments. The text is never stored or logged.
 4. **Review:** the person approves, changes or rejects. Only then is a label added.
 
+An email that seems to give the model orders is flagged, asked about apart from other senders' email, and approved only one at a time. **Before the model gets tools or may name new labels, stop and think again:** see [prompt injection](../security/prompt-injection.md), which also says how to test a model before switching it on.
+
 LangGraph is good at branching agents with saved state. Here the state is already rows in Postgres, Cloud Run gives no CPU between requests, and each step has to be a short request anyway. LangGraph would add a second place for state and more packages, without removing any code. MultiPaaS made the same kind of choice: its engine uses Pydantic AI and its own rules, and no LangGraph. Look again if steps start to branch or the model gets tools.
 
 **How a run moves:** the browser calls `step` until the run is done. One call works for at most about 20 seconds, takes a lease on the run, runs up to 3 batches side by side, and saves each batch as it ends. Closing the page pauses the run, and opening it continues.
@@ -102,7 +104,8 @@ GET  /api/fresh-start/runs/{id}  -> FreshStartRun
 POST /api/fresh-start/runs/{id}/step    -> FreshStartRun (about 20 s at most)
 POST /api/fresh-start/runs/{id}/cancel  -> FreshStartRun (suggestions stay)
 GET  /api/fresh-start/runs/{id}/proposals?status=&label=&cursor=  -> {items: Proposal[], next_cursor: string|null, groups: ProposalGroup[]}
-POST /api/fresh-start/runs/{id}/decide  {decision: "approve"|"reject", items: [{proposal_id, label?: string}] (1..100)}
+GET  /api/fresh-start/runs/{id}/proposals/{proposal_id}/text -> {text}   what pass 2 sent, read from the mailbox again
+POST /api/fresh-start/runs/{id}/decide  {decision: "approve"|"reject", items: [{proposal_id, label?: string, checked?: bool}] (1..100)}
                                  -> {results: [{proposal_id, status, error?}], created_labels: string[]}
 GET  /api/ai-providers           -> {items: AiProvider[]}
 
@@ -114,8 +117,8 @@ FreshStartRun { id, status, scope, depth, requested: int, total: int, processed:
   status = "collecting"|"pass1"|"pass2"|"paused"|"ready"|"cancelled"|"failed"   ("ready" = nothing left to read)
   PauseReason = "demo_limit"|"daily_limit"|"out_of_credit"|"busy"|"provider_down"|"not_configured"
 Proposal { id, thread_id, sender, subject, date, label: string|null, is_new_label: bool, confidence: "high"|"medium"|"low"|null,
-  read: "headers"|"bodies", status: "proposed"|"unclear"|"applied"|"rejected"|"failed" }
-ProposalGroup { label, is_new_label, count, high_confidence: int }
+  read: "headers"|"bodies", status: "proposed"|"unclear"|"applied"|"rejected"|"failed", suspicious: bool }
+ProposalGroup { label, is_new_label, count, high_confidence: int, flagged: int }
 AiProvider { key, name, how: string, enabled: false, note }
 ```
 

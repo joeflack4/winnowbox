@@ -745,6 +745,7 @@ class Proposal(Model):
     confidence: Confidence | None
     read: FreshStartDepth
     status: ProposalStatus
+    suspicious: bool
 
 
 class ProposalGroup(Model):
@@ -752,6 +753,11 @@ class ProposalGroup(Model):
     is_new_label: bool
     count: int
     high_confidence: int
+    flagged: int
+
+
+class ProposalText(Model):
+    text: str
 
 
 class ProposalPage(Model):
@@ -763,6 +769,7 @@ class ProposalPage(Model):
 class DecideItem(StrictModel):
     proposal_id: UUID
     label: _Name100 | None = None
+    checked: Annotated[bool, Field(strict=True)] = False
 
 
 class DecideRequest(StrictModel):
