@@ -119,7 +119,7 @@ async function restore(client: QueryClient, user: string): Promise<void> {
     if (!wanted()) return;
     if (client.getQueryData([page.name]) !== undefined) continue;
     if (typeof page.value === "object" && page.value !== null) restored.add(page.value);
-    client.setQueryData([page.name], page.value, { updatedAt: page.savedAt });
+    client.setQueryData([page.name], page.value, { updatedAt: 0 }); // always old, so the server is asked too
   }
 }
 
@@ -191,17 +191,15 @@ export function attachDeviceCache(client: QueryClient): void {
     const user = verifiedUser(client);
     const { keep } = getCacheSettings();
     if (!user || keep === "nothing") return; // not confirmed yet: saved once the session is
-    const pages = new Map<string, { value: unknown; savedAt: number }>();
+    const pages = new Map<string, unknown>();
     for (const name of waiting) {
-      const state = client.getQueryState([name]);
-      if (state?.data === undefined) continue;
-      const value = name === queryKeys.inbox[0] ? savedInbox(state.data as Inbox, keep) : state.data;
-      pages.set(name, { value, savedAt: state.dataUpdatedAt });
+      const value = client.getQueryData([name]);
+      if (value !== undefined) pages.set(name, name === queryKeys.inbox[0] ? savedInbox(value as Inbox, keep) : value);
     }
     waiting.clear();
     const still = wanted;
     await writePages(user, pages, still);
-    const inbox = pages.get(queryKeys.inbox[0])?.value as Inbox | undefined;
+    const inbox = pages.get(queryKeys.inbox[0]) as Inbox | undefined;
     if (inbox?.complete && still()) await dropThreadsExcept(user, new Set(Object.keys(inbox.threads)));
   };
   /** Save these lists soon. Ones that waited since before an erase are dropped, not saved with them. */

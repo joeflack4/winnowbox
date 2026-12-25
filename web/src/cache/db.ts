@@ -12,7 +12,6 @@ const OPEN_TIMEOUT_MS = 3000;
 interface PageRecord {
   user: string;
   name: string;
-  savedAt: number;
   bytes: number;
   value: unknown;
 }
@@ -84,18 +83,18 @@ export function sizeOf(value: unknown): number {
   return new Blob([JSON.stringify(value)]).size;
 }
 
-export function readPages(user: string): Promise<{ name: string; savedAt: number; value: unknown }[]> {
+export function readPages(user: string): Promise<{ name: string; value: unknown }[]> {
   return run("readonly", [], (tx) => {
     const request = tx.objectStore(PAGES).getAll(ofUser(user)) as IDBRequest<PageRecord[]>;
     return () => request.result;
   });
 }
 
-export function writePages(user: string, pages: ReadonlyMap<string, { value: unknown; savedAt: number }>, stillWanted: () => boolean): Promise<boolean> {
+export function writePages(user: string, pages: ReadonlyMap<string, unknown>, stillWanted: () => boolean): Promise<boolean> {
   return run("readwrite", false, (tx) => {
     if (stillWanted()) {
-      for (const [name, { value, savedAt }] of pages) {
-        tx.objectStore(PAGES).put({ user, name, value, savedAt, bytes: sizeOf(value) } satisfies PageRecord);
+      for (const [name, value] of pages) {
+        tx.objectStore(PAGES).put({ user, name, value, bytes: sizeOf(value) } satisfies PageRecord);
       }
     }
     return () => true;
