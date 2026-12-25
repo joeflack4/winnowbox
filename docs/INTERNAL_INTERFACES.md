@@ -217,7 +217,7 @@ async def start_runs(conn, runner: SkillRunner, *, kind: RunKind, action: Action
                      thread_inputs: Sequence[JobThread], args: JobArgs | None, rules: ClassificationRules | None,
                      config: Config, now: datetime) -> list[Run]
     # one run per chunk of 50; returns the existing run for a thread+action already active; queues each run, then drain() (dispatch.py) fires what the
-    # runs-at-once and fires-per-hour caps allow; maps RunnerError to runner_unavailable 502; a timeout leaves the run `unknown`
+    # runs-at-once (firing, running, applying; not needs_input) and fires-per-hour caps allow; maps RunnerError to runner_unavailable 502; a timeout leaves the run `unknown`
 async def get_run(conn, run_id: str, *, config: Config, now: datetime) -> Run | None      # applies time-outs and demo delays when read
 async def list_runs(conn, *, active_only: bool, config: Config, now: datetime, limit: int = 50) -> list[Run]
 async def cancel_run(conn, run_id: str, *, now: datetime) -> Run | None

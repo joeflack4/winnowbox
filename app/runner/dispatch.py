@@ -51,8 +51,9 @@ from app.runner.store import fetch_run, transition
 
 logger = logging.getLogger("winnowbox.dispatch")
 
-#: Statuses that hold a slot. ``applying`` counts too: it may still turn into ``needs_input``.
-IN_FLIGHT = ("applying", "firing", "needs_input", "running")
+#: Statuses that hold a slot. ``applying`` counts while the result is being applied. ``needs_input`` does not:
+#: the session reported its question and stopped (answering starts a new run), and such a run never times out.
+IN_FLIGHT = ("applying", "firing", "running")
 #: A fire request gives up after 20 seconds, so a run still ``firing`` after this was interrupted.
 FIRING_STALE = timedelta(minutes=5)
 #: A run left in ``applying`` this long was interrupted (a crash after the claim): it becomes ``unknown``.

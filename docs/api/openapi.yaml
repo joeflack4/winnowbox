@@ -2281,7 +2281,7 @@ components:
         ai_prefix: {type: string}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5.'}
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
-        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running, waiting for an answer or applying) at once; the rest stay queued. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
+        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
     SettingsPatch:
       type: object
       additionalProperties: false

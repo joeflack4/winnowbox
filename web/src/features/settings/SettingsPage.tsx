@@ -80,7 +80,7 @@ export function SettingsPage() {
         <Card
           id="concurrency-cap-heading"
           title="Claude runs at once"
-          intro="How many AI skill runs may be active together; the rest stay queued. A run waiting for your answer counts."
+          intro="How many AI skill runs may be active together; the rest stay queued. A run waiting for your answer does not count."
         >
           <NumberSetting field="runner_max_concurrent_runs" label="Runs at once" min={MIN_CONCURRENT_RUNS} max={MAX_CONCURRENT_RUNS} />
         </Card>
