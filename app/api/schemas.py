@@ -46,6 +46,8 @@ ErrorCode = Literal[
     "invalid_credentials",
     "password_change_required",
     "signups_closed",
+    "account_disabled",
+    "bot_check_failed",
     "email_taken",
     "payments_closed",
     "payments_unavailable",
@@ -79,7 +81,7 @@ RunnerMode = Literal["demo", "disabled", "routine", "local"]
 GmailState = Literal["connected", "demo", "not_connected", "disconnected"]
 RunnerState = Literal["connected", "demo", "disabled", "not_connected"]
 Delivery = Literal["callback", "connector"]
-SectionKind = Literal["uncategorized", "base", "ai"]
+SectionKind = Literal["uncategorized", "base", "ai", "ignored"]
 OrganizeStage = Literal["run", "copy"]
 SenderKind = Literal["other", "you_and", "to", "you"]
 ThreadResultStatus = Literal["ok", "failed", "already_confirmed", "not_applicable"]
@@ -150,6 +152,7 @@ class SignupRequest(StrictModel):
     email: Annotated[str, StringConstraints(min_length=3, max_length=254)]
     password: NewPassword
     features: FeatureList
+    turnstile_token: Annotated[str, StringConstraints(max_length=2048)] | None = None
 
 
 class PasswordChange(StrictModel):
@@ -172,6 +175,28 @@ class AccountUser(Model):
 class PublicConfig(Model):
     signups_open: bool
     google_sign_in: bool
+    turnstile_site_key: str | None
+
+
+class OwnerAccount(Model):
+    id: UUID
+    email: str
+    is_owner: bool
+    features: list[Feature]
+    created_at: datetime
+    last_sign_in_at: datetime | None
+    fresh_start_used: int
+    fresh_start_limit: int
+    enabled: bool
+
+
+class OwnerAccounts(Model):
+    items: list[OwnerAccount]
+    total: int
+
+
+class OwnerAccountPatch(StrictModel):
+    enabled: bool
 
 
 class SessionMode(Model):

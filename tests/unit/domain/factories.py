@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 from uuid import UUID, uuid5
 
 from app.domain.models import (
@@ -14,6 +13,7 @@ from app.domain.models import (
     GmailThread,
     GroupingSettings,
     Section,
+    SectionKind,
     ThreadHeader,
     Visibility,
 )
@@ -158,9 +158,7 @@ def seeded_actions() -> list[ActionDef]:
     ]
 
 
-def section(
-    kind: Literal["uncategorized", "base", "ai"], base: str | None = None, *, key: str | None = None
-) -> Section:
+def section(kind: SectionKind, base: str | None = None, *, key: str | None = None) -> Section:
     if kind == "uncategorized":
         return Section(key="uncategorized", kind="uncategorized", label_id=None, title="Uncategorized", thread_ids=())
     name = base if kind == "base" else f"?{base}"

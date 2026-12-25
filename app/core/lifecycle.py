@@ -57,6 +57,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute(
         "delete from fresh_start_runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,)
     )
+    await conn.execute("delete from owner_alerts where sent_at < %s", (now - RUN_RETENTION,))
     await purge_sign_in(conn, now=now)
 
 

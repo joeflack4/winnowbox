@@ -7,6 +7,7 @@
 --   winnowbox_auth     sign-in, sign-up and one's own account: only the sign-in tables.
 --   winnowbox_billing  payment records. Not a login. Only with -v billing=1 may winnowbox_auth switch to it
 --                      (needed once PAYMENTS_MODE is not off).
+--   winnowbox_admin    the owner's Accounts page and the alerts. Not a login. winnowbox_auth may switch to it.
 --
 -- The passwords come from the environment, so that they are never written in a file or a command line:
 --   WINNOWBOX_REQUEST_PASSWORD='<a long random password>' WINNOWBOX_AUTH_PASSWORD='<another one>' \
@@ -30,7 +31,7 @@
 do $$
 declare r text;
 begin
-  foreach r in array array['winnowbox_request', 'winnowbox_auth', 'winnowbox_billing'] loop
+  foreach r in array array['winnowbox_request', 'winnowbox_auth', 'winnowbox_billing', 'winnowbox_admin'] loop
     if not exists (select 1 from pg_roles where rolname = r) then
       execute format('create role %I nologin noinherit', r);
     end if;
@@ -39,7 +40,7 @@ end $$;
 alter role winnowbox_request login password :'request_password';
 alter role winnowbox_auth login password :'auth_password';
 
-grant usage on schema public to winnowbox_request, winnowbox_auth, winnowbox_billing;
+grant usage on schema public to winnowbox_request, winnowbox_auth, winnowbox_billing, winnowbox_admin;
 revoke create on schema public from public;  -- the default since Postgres 15
 
 -- ---------------------------------------------------------------- the request login
@@ -55,6 +56,7 @@ begin
   delete from public.idempotency_keys where created_at < now() - interval '48 hours';
   delete from public.runs where finished_at is not null and finished_at < now() - interval '90 days';
   delete from public.fresh_start_runs where finished_at is not null and finished_at < now() - interval '90 days';
+  delete from public.owner_alerts where sent_at < now() - interval '90 days';
 end $$;
 revoke all on function winnowbox_purge() from public;
 grant execute on function winnowbox_purge() to winnowbox_request;
@@ -69,13 +71,32 @@ grant execute on function fresh_start_return_units(date, integer) to winnowbox_a
 
 -- ---------------------------------------------------------------- the auth login
 
--- No column of users that would make an owner can be written, and no account can be deleted.
+-- No column of users that would make an owner or switch an account off can be written, and no account deleted.
 grant select on users to winnowbox_auth;
-grant insert (email, password_hash, features, created_at, google_sub) on users to winnowbox_auth;
-grant update (email, password_hash, must_change_password, features, google_sub, google_link_email, google_link_until)
+grant insert (email, password_hash, features, created_at, google_sub, last_sign_in_at) on users to winnowbox_auth;
+grant update (email, password_hash, must_change_password, features, google_sub, google_link_email, google_link_until,
+  last_sign_in_at)
   on users to winnowbox_auth;
 grant select, insert, delete on sessions, login_failures, signup_attempts, google_sign_in_states to winnowbox_auth;
 grant select, insert, update, delete on known_devices to winnowbox_auth;
+
+-- ---------------------------------------------------------------- the Accounts page and the alerts
+
+-- No password hash or Google id can be read. Of users, only the switch can be written.
+grant winnowbox_admin to winnowbox_auth;
+grant select (id, email, is_owner, features, created_at, last_sign_in_at, disabled_at) on users to winnowbox_admin;
+grant update (disabled_at) on users to winnowbox_admin;
+grant select (user_id), delete on sessions to winnowbox_admin;
+grant insert on account_switches to winnowbox_admin;
+grant select, insert on owner_alerts to winnowbox_admin;
+grant select on fresh_start_usage, fresh_start_daily to winnowbox_admin;
+-- These three have row-level security (0007, 0010). winnowbox_app gets nothing new.
+drop policy if exists admin_only on account_switches;
+drop policy if exists admin_only on owner_alerts;
+drop policy if exists admin_only on fresh_start_usage;
+create policy admin_only on account_switches for insert to winnowbox_admin with check (true);
+create policy admin_only on owner_alerts to winnowbox_admin using (true) with check (true);
+create policy admin_only on fresh_start_usage for select to winnowbox_admin using (true);
 
 -- ---------------------------------------------------------------- payment records
 

@@ -12,7 +12,8 @@ Two kinds of connection:
   transaction it switches to the role ``winnowbox_app`` and names the person, both only for that transaction
   (the pooled endpoint keeps nothing longer, and the next client must not inherit it). Row-level security then
   hides everyone else's rows, also from a query that forgets its ``where``. This is what routes get.
-- ``Database.auth()`` is for sign-in, sign-up and one's own account; ``Database.billing()`` for payment records.
+- ``Database.auth()`` is for sign-in, sign-up and one's own account; ``Database.billing()`` for payment records;
+  ``Database.admin()`` for the owner's Accounts page and the alerts to the owner.
 - ``Database.system()`` is the database owner and sees everything: start-up and test hooks only.
 
 One login or three (docs/runbooks/separate-db-logins.md). With only ``DATABASE_URL``, all of these are the owner's
@@ -36,7 +37,7 @@ from psycopg.rows import dict_row
 
 from app.core.errors import ApiError
 
-__all__ = ["APP_ROLE", "BILLING_ROLE", "OWNER_ID", "Database", "UserConnection", "get_conn"]
+__all__ = ["ADMIN_ROLE", "APP_ROLE", "BILLING_ROLE", "OWNER_ID", "Database", "UserConnection", "get_conn"]
 
 #: Most connections one process holds open at once.
 MAX_CONNECTIONS = 10
@@ -46,6 +47,8 @@ CONNECT_TIMEOUT_SECONDS = 15
 APP_ROLE = "winnowbox_app"
 #: With separate logins, what the auth login switches to for payment records (scripts/db_logins.sql).
 BILLING_ROLE = "winnowbox_billing"
+#: And for the Accounts page and the alerts.
+ADMIN_ROLE = "winnowbox_admin"
 #: The owner's row in ``users`` (migration 0006).
 OWNER_ID = UUID("00000000-0000-4000-8000-000000000001")
 
@@ -170,9 +173,22 @@ class Database:
     @asynccontextmanager
     async def billing(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
         """For ``app/billing`` only: payment records and leases. ONE transaction: don't commit inside the block."""
+        async with self._switched(BILLING_ROLE) as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def admin(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        """For ``app/core/owner.py`` and ``app/core/alerts.py`` only: every account, switching one off, and the
+        alerts. ONE transaction: don't commit inside the block."""
+        async with self._switched(ADMIN_ROLE) as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def _switched(self, role: str) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        """The auth login, switched to ``role`` for one transaction. With one login it is the owner's, as it is."""
         async with self.auth() as conn:
             if self.split:
-                await conn.execute(f"set local role {BILLING_ROLE}")
+                await conn.execute(f"set local role {role}")
             yield conn
 
     @asynccontextmanager

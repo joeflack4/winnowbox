@@ -51,6 +51,7 @@ async def test_the_request_login_cannot_get_past_row_level_security(make_wb: WbF
             f'set session authorization "{owner}"',
             "set role winnowbox_auth",
             "set role winnowbox_billing",
+            "set role winnowbox_admin",
             "select * from users",
             "select * from sessions",
             "select * from settings",  # nothing at all until it switches to the app's role
@@ -71,6 +72,7 @@ async def test_the_request_login_cannot_get_past_row_level_security(make_wb: WbF
             "truncate settings",
             "create table mine (x int)",
             "create policy all_rows on settings using (true)",
+            "select * from account_switches",
             "select protect_user_table('settings')",
         ):
             await refused(person, statement)
@@ -88,11 +90,24 @@ async def test_the_auth_login_reaches_the_sign_in_tables_only(make_wb: WbFactory
         for statement in (
             "insert into users (email, is_owner) values ('eve@example.com', true)",
             "update users set is_owner = true",
+            "update users set disabled_at = now()",
+            "select * from account_switches",
             "delete from users",
             "set role winnowbox_app",
             "create table mine (x int)",
             "select winnowbox_purge()",
         ):
+            await refused(conn, statement)
+    async with wb.app.state.pool.admin() as conn:  # accounts and alerts: no hashes, no mail, no owner
+        assert await count(conn, "select count(disabled_at) as n from users") == 0
+        await conn.commit()
+    for statement in (
+        "select password_hash from users",
+        "update users set password_hash = null",
+        "select * from threads_cache",
+        "insert into users (email) values ('eve@example.com')",
+    ):
+        async with wb.app.state.pool.admin() as conn:
             await refused(conn, statement)
     async with wb.app.state.pool.billing() as conn:  # payment records, and still no mail
         assert await count(conn, "select count(*) as n from payment_customers") == 0
@@ -159,25 +174,25 @@ def _upto(tmp_path: Path, number: int) -> Path:
 async def test_every_migration_since_0006_rolls_back_and_applies_again(fresh_db: str, tmp_path: Path) -> None:
     async with await system_connect(fresh_db) as conn:
         shapes = {}
-        for number in (5, 6, 7, 8, 9):
+        for number in (5, 6, 7, 8, 9, 10):
             await migrate(conn, directory=_upto(tmp_path, number))
             shapes[number] = await _shape(conn)
             await conn.commit()
         add_db_logins(fresh_db)
         add_db_logins(fresh_db, billing=False)  # safe to run again
         run_sql_file(fresh_db, "db_logins_undo.sql")
-        assert await _shape(conn) == shapes[9]
+        assert await _shape(conn) == shapes[10]
         await conn.commit()
 
         with pytest.raises(RuntimeError, match="later migrations first"):
             run_sql_file(fresh_db, "rollback_0007.sql")
-        for number in (9, 8, 7, 6):
+        for number in (10, 9, 8, 7, 6):
             run_sql_file(fresh_db, f"rollback_{number:04d}.sql")
             assert await _shape(conn) == shapes.get(number - 1), number
             await conn.commit()
 
         newer = sorted(p.name for p in MIGRATIONS_DIR.glob("*.sql") if int(p.name[:4]) >= 6)
         assert await migrate(conn) == newer
-        assert await _shape(conn) == shapes[9]
+        assert await _shape(conn) == shapes[10]
     add_db_logins(fresh_db)
     run_sql_file(fresh_db, "db_logins_undo.sql")

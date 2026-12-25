@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from psycopg import AsyncConnection
 
-from app.core.db import APP_ROLE, BILLING_ROLE, Database
+from app.core.db import ADMIN_ROLE, APP_ROLE, BILLING_ROLE, Database
 
 __all__ = ["IsolationError", "verify_isolation", "verify_logins"]
 
@@ -27,12 +27,13 @@ async def _tables(conn: AsyncConnection[dict[str, Any]]) -> list[dict[str, Any]]
         "  has_table_privilege(%(role)s, c.oid, 'select, insert, update, delete, truncate') as reachable, "
         "  exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'user_id' "
         "    and not a.attisdropped) as personal, "
-        # The one policy that separate logins add for payment records (scripts/db_logins.sql) is not the app role's.
-        "  (select count(*) from pg_policy p where p.polrelid = c.oid and not (p.polname = 'billing_only' "
-        "    and p.polroles = array(select r.oid from pg_roles r where r.rolname = %(billing)s))) as policies "
+        # The policies that separate logins add for one other role each (scripts/db_logins.sql) are not the app's.
+        "  (select count(*) from pg_policy p where p.polrelid = c.oid and not exists (select 1 from pg_roles r "
+        "    where p.polroles = array[r.oid] and (p.polname, r.rolname) in "
+        "      (('billing_only', %(billing)s), ('admin_only', %(admin)s)))) as policies "
         "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
         "where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')",
-        {"role": APP_ROLE, "billing": BILLING_ROLE},
+        {"role": APP_ROLE, "billing": BILLING_ROLE, "admin": ADMIN_ROLE},
     )
     return list(await cur.fetchall())
 
@@ -96,7 +97,12 @@ async def verify_logins(db: Database, *, billing: bool) -> None:
     async with db.request_login() as conn:
         request = await _check_login(conn, what="request", roles={APP_ROLE}, tables=frozenset({"schema_migrations"}))
     async with db.auth() as conn:
-        auth = await _check_login(conn, what="auth", roles={BILLING_ROLE}, tables=SIGN_IN_TABLES)
+        auth = await _check_login(conn, what="auth", roles={BILLING_ROLE, ADMIN_ROLE}, tables=SIGN_IN_TABLES)
+        cur = await conn.execute(
+            "select 1 from pg_roles where rolname = %s and pg_has_role(oid, 'member')", (ADMIN_ROLE,)
+        )
+        if await cur.fetchone() is None:
+            raise IsolationError("the auth login lacks the admin role: run scripts/db_logins.sql again")
         if billing:
             cur = await conn.execute(
                 "select 1 from pg_roles where rolname = %s and pg_has_role(oid, 'member')", (BILLING_ROLE,)

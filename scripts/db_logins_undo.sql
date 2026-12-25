@@ -6,9 +6,11 @@ drop function if exists winnowbox_purge();
 do $$
 declare t text;
 begin
-  foreach t in array array['payment_customers', 'subscriptions'] loop
+  foreach t in array array['payment_customers', 'subscriptions', 'account_switches', 'owner_alerts',
+                           'fresh_start_usage'] loop
     if to_regclass(t) is not null then
       execute format('drop policy if exists billing_only on %I', t);
+      execute format('drop policy if exists admin_only on %I', t);
     end if;
   end loop;
 end $$;
@@ -16,7 +18,7 @@ end $$;
 do $$
 declare r text;
 begin
-  foreach r in array array['winnowbox_request', 'winnowbox_auth', 'winnowbox_billing'] loop
+  foreach r in array array['winnowbox_request', 'winnowbox_auth', 'winnowbox_billing', 'winnowbox_admin'] loop
     if exists (select 1 from pg_roles where rolname = r) then
       execute format('revoke all on all tables in schema public from %I', r);
       execute format('revoke all on schema public from %I', r);

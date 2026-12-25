@@ -66,9 +66,12 @@ async def reset(request: Request, conn: Conn) -> Response:
         for table in ("login_failures", "signup_attempts", "known_devices", "sessions"):
             await system.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
         await system.execute("delete from fresh_start_daily")
+        await system.execute("delete from owner_alerts")
+        await system.execute("delete from account_switches")
         await system.execute("delete from users where not is_owner")
         await system.execute(
-            "update users set features = '{inbox,fresh_start}', must_change_password = false where is_owner"
+            "update users set features = '{inbox,fresh_start}', must_change_password = false, "
+            "last_sign_in_at = null where is_owner"
         )
     session_cache(request.app.state.pool).clear()
     request.app.state.samples.clear()

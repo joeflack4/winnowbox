@@ -177,7 +177,8 @@ class WbRouter(APIRouter):
         super().add_api_route(path, endpoint, dependencies=deps, **kwargs)
 
 
-OWN_AUTH: frozenset[Any] = frozenset({require_origin, require_agent, signed_message})
+#: A route with one of these names its own authentication. ``app/api/owner.py`` adds the owner's.
+OWN_AUTH: set[Any] = {require_origin, require_agent, signed_message}
 
 
 def session_router() -> WbRouter:

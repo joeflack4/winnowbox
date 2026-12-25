@@ -2,14 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import { isRunnerReady, useActions, useInbox, useSettings, useStatus } from "@/api/hooks";
 import type { Action, RunSummary, Section } from "@/api/models";
 import { usePendingThreads } from "@/api/pending";
+import { resultToast } from "@/api/mutations";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { BulkBar } from "@/features/bulk";
 import { JobPanel } from "@/features/jobs";
 import { useCollapsedSections } from "./collapse";
 import { useInboxCommands, type RowContext } from "./commands";
+import { useIgnore } from "./ignore";
 import { formatSyncedAt } from "./format";
 import { useRunDetails } from "./runs";
 import { SectionView } from "./SectionView";
@@ -19,6 +22,8 @@ import { LabelMenuHost, type OpenLabelMenu } from "./LabelMenuHost";
 import { ThreadRow } from "./ThreadRow";
 import { useRowPlaces } from "./useRowPlaces";
 import { useWide } from "./useWide";
+
+const IGNORED_OPEN = "ignored-open";
 
 const rowKey = (sectionKey: string, threadId: string) => `${sectionKey}\u0000${threadId}`;
 
@@ -63,6 +68,14 @@ export function InboxPage() {
     openJobPanel: (context, action) => setJobPanel({ context, action }),
     askDelete: setDeleting,
   });
+
+  const { toast } = useToast();
+  const { stopIgnoring } = useIgnore(data?.labels ?? []);
+  const stopIgnoringRow = (threadId: string) =>
+    stopIgnoring([threadId]).then(
+      (answer) => toast(resultToast(answer.results, "Stopped ignoring", "Stopped ignoring")),
+      () => undefined,
+    );
 
   const toggleOpen = (sectionKey: string, threadId: string) =>
     setOpen((previous) => {
@@ -119,6 +132,7 @@ export function InboxPage() {
           places={places}
           onArchive={() => void archiveRow(thread)}
           onDelete={() => setDeleting({ thread, section })}
+          onStopIgnoring={section.kind === "ignored" ? () => void stopIgnoringRow(id) : undefined}
           onMove={(label) => void moveRow(thread, label?.id ?? null, label?.name ?? "")}
           onToggleLabels={() =>
             setLabelMenu((current) =>
@@ -189,8 +203,9 @@ export function InboxPage() {
           <SectionView
             key={section.key}
             section={section}
-            collapsed={collapsed.has(section.key)}
-            onToggle={() => toggle(section.key)}
+            // Ignored starts closed, so what is remembered for it is that it was opened.
+            collapsed={section.kind === "ignored" ? !collapsed.has(IGNORED_OPEN) : collapsed.has(section.key)}
+            onToggle={() => toggle(section.kind === "ignored" ? IGNORED_OPEN : section.key)}
             emptyText={totalThreads === 0 ? "Inbox is empty." : "Nothing to sort"}
             {...selectAllProps(section)}
           >

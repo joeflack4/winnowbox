@@ -68,7 +68,7 @@ describe("count and buttons", () => {
     const { onClear } = setup([item(THREAD.invoice, U), item(THREAD.lunch, U), item(THREAD.invoice, LABEL.news)]);
     expect(within(bar()).getByText("2 selected")).toBeInTheDocument();
     const names = within(bar()).getAllByRole("button").map((b) => b.textContent?.trim());
-    expect(names).toEqual(["Move to group", "Label", "Archive", "Actions", "Delete", "Clear"]); // Delete last, then Clear
+    expect(names).toEqual(["Move to group", "Label", "Archive", "Ignore", "Actions", "Delete", "Clear"]); // Delete last, then Clear
     for (const name of ["Move to group", "Label", "Archive", "Actions", "Delete", "Clear"]) expect(button(new RegExp(`^${name}`))).toBeEnabled();
     await user.click(button("Clear"));
     expect(onClear).toHaveBeenCalledTimes(1);

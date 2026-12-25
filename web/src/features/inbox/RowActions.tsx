@@ -1,4 +1,4 @@
-import { Archive, Copy, Ellipsis, FolderInput, Tag, Trash2 } from "lucide-react";
+import { Archive, Copy, Ellipsis, Eye, FolderInput, Tag, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Action, Label, ThreadSummary } from "@/api/models";
 import { iconForAction } from "@/components/ui/action-icons";
@@ -82,6 +82,8 @@ export interface RowActionsProps {
   onArchive: () => void;
   onDelete: () => void;
   onMove: (label: Label | null) => void;
+  /** Set only in the Ignored section: the row then leads with Stop ignoring. */
+  onStopIgnoring?: () => void;
   /** Open or close the Label menu of this row. */
   onToggleLabels: () => void;
 }
@@ -106,9 +108,11 @@ export function RowActions({
   onArchive,
   onDelete,
   onMove,
+  onStopIgnoring,
   onToggleLabels,
 }: RowActionsProps) {
-  const split = splitRowButtons(places, actions);
+  // Stop ignoring takes one of the places, so the buttons still fit on a phone.
+  const split = splitRowButtons(onStopIgnoring ? places - 1 : places, actions);
   const labelShown = split.fixed.includes("label");
   const current = new Set(thread.label_ids.filter((id) => groupChoices(labels).some((label) => label.id === id)));
   const subject = thread.subject || "(no subject)";
@@ -120,6 +124,9 @@ export function RowActions({
 
   return (
     <div role="group" aria-label={`Actions for ${subject}`} className="flex items-center gap-0.5">
+      {onStopIgnoring ? (
+        <IconButton icon={Eye} label="Stop ignoring" disabled={pending} className={BUTTON} onClick={onStopIgnoring} />
+      ) : null}
       {split.fixed.includes("move") ? (
         <Menu>
           <MenuTrigger asChild>

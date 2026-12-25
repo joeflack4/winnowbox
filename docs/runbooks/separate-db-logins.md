@@ -5,7 +5,7 @@ By default Winnowbox connects to its database with one login, the owner's, and s
 | Login | Used by | Can do |
 |---|---|---|
 | `winnowbox_request` | the running app, for requests | Nothing by itself. It can switch to `winnowbox_app`, where row-level security applies. |
-| `winnowbox_auth` | the running app, for sign-in, sign-up and one's account | The sign-in tables only. With payments on, it can also switch to the payment tables. |
+| `winnowbox_auth` | the running app, for sign-in, sign-up and one's account | The sign-in tables. It can switch to `winnowbox_admin` (the Accounts page and alerts) and, with payments on, to the payment tables. |
 | the owner | the deploy step, and you | Migrations. The running app no longer has its address. |
 
 Nothing changes until you do these steps. Plan for 20 minutes. Run the commands on your own computer, from a copy of the repository that matches what is deployed. You need `psql` 15 or later, `gcloud` signed in, `gh` signed in and the project's `.venv`.
@@ -88,6 +88,7 @@ gh secret delete DATABASE_OWNER_URL
 
 - A migration that adds a table with a person's data needs nothing here (`protect_user_table` covers it).
 - A migration that adds a sign-in or payment table must add its rights to `scripts/db_logins.sql`, and you run that script again (with the same passwords).
+- After updating the app to a version that changes `scripts/db_logins.sql`, run it again.
 - Running `db_logins.sql` again sets the passwords to what you give it, and takes billing away unless you add `-v billing=1`.
 
 ## Rolling back migrations
@@ -95,7 +96,7 @@ gh secret delete DATABASE_OWNER_URL
 Only when going back to an older version of the app. Take a backup, stop the app or deploy the old version first, run `db_logins_undo.sql` if you have separate logins, then go from the newest down. Each script says what data it deletes.
 
 ```
-for n in 0009 0008 0007 0006; do
+for n in 0010 0009 0008 0007 0006; do
   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_$n.sql || break
 done
 ```
