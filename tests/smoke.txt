@@ -84,6 +84,7 @@ tests/api/test_send.py::test_unexpected_gmail_error_while_sending_is_502_and_not
 tests/api/test_crud.py::test_ai_prefix_names_are_reserved
 tests/api/test_crud.py::test_label_create_rename_delete_and_list
 tests/unit/domain/test_confirm.py::test_plan_confirm
+tests/scripts/test_check_real_gmail.py::test_the_guard_refuses_every_write_outside_the_test_label_and_thread
 tests/gmail/test_real.py::test_guard_allows_only_label_deletes
 tests/gmail/test_real.py::test_guard_refuses_permanent_delete_paths
 tests/gmail/test_real.py::test_no_permanent_delete_endpoint_exists_in_the_code
