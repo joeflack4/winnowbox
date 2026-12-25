@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 
 from app.fresh_start.detect import call_groups
 from app.fresh_start.labels import RunLabel
+from app.fresh_start.learn import Decided, Lesson, lessons
 from app.fresh_start.prompt import Answer
 
 __all__ = ["Batch", "BatchEmail", "Conn", "Counts", "Db", "Header", "Limits", "RunActive"]
@@ -74,6 +75,8 @@ class Header:
     sent_at: datetime | None = None
     suspicious: bool = False
     """Its sender or subject seems to give the model orders."""
+    unsubscribe: bool = False
+    """It has a ``List-Unsubscribe`` header."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +117,7 @@ select r.*,
   count(e.id) filter (where e.pass2_done) as pass2_done,
   count(e.id) filter (where e.status in ('proposed', 'applying')) as proposed,
   count(e.id) filter (where e.status = 'unclear') as unclear,
-  count(e.id) filter (where e.status = 'applied') as approved,
+  count(e.id) filter (where e.status in ('applied', 'undoing')) as approved,
   count(e.id) filter (where e.status = 'rejected') as rejected
 from fresh_start_runs r left join fresh_start_emails e on e.run_id = r.id
 """
@@ -138,16 +141,30 @@ async def latest_run(db: Db) -> Row | None:
 
 
 async def create_run(
-    db: Db, *, requested: int, scope: str, depth: str, labels: Sequence[RunLabel], now: datetime
+    db: Db,
+    *,
+    requested: int,
+    scope: str,
+    depth: str,
+    labels: Sequence[RunLabel],
+    now: datetime,
+    header_label: str | None = None,
 ) -> UUID:
     """Raises ``RunActive`` when there is an unfinished run (enforced by a unique index, not by looking first)."""
     try:
         async with db() as conn:
             await _recover(conn)
             cur = await conn.execute(
-                "insert into fresh_start_runs (requested, scope, depth, labels, created_at) "
-                "values (%s, %s, %s, %s, %s) returning id",
-                (requested, scope, depth, Jsonb([{"name": x.name, "about": x.about} for x in labels]), now),
+                "insert into fresh_start_runs (requested, scope, depth, labels, created_at, header_label) "
+                "values (%s, %s, %s, %s, %s, %s) returning id",
+                (
+                    requested,
+                    scope,
+                    depth,
+                    Jsonb([{"name": x.name, "about": x.about} for x in labels]),
+                    now,
+                    header_label,
+                ),
             )
             row = await cur.fetchone()
             assert row is not None
@@ -269,7 +286,11 @@ async def next_listed(db: Db, run_id: UUID, limit: int) -> list[tuple[UUID, str]
         return [(r["id"], r["thread_id"]) for r in await cur.fetchall()]
 
 
-async def save_headers(db: Db, headers: Sequence[Header]) -> None:
+async def save_headers(
+    db: Db, headers: Sequence[Header], *, run_id: UUID | None = None, header_label: str | None = None
+) -> None:
+    """Save what was read. With ``header_label``, an email with an unsubscribe header gets that suggestion right
+    away: the model is never asked about it, and nothing is counted for it."""
     if not headers:
         return
     async with db() as conn:
@@ -290,6 +311,15 @@ async def save_headers(db: Db, headers: Sequence[Header]) -> None:
                 for h in headers
             ],
         )
+        if header_label is None or run_id is None:
+            return
+        await _lock_run(conn, run_id)
+        await conn.execute(
+            "update fresh_start_emails set status = 'proposed', label = %s, confidence = 'medium', pass1_done = true, "
+            "by_header = true where id = any(%s) and status = 'read'",
+            (header_label, [h.email_id for h in headers if h.unsubscribe and not h.skip]),
+        )
+        await _apply_lessons(conn, run_id)
 
 
 async def counts(db: Db, run_id: UUID, limits: Limits) -> Counts:
@@ -443,6 +473,7 @@ async def finish_batch(
             (input_tokens, output_tokens, batch.run_id),
         )
         await _show_unread(conn, batch.run_id)
+        await _apply_lessons(conn, batch.run_id)  # whatever the model says, a turned-down label doesn't come back
         return True
 
 
@@ -531,6 +562,22 @@ async def list_proposals(
     return rows, _encode_cursor(rows[-1]) if more else None
 
 
+async def proposal_bands(db: Db, run_id: UUID) -> Row:
+    """How many waiting suggestions are how sure."""
+    async with db() as conn:
+        cur = await conn.execute(
+            "select count(*) filter (where confidence = 'high') as high, "
+            "count(*) filter (where confidence = 'medium') as medium, "
+            "count(*) filter (where confidence = 'low') as low, "
+            "count(*) filter (where confidence = 'high' and suspicious) as high_flagged "
+            "from fresh_start_emails where run_id = %s and status in ('proposed', 'applying') and label is not null",
+            (run_id,),
+        )
+        row: Row | None = await cur.fetchone()
+        assert row is not None
+        return row
+
+
 async def proposal_groups(db: Db, run_id: UUID) -> list[Row]:
     async with db() as conn:
         cur = await conn.execute(
@@ -557,31 +604,207 @@ async def get_emails(db: Db, run_id: UUID, ids: Sequence[UUID]) -> dict[UUID, Ro
 async def reject(db: Db, run_id: UUID, ids: Sequence[UUID]) -> set[UUID]:
     async with db() as conn:
         cur = await conn.execute(
-            f"update fresh_start_emails set status = 'rejected' where run_id = %s and id = any(%s) and {_DECIDABLE} "
+            f"update fresh_start_emails set status = 'rejected', decided_at = clock_timestamp() "
+            f"where run_id = %s and id = any(%s) and {_DECIDABLE} "
             "returning id",
             (run_id, list(ids)),
         )
         return {r["id"] for r in await cur.fetchall()}
 
 
-async def claim(db: Db, run_id: UUID, wanted: dict[UUID, str]) -> set[UUID]:
-    """Mark emails as being approved, with the label to add. Only one request gets each email."""
+async def claim(db: Db, run_id: UUID, wanted: dict[UUID, tuple[str, bool]], approval_id: UUID) -> set[UUID]:
+    """Mark emails as being approved, with the label to add and whether the person picked it over the suggestion.
+    Only one request gets each email."""
     async with db() as conn:
         cur = await conn.execute(
-            f"update fresh_start_emails e set status = 'applying', claimed_at = now(), label = w.label "
-            f"from unnest(%s::uuid[], %s::text[]) as w(id, label) where e.id = w.id and e.run_id = %s and {_DECIDABLE} "
-            "returning e.id",
-            (list(wanted), list(wanted.values()), run_id),
+            f"update fresh_start_emails e set status = 'applying', claimed_at = now(), label = w.label, "
+            f"approval_id = %s, picked = e.picked or w.picked, "
+            f"turned_down = case when w.picked and e.label is distinct from w.label then coalesce(e.label, e.turned_down) "
+            f"else e.turned_down end "
+            f"from unnest(%s::uuid[], %s::text[], %s::boolean[]) as w(id, label, picked) "
+            f"where e.id = w.id and e.run_id = %s and {_DECIDABLE} returning e.id",
+            (approval_id, list(wanted), [x for x, _ in wanted.values()], [x for _, x in wanted.values()], run_id),
         )
         return {r["id"] for r in await cur.fetchall()}
+
+
+async def record_change(db: Db, email_id: UUID, added_label_id: str | None, archived: bool) -> None:
+    """Written before the mailbox is changed, so that a request that dies half way still leaves what to undo."""
+    async with db() as conn:
+        await conn.execute(
+            "update fresh_start_emails set added_label_id = coalesce(%s, added_label_id), archived = archived or %s "
+            "where id = %s and status = 'applying'",
+            (added_label_id, archived, email_id),
+        )
+
+
+async def forget_change(db: Db, email_id: UUID) -> None:
+    """Gmail refused the change, so this run changed nothing."""
+    async with db() as conn:
+        await conn.execute(
+            "update fresh_start_emails set added_label_id = null, archived = false "
+            "where id = %s and status = 'applying'",
+            (email_id,),
+        )
 
 
 async def save_decisions(db: Db, outcomes: Sequence[tuple[UUID, str, str | None]]) -> None:
     """``(email id, status, label)`` of emails this request claimed."""
     async with db() as conn:
         await conn.cursor().executemany(
-            "update fresh_start_emails set status = %s, label = %s, claimed_at = null where id = %s and status = 'applying'",
-            [(status, label, email_id) for email_id, status, label in outcomes],
+            "update fresh_start_emails set status = %(status)s, label = %(label)s, claimed_at = null, "
+            "decided_at = case when %(status)s = 'applied' then clock_timestamp() end "
+            "where id = %(id)s and status = 'applying'",
+            [{"status": status, "label": label, "id": email_id} for email_id, status, label in outcomes],
+        )
+
+
+# ---------------------------------------------------------------- learning from the person
+
+
+async def _lessons(conn: Conn, run_id: UUID) -> dict[str, Lesson]:
+    """From the person's decisions in this run. A flagged email teaches nothing."""
+    cur = await conn.execute(
+        "select sender_key, status, label, picked, turned_down from fresh_start_emails "
+        "where run_id = %s and decided_at is not null and not suspicious "
+        "and status in ('applied', 'rejected', 'undoing') order by decided_at, position",
+        (run_id,),
+    )
+    return lessons(
+        Decided(r["sender_key"], r["status"] == "rejected", r["label"], r["picked"], r["turned_down"])
+        for r in await cur.fetchall()
+    )
+
+
+async def run_lessons(db: Db, run_id: UUID) -> dict[str, Lesson]:
+    async with db() as conn:
+        return await _lessons(conn, run_id)
+
+
+async def _apply_lessons(conn: Conn, run_id: UUID) -> int:
+    """Suggest again where a waiting suggestion is one the person turned down for that sender: what they picked,
+    or nothing. Returns how many changed. The caller holds the run's lock."""
+    changed = 0
+    for sender, lesson in (await _lessons(conn, run_id)).items():
+        if not lesson.turned_down:
+            continue
+        cur = await conn.execute(
+            "update fresh_start_emails set label = %(to)s, learned = true, by_header = false, "
+            "confidence = case when %(to)s::text is null then null else 'medium' end, "
+            "status = case when %(to)s::text is null and status = 'proposed' then 'unclear' else status end "
+            "where run_id = %(run)s and sender_key = %(sender)s and status in ('proposed', 'unsure') "
+            "and not suspicious and label = any(%(no)s)",
+            {"to": lesson.picked, "run": run_id, "sender": sender, "no": list(lesson.turned_down)},
+        )
+        changed += cur.rowcount
+    return changed
+
+
+async def learn(db: Db, run_id: UUID) -> int:
+    async with db() as conn:
+        await _lock_run(conn, run_id)
+        return await _apply_lessons(conn, run_id)
+
+
+# ---------------------------------------------------------------- one sender
+
+
+async def sender_emails(db: Db, run_id: UUID, email_id: UUID, *, limit: int) -> tuple[list[UUID], int, int] | None:
+    """The emails of this run from the sender of ``email_id`` that still wait for a decision: ``(ids, how many
+    more there are, how many flagged ones are left out)``. ``None``: no such email, or it has no sender."""
+    async with db() as conn:
+        cur = await conn.execute(
+            "select sender_key from fresh_start_emails where run_id = %s and id = %s "
+            "and status not in ('listed', 'skipped', 'read', 'unsure')",
+            (run_id, email_id),
+        )
+        row = await cur.fetchone()
+        if row is None or not row["sender_key"]:
+            return None
+        cur = await conn.execute(
+            "select id, suspicious from fresh_start_emails where run_id = %s and sender_key = %s "
+            "and status in ('proposed', 'unclear', 'failed') order by status = 'failed', position",
+            (run_id, row["sender_key"]),
+        )
+        found = await cur.fetchall()
+    ids = [r["id"] for r in found if not r["suspicious"]]
+    return ids[:limit], max(0, len(ids) - limit), len(found) - len(ids)
+
+
+# ---------------------------------------------------------------- approvals and undo
+
+_CHANGED = "(added_label_id is not null or archived)"
+#: Also what a request that died while approving or undoing may have left behind.
+_UNDOABLE = (
+    f"(status = 'applied' or (status in ('applying', 'undoing') "
+    f"and claimed_at < now() - interval '{CLAIM_SECONDS} seconds')) and {_CHANGED}"
+)
+
+
+async def start_approval(db: Db, run_id: UUID, approval_id: UUID) -> bool:
+    """False when this person's approval of that id belongs to another run."""
+    async with db() as conn:
+        await conn.execute(
+            "insert into fresh_start_approvals (id, run_id) values (%s, %s) on conflict do nothing",
+            (approval_id, run_id),
+        )
+        cur = await conn.execute("select run_id from fresh_start_approvals where id = %s", (approval_id,))
+        row = await cur.fetchone()
+        return row is not None and row["run_id"] == run_id
+
+
+async def list_approvals(db: Db, run_id: UUID) -> list[Row]:
+    """The approvals that still have something to undo, newest first."""
+    async with db() as conn:
+        cur = await conn.execute(
+            f"select a.id, a.created_at, count(*) as emails, count(*) filter (where e.archived) as archived, "
+            f"array_agg(distinct e.label order by e.label) as labels from fresh_start_approvals a join "
+            f"(select * from fresh_start_emails where run_id = %(run)s and ({_UNDOABLE} or "
+            f"(status = 'undoing' and {_CHANGED}))) e on e.approval_id = a.id "
+            f"where a.run_id = %(run)s group by a.id, a.created_at order by a.created_at desc, a.id",
+            {"run": run_id},
+        )
+        return list(await cur.fetchall())
+
+
+async def has_approval(db: Db, run_id: UUID, approval_id: UUID) -> bool:
+    async with db() as conn:
+        cur = await conn.execute(
+            "select 1 from fresh_start_approvals where run_id = %s and id = %s", (run_id, approval_id)
+        )
+        return await cur.fetchone() is not None
+
+
+async def claim_undo(db: Db, run_id: UUID, approval_id: UUID, *, limit: int) -> tuple[list[Row], int]:
+    """Up to ``limit`` emails of an approval to undo, untried ones first, and how many more are left."""
+    async with db() as conn:
+        await _lock_run(conn, run_id)
+        cur = await conn.execute(
+            f"select id, thread_id, added_label_id, archived from fresh_start_emails "
+            f"where run_id = %s and approval_id = %s and {_UNDOABLE} "
+            f"order by claimed_at nulls first, position for update",
+            (run_id, approval_id),
+        )
+        rows = list(await cur.fetchall())
+        await conn.execute(
+            "update fresh_start_emails set status = 'undoing', claimed_at = now() where id = any(%s)",
+            ([r["id"] for r in rows[:limit]],),
+        )
+        return rows[:limit], max(0, len(rows) - limit)
+
+
+async def save_undone(db: Db, undone: Sequence[UUID], gone: Sequence[UUID], kept: Sequence[UUID]) -> None:
+    """``undone`` wait for a decision again, ``gone`` are not in the mailbox, ``kept`` stay approved."""
+    async with db() as conn:
+        for ids, status in ((undone, "proposed"), (gone, "skipped")):
+            await conn.execute(
+                "update fresh_start_emails set status = %s, claimed_at = null, approval_id = null, "
+                "added_label_id = null, archived = false, picked = false, turned_down = null, decided_at = null "
+                "where id = any(%s) and status = 'undoing'",
+                (status, list(ids)),
+            )
+        await conn.execute(
+            "update fresh_start_emails set status = 'applied' where id = any(%s) and status = 'undoing'", (list(kept),)
         )
 
 

@@ -33,7 +33,7 @@ from app.gmail.base import (
 )
 from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import fixture_labels
-from app.gmail.sample_mail import ONE_OFF, OWN_LABELS, REPEATS
+from app.gmail.sample_mail import MAILING_LISTS, ONE_OFF, OWN_LABELS, REPEATS
 
 __all__ = ["SAMPLE_ADDRESS", "SampleGmail", "SampleStore", "SampleTransaction", "sample_emails", "sample_kinds"]
 
@@ -100,6 +100,7 @@ def _base() -> tuple[tuple[GmailLabel, ...], dict[str, tuple[GmailMessage, ...]]
                 rfc_message_id=f"<{tid}@mail.example.com>",
                 references="",
                 plain=text,
+                unsubscribe=address in MAILING_LISTS,
             ),
         )
     return (*system, *own), threads

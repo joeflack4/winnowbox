@@ -185,6 +185,20 @@ work|t|Grace Muller|grace.muller@workplace.example.com|{}|The client asked for t
 deliveries|s|Bluebird Post|notices@bluebirdpost.example.com|{}|Follow it online.|Your parcel is on its way;Your parcel was delivered;Parcel ready to collect
 """
 
+#: Senders whose emails carry a ``List-Unsubscribe`` header, as mailing lists do.
+MAILING_LISTS = frozenset(
+    {
+        "daily@morningbrief.example.com",
+        "digest@pydigest.example.dev",
+        "letter@slowkitchen.example.com",
+        "marcus@bellwrites.example.com",
+        "hello@spacenotes.example.org",
+        "editor@longreads.example.org",
+        "post@tinygarden.example.com",
+        "editor@promptletter.example.org",
+    }
+)
+
 #: Labels this made-up person already has, with the subjects they were put on (some emails are sorted already).
 OWN_LABELS: dict[str, tuple[str, ...]] = {
     "Bills": ("Your internet bill for August", "Your internet bill for September", "Your phone bill for December"),

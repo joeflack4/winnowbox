@@ -116,3 +116,48 @@ test("an email that gives the sorter orders is flagged, left out of Approve all,
   await expect(page.getByText("This is what the AI was given.", { exact: false })).toBeVisible();
   await expectFits(page);
 });
+
+test("approve the sure ones and archive them, then undo the whole approval", async ({ page, baseURL }) => {
+  await newPerson(page, baseURL);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Done reading" })).toBeVisible();
+  await expect(page.getByText("Has an unsubscribe link").first()).toBeVisible();
+  const counts = page.getByText(/\d+ suggestions? waiting ·/);
+  const before = (await counts.textContent()) ?? "";
+
+  const archive = page.getByRole("switch", { name: "Archive after labelling" });
+  await expect(archive).not.toBeChecked();
+  await archive.click();
+  await expectFits(page);
+  await page.getByRole("button", { name: /^Approve the sure ones/ }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("They also leave your inbox (archived, never deleted).");
+  await ask.getByRole("button", { name: "Approve them" }).click();
+  await expect(page.getByText(/^Labelled and archived \d+ emails?$/)).toBeVisible();
+  const approval = page.getByTestId("approval");
+  await expect(approval).toContainText(/[1-9]\d* archived/);
+  await expect(page.getByRole("button", { name: /^Approve the sure ones/ })).toHaveCount(0);
+  await expectFits(page);
+
+  await approval.getByRole("button", { name: /^Undo: / }).click();
+  await ask.getByRole("button", { name: "Undo" }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(counts).toHaveText(before);
+});
+
+test("one label for everything from a sender", async ({ page, baseURL }) => {
+  await newPerson(page, baseURL);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Done reading" })).toBeVisible();
+  await page.getByRole("switch", { name: "Group by sender" }).click();
+  const sender = page.getByRole("button", { name: /^Everything from .+ goes to$/ }).first();
+  const name = ((await sender.getAttribute("aria-label")) ?? "").replace(/^Everything from (.+) goes to$/, "$1");
+  await sender.click();
+  await page.getByRole("menuitem", { name: /^Trips/ }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText(/Adds your label Trips to \d+ emails?\./);
+  await expectFits(page);
+  await ask.getByRole("button", { name: "Label them all" }).click();
+  await expect(page.getByRole("button", { name: `Everything from ${name} goes to` })).toHaveCount(0);
+  await expect(page.getByTestId("approval")).toContainText("Trips");
+});

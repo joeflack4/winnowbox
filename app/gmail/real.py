@@ -66,7 +66,7 @@ from app.gmail.ratelimit import (
 BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/"
 TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105  (a public endpoint, not a secret)
 SCOPE = "https://www.googleapis.com/auth/gmail.modify"
-_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References"]
+_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe"]
 UNLABELLED_QUERY = "has:nouserlabels -in:sent -in:chats -in:drafts -in:spam -in:trash"
 _RATE_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"}
 _TOKEN_MARGIN = 60.0  # refresh this many seconds before expiry
@@ -290,6 +290,7 @@ class RealGmail:
             plain=plain,
             html=html,
             snippet=unescape(str(data.get("snippet") or "")),
+            unsubscribe=bool(headers.get("list-unsubscribe", "").strip()),
         )
 
     def _thread_from_json(self, data: dict[str, Any]) -> GmailThread:

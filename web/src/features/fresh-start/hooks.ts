@@ -2,10 +2,20 @@ import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from "@t
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, newIdempotencyKey } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import type { DecideResult, FreshStartOverview, FreshStartRun, Proposal, ProposalPage, ProposalStatus, ProposalText } from "@/api/models";
+import type {
+  ApprovalList,
+  DecideResult,
+  FreshStartOverview,
+  FreshStartRun,
+  Proposal,
+  ProposalPage,
+  ProposalStatus,
+  ProposalText,
+  UndoResult,
+} from "@/api/models";
 import { errorMessage } from "@/api/mutations";
 import { useToast } from "@/components/ui/toast";
-import { isReading, plural } from "./words";
+import { isReading, leftOut, plural } from "./words";
 
 const DECIDE_AT_ONCE = 100;
 const base = "/api/fresh-start/runs";
@@ -129,8 +139,13 @@ export async function fetchAllProposals(runId: string, status: ProposalStatus, l
   return items;
 }
 
-export function useAllWaiting(runId: string) {
-  return useQuery({ queryKey: [...queryKeys.proposals(runId), "all"], queryFn: () => fetchAllProposals(runId, "proposed") });
+export function useAllWaiting(runId: string, status: "proposed" | "unclear") {
+  return useQuery({ queryKey: [...queryKeys.proposals(runId), "all", status], queryFn: () => fetchAllProposals(runId, status) });
+}
+
+/** The approvals that can still be undone. */
+export function useApprovals(runId: string) {
+  return useQuery({ queryKey: [...queryKeys.proposals(runId), "approvals"], queryFn: () => api.get<ApprovalList>(`${base}/${runId}/approvals`) });
 }
 
 export interface DecideOptions {
@@ -149,10 +164,24 @@ export interface Decider {
   errors: ReadonlyMap<string, string>;
   /** `ids` may be a function, to look them all up first. */
   decide: (ids: readonly string[] | (() => Promise<string[]>), decision: "approve" | "reject", options?: DecideOptions) => Promise<void>;
+  /** One label for everything waiting from the sender of this suggestion. Flagged emails are left out. */
+  decideSender: (proposalId: string, label: string) => Promise<void>;
+  /** Take back what one approval changed. */
+  undo: (approvalId: string) => Promise<void>;
 }
 
-/** Approve or reject suggestions, at most 100 in one request. */
-export function useDecider(runId: string): Decider {
+/** What a change did, collected over its requests. */
+interface Tally {
+  done: number;
+  failed: number;
+  firstError: string;
+  created: string[];
+  others: number;
+  leftOut: number;
+}
+
+/** Approve, reject or undo, at most 100 emails in one request. With `archive`, approving also archives. */
+export function useDecider(runId: string, archive = false): Decider {
   const client = useQueryClient();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -160,39 +189,37 @@ export function useDecider(runId: string): Decider {
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const running = useRef(false);
 
-  const decide: Decider["decide"] = async (ids, decision, { label, checked } = {}) => {
+  const add = (tally: Tally, results: DecideResult["results"]) => {
+    for (const result of results) {
+      if (result.error) {
+        tally.failed += 1;
+        tally.firstError ||= result.error;
+      } else tally.done += 1;
+    }
+    setErrors((old) => {
+      const next = new Map(old);
+      for (const result of results) {
+        if (result.error) next.set(result.proposal_id, result.error);
+        else next.delete(result.proposal_id);
+      }
+      return next;
+    });
+  };
+
+  const change = async (work: (tally: Tally) => Promise<void>, title: (tally: Tally) => string) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    let done = 0;
-    let failed = 0;
-    let firstError = "";
-    const created: string[] = [];
+    const tally: Tally = { done: 0, failed: 0, firstError: "", created: [], others: 0, leftOut: 0 };
     try {
-      const list = typeof ids === "function" ? await ids() : ids;
-      for (let at = 0; at < list.length; at += DECIDE_AT_ONCE) {
-        if (list.length > DECIDE_AT_ONCE) setProgress({ done: at, total: list.length });
-        const items = list.slice(at, at + DECIDE_AT_ONCE).map((id) => ({ proposal_id: id, ...(label ? { label } : {}), ...(checked && list.length === 1 ? { checked } : {}) }));
-        const answer = await api.post<DecideResult>(`${base}/${runId}/decide`, { decision, items }, { idempotencyKey: newIdempotencyKey() });
-        created.push(...answer.created_labels);
-        for (const result of answer.results) {
-          if (result.error) {
-            failed += 1;
-            firstError ||= result.error;
-          } else done += 1;
-        }
-        setErrors((old) => {
-          const next = new Map(old);
-          for (const result of answer.results) {
-            if (result.error) next.set(result.proposal_id, result.error);
-            else next.delete(result.proposal_id);
-          }
-          return next;
-        });
-      }
-      const made = created.length ? `Created the ${created.length === 1 ? "label" : "labels"} ${created.join(", ")}.` : undefined;
-      if (done > 0) toast({ title: decision === "approve" ? `Labelled ${plural(done)}` : `Rejected ${plural(done, "suggestion")}`, description: made, tone: "ok" });
-      if (failed > 0) toast({ title: `${plural(failed)} not changed`, description: firstError, tone: "danger" });
+      await work(tally);
+      const said = [
+        tally.created.length ? `Created the ${tally.created.length === 1 ? "label" : "labels"} ${tally.created.join(", ")}.` : "",
+        tally.others ? `${plural(tally.others, "other suggestion")} from the same sender changed too.` : "",
+        tally.leftOut ? leftOut(tally.leftOut) : "",
+      ];
+      if (tally.done > 0) toast({ title: title(tally), description: said.filter(Boolean).join(" ") || undefined, tone: "ok" });
+      if (tally.failed > 0) toast({ title: `${plural(tally.failed)} not changed`, description: tally.firstError, tone: "danger" });
     } catch (error) {
       toast({ title: "Couldn't do that", description: errorMessage(error), tone: "danger" });
     } finally {
@@ -209,5 +236,55 @@ export function useDecider(runId: string): Decider {
     }
   };
 
-  return { busy, progress, errors, decide };
+  const post = <T>(path: string, body?: object) => api.post<T>(`${base}/${runId}/${path}`, body, { idempotencyKey: newIdempotencyKey() });
+  const labelled = (tally: Tally) => `${archive ? "Labelled and archived" : "Labelled"} ${plural(tally.done)}`;
+
+  const decide: Decider["decide"] = (ids, decision, { label, checked } = {}) =>
+    change(
+      async (tally) => {
+        const list = typeof ids === "function" ? await ids() : ids;
+        // However many requests it takes, it is one approval, and is undone as one.
+        const approval = decision === "approve" ? { approval_id: newIdempotencyKey(), archive } : {};
+        for (let at = 0; at < list.length; at += DECIDE_AT_ONCE) {
+          if (list.length > DECIDE_AT_ONCE) setProgress({ done: at, total: list.length });
+          const items = list.slice(at, at + DECIDE_AT_ONCE).map((id) => ({ proposal_id: id, ...(label ? { label } : {}), ...(checked && list.length === 1 ? { checked } : {}) }));
+          const answer = await post<DecideResult>("decide", { decision, items, ...approval });
+          tally.created.push(...answer.created_labels);
+          tally.others += answer.reproposed;
+          add(tally, answer.results);
+        }
+      },
+      (tally) => (decision === "approve" ? labelled(tally) : `Rejected ${plural(tally.done, "suggestion")}`),
+    );
+
+  const decideSender: Decider["decideSender"] = (proposalId, label) =>
+    change(async (tally) => {
+      const approval_id = newIdempotencyKey();
+      let more = true;
+      while (more) {
+        const before = tally.done;
+        const answer = await post<DecideResult>("sender", { proposal_id: proposalId, label, archive, approval_id });
+        tally.created.push(...answer.created_labels);
+        tally.others += answer.reproposed;
+        tally.leftOut = answer.left_out;
+        add(tally, answer.results);
+        more = answer.remaining > 0 && tally.done > before;
+      }
+    }, labelled);
+
+  const undo: Decider["undo"] = (approvalId) =>
+    change(
+      async (tally) => {
+        let more = true;
+        while (more) {
+          const before = tally.done;
+          const answer = await post<UndoResult>(`approvals/${approvalId}/undo`);
+          add(tally, answer.results);
+          more = answer.remaining > 0 && tally.done > before;
+        }
+      },
+      (tally) => `Undone for ${plural(tally.done)}`,
+    );
+
+  return { busy, progress, errors, decide, decideSender, undo };
 }

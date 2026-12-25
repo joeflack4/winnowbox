@@ -917,11 +917,72 @@ export type paths = {
         put?: never;
         /**
          * Approve or reject suggestions. Approving adds the label in the mailbox.
-         * @description Approving adds one label to each email and creates the label once if it is new. It never archives
-         *     and never removes a label. An email that got a label meanwhile is left alone and reported `failed`.
-         *     `label` replaces the suggested label, and is needed to approve an `unclear` email.
+         * @description Approving adds one label to each email and creates the label once if it is new. With `archive` it also
+         *     takes the email out of the inbox. It never removes another label, trashes or deletes. An email that got a
+         *     label meanwhile is left alone and reported `failed`. `label` replaces the suggested label, and is needed
+         *     to approve an `unclear` email. Requests with the same `approval_id` are one approval, undone together.
+         *     Rejecting or changing a suggestion changes the same sender's waiting ones (`reproposed`).
          */
         post: operations["decideFreshStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/sender": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One label for everything waiting from the sender of one suggestion.
+         * @description Approves, with `label`, the emails of this run from that sender that wait for a decision (suggested,
+         *     unclear or failed), 100 a request. Emails that seem to give instructions are never included.
+         */
+        post: operations["decideFreshStartSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The approvals of a run that can still be undone, newest first. */
+        get: operations["listFreshStartApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fresh-start/runs/{id}/approvals/{approval_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back what one approval changed.
+         * @description Removes the label the approval added and puts the emails it archived back in the inbox. Nothing else is
+         *     changed and no label is deleted. The suggestions wait for a decision again. 100 emails a request.
+         */
+        post: operations["undoFreshStartApproval"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1793,6 +1854,11 @@ export type components = {
             scope: components["schemas"]["FreshStartScope"];
             depth: components["schemas"]["FreshStartDepth"];
             presets: string[];
+            /**
+             * @description Suggest the run's newsletter label for email with a List-Unsubscribe header, without asking the AI.
+             *     Such emails count against no limit.
+             */
+            newsletters_by_header?: boolean;
         };
         FreshStartRun: {
             /** Format: uuid */
@@ -1836,6 +1902,19 @@ export type components = {
             status: components["schemas"]["ProposalStatus"];
             /** @description The email seems to give instructions to the sorter. */
             suspicious: boolean;
+            /** @description The sender's bare address: what a sender decision goes by. */
+            sender_key: string;
+            /** @description Suggested because of its unsubscribe header, without the AI. */
+            by_header: boolean;
+            /** @description Changed because of what the person turned down for this sender. */
+            learned: boolean;
+        };
+        ProposalBands: {
+            high: number;
+            medium: number;
+            low: number;
+            /** @description How many of `high` seem to give instructions to the sorter. */
+            high_flagged: number;
         };
         ProposalGroup: {
             label: string;
@@ -1852,6 +1931,7 @@ export type components = {
             items: components["schemas"]["Proposal"][];
             next_cursor: string | null;
             groups: components["schemas"]["ProposalGroup"][];
+            bands: components["schemas"]["ProposalBands"];
         };
         DecideItem: {
             /** Format: uuid */
@@ -1864,6 +1944,18 @@ export type components = {
             /** @enum {string} */
             decision: "approve" | "reject";
             items: components["schemas"]["DecideItem"][];
+            /** @description Also take the approved emails out of the inbox. Off unless asked. */
+            archive?: boolean;
+            /** Format: uuid */
+            approval_id?: string | null;
+        };
+        SenderDecideRequest: {
+            /** Format: uuid */
+            proposal_id: string;
+            label: string;
+            archive?: boolean;
+            /** Format: uuid */
+            approval_id?: string | null;
         };
         DecideItemResult: {
             /** Format: uuid */
@@ -1874,6 +1966,28 @@ export type components = {
         DecideResult: {
             results: components["schemas"]["DecideItemResult"][];
             created_labels: string[];
+            /** @description Other waiting suggestions that changed because of these decisions. */
+            reproposed: number;
+            /** @description Sender decisions: how many of that sender's emails are still to do. */
+            remaining: number;
+            /** @description Sender decisions: flagged emails that were not touched. */
+            left_out: number;
+        };
+        Approval: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            emails: number;
+            archived: number;
+            labels: string[];
+        };
+        ApprovalList: {
+            items: components["schemas"]["Approval"][];
+        };
+        UndoResult: {
+            results: components["schemas"]["DecideItemResult"][];
+            remaining: number;
         };
         AiProvider: {
             key: string;
@@ -3596,6 +3710,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecideResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    decideFreshStartSender: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SenderDecideRequest"];
+            };
+        };
+        responses: {
+            /** @description One result per email that was tried, how many are left, and how many flagged ones were left out. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listFreshStartApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approvals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    undoFreshStartApproval: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One result per email that was tried, and how many are left. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoResult"];
                 };
             };
             401: components["responses"]["Unauthorized"];

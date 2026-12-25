@@ -10,7 +10,10 @@ These don't depend on noticing the attack:
 - The model has no tools. It can't open, change, send or delete anything.
 - It answers only with numbers: which email, which label of a fixed list, how sure. Everything else is dropped.
 - It can't make up a label name. The list is the person's labels and the presets they switched on.
-- Nothing changes in the mailbox until the person approves.
+- Nothing changes in the mailbox until the person approves. Approving adds one label and, only when the person switched
+  it on, archives. It never trashes or deletes, and one approval can be undone as a whole.
+- What the run learns from a rejection goes to the model as label numbers on that sender's emails, never as text from
+  an email. A label turned down for a sender is also dropped in code, whatever the model answers.
 - Only the sender and subject are sent in pass 1, and at most 2,000 characters of text in pass 2.
 
 So the worst an email can do is get a wrong suggestion, for itself or for others asked about in the same request.
@@ -21,8 +24,9 @@ These reduce that further, but only when the attack is noticed:
   and undoes invisible characters and look-alike letters. It will miss rewording, other languages and encodings.
 - A flagged email is never in the same request as another sender's email.
 - The review screen says "This email seems to give instructions to the sorter. Check it."
-- A flagged email is approved only one at a time. "Approve all" leaves it out, and the server refuses it unless the
-  request holds that one email and says the person checked it (`checked`). New kinds of bulk approval must not set it.
+- A flagged email is approved only one at a time. "Approve all", "Approve the sure ones" and a sender's "All go to"
+  leave it out, and the server refuses it unless the request holds that one email and says the person checked it
+  (`checked`). New kinds of bulk approval must not set it. A decision about a flagged email teaches the run nothing.
 - For emails that pass 2 read, the review screen can show the exact text that was sent. It is read from the mailbox
   again, never stored.
 

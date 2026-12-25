@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useId, useMemo, useState, type ReactNode } from "react";
-import type { FreshStartOverview, FreshStartRun, Proposal, ProposalGroup } from "@/api/models";
+import type { Approval, FreshStartOverview, FreshStartRun, Proposal, ProposalBands, ProposalGroup } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -9,8 +9,8 @@ import { Progress } from "@/components/ui/progress";
 import { formatRowDate } from "@/features/inbox/format";
 import { Switch } from "@/features/settings/Switch";
 import { cn } from "@/lib/cn";
-import { fetchAllProposals, useAllWaiting, useDecider, useProposals, useReadText, type Decider } from "./hooks";
-import { approveSentence, GIVES_ORDERS, isReading, leftOut, plural, senderName, SURE } from "./words";
+import { fetchAllProposals, useAllWaiting, useApprovals, useDecider, useProposals, useReadText, type Decider } from "./hooks";
+import { approveSentence, ARCHIVED_TOO, GIVES_ORDERS, isReading, leftOut, plural, senderName, SURE } from "./words";
 
 interface LabelOption {
   name: string;
@@ -35,6 +35,8 @@ interface RowContext {
   runId: string;
   decider: Decider;
   options: readonly LabelOption[];
+  /** Approving also takes the email out of the inbox. */
+  archive: boolean;
 }
 
 function LabelMenu({ proposal, subject, text, context }: { proposal: Proposal; subject: string; text: string; context: RowContext }) {
@@ -46,7 +48,7 @@ function LabelMenu({ proposal, subject, text, context }: { proposal: Proposal; s
         </Button>
       </MenuTrigger>
       <MenuContent className="max-h-72 overflow-y-auto">
-        <p className="px-2.5 py-1 text-xs text-muted">Adds it right away</p>
+        <p className="px-2.5 py-1 text-xs text-muted">Adds it right away{context.archive ? " and archives" : ""}</p>
         {context.options
           .filter((option) => option.name !== proposal.label)
           .map((option) => (
@@ -137,6 +139,18 @@ function Row({ proposal, context, showLabel }: { proposal: Proposal; context: Ro
               <span>Read the text</span>
             </>
           ) : null}
+          {proposal.by_header ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>Has an unsubscribe link</span>
+            </>
+          ) : null}
+          {proposal.learned ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>Changed after your choice</span>
+            </>
+          ) : null}
           {showLabel && proposal.label ? (
             <>
               <span className="font-medium text-ai">?{proposal.label}</span>
@@ -223,8 +237,11 @@ function ShowMore({ query }: { query: ReturnType<typeof useProposals> }) {
 interface Asking {
   title: string;
   description: string;
+  confirm?: string;
   run: () => void;
 }
+
+const withArchive = (text: string, archive: boolean) => (archive ? `${text} ${ARCHIVED_TOO}` : text);
 
 function LabelGroup({ runId, group, context, ask }: { runId: string; group: ProposalGroup; context: RowContext; ask: (question: Asking) => void }) {
   const query = useProposals(runId, "proposed", group.label);
@@ -246,7 +263,7 @@ function LabelGroup({ runId, group, context, ask }: { runId: string; group: Prop
           onClick={() =>
             ask({
               title: `Approve all for ${group.label}?`,
-              description: [approveSentence(group.label, group.is_new_label, inBulk), group.flagged ? leftOut(group.flagged) : ""].join(" ").trim(),
+              description: withArchive([approveSentence(group.label, group.is_new_label, inBulk), group.flagged ? leftOut(group.flagged) : ""].join(" ").trim(), context.archive),
               run: () =>
                 void context.decider.decide(async () => (await fetchAllProposals(runId, "proposed", group.label)).filter((p) => !p.suspicious).map((p) => p.id), "approve"),
             })
@@ -266,25 +283,63 @@ function LabelGroup({ runId, group, context, ask }: { runId: string; group: Prop
   );
 }
 
+/** "Everything from this sender goes to <label>". */
+function SenderMenu({ name, items, context, ask }: { name: string; items: readonly Proposal[]; context: RowContext; ask: (question: Asking) => void }) {
+  const open = items.filter((p) => !p.suspicious);
+  const flagged = items.length - open.length;
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button size="sm" variant="ghost" disabled={context.decider.busy} aria-label={`Everything from ${name} goes to`}>
+          All go to&hellip;
+        </Button>
+      </MenuTrigger>
+      <MenuContent className="max-h-72 overflow-y-auto">
+        {context.options.map((option) => (
+          <MenuItem
+            key={option.name}
+            hint={option.isNew ? "New label" : "Your label"}
+            onSelect={() =>
+              ask({
+                title: `Everything from ${name} goes to ${option.name}?`,
+                description: withArchive(
+                  [approveSentence(option.name, option.isNew, open.length), flagged ? leftOut(flagged) : ""].join(" ").trim(),
+                  context.archive,
+                ),
+                confirm: "Label them all",
+                run: () => void context.decider.decideSender(open[0]!.id, option.name),
+              })
+            }
+          >
+            {option.name}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** Everything that waits for a decision, suggested or unclear, one group for each sender. */
 function BySender({ runId, context, ask }: { runId: string; context: RowContext; ask: (question: Asking) => void }) {
-  const all = useAllWaiting(runId);
+  const waiting = useAllWaiting(runId, "proposed");
+  const unclear = useAllWaiting(runId, "unclear");
   const senders = useMemo(() => {
     const found = new Map<string, Proposal[]>();
-    for (const proposal of all.data ?? []) {
-      const key = senderName(proposal.sender).address.toLowerCase();
+    for (const proposal of [...(waiting.data ?? []), ...(unclear.data ?? [])]) {
+      const key = proposal.sender_key || proposal.id;
       found.set(key, [...(found.get(key) ?? []), proposal]);
     }
     return [...found.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-  }, [all.data]);
+  }, [waiting.data, unclear.data]);
 
-  if (all.isError) {
+  if (waiting.isError || unclear.isError) {
     return (
       <p role="alert" className="text-sm text-danger">
         Couldn&rsquo;t load the suggestions.
       </p>
     );
   }
-  if (!all.data) {
+  if (!waiting.data || !unclear.data) {
     return (
       <p role="status" className="text-sm text-muted">
         Loading&hellip;
@@ -293,8 +348,8 @@ function BySender({ runId, context, ask }: { runId: string; context: RowContext;
   }
   return senders.map(([key, items]) => {
     const name = senderName(items[0]!.sender).name;
-    const inBulk = items.filter((p) => !p.suspicious);
-    const flagged = items.length - inBulk.length;
+    const inBulk = items.filter((p) => !p.suspicious && p.label);
+    const flagged = items.filter((p) => p.suspicious).length;
     const fresh = [...new Set(inBulk.filter((p) => p.is_new_label).map((p) => p.label))];
     return (
       <Group
@@ -303,20 +358,30 @@ function BySender({ runId, context, ask }: { runId: string; context: RowContext;
         count={items.length}
         note={flagged ? leftOut(flagged) : undefined}
         action={
-          inBulk.length === 0 ? undefined : <Button
-            size="sm"
-            disabled={context.decider.busy}
-            aria-label={`Approve all from ${name}`}
-            onClick={() =>
-              ask({
-                title: `Approve all from ${name}?`,
-                description: `Adds the suggested labels to ${plural(inBulk.length)}.${fresh.length ? ` Creates ${fresh.length === 1 ? "the label" : "the labels"} ${fresh.join(", ")}.` : ""}${flagged ? ` ${leftOut(flagged)}` : ""}`,
-                run: () => void context.decider.decide(inBulk.map((p) => p.id), "approve"),
-              })
-            }
-          >
-            Approve all
-          </Button>
+          flagged === items.length ? undefined : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {inBulk.length === 0 ? null : (
+                <Button
+                  size="sm"
+                  disabled={context.decider.busy}
+                  aria-label={`Approve all from ${name}`}
+                  onClick={() =>
+                    ask({
+                      title: `Approve all from ${name}?`,
+                      description: withArchive(
+                        `Adds the suggested labels to ${plural(inBulk.length)}.${fresh.length ? ` Creates ${fresh.length === 1 ? "the label" : "the labels"} ${fresh.join(", ")}.` : ""}${flagged ? ` ${leftOut(flagged)}` : ""}`,
+                        context.archive,
+                      ),
+                      run: () => void context.decider.decide(inBulk.map((p) => p.id), "approve"),
+                    })
+                  }
+                >
+                  Approve all
+                </Button>
+              )}
+              <SenderMenu name={name} items={items} context={context} ask={ask} />
+            </div>
+          )
         }
       >
         <ul>
@@ -327,6 +392,94 @@ function BySender({ runId, context, ask }: { runId: string; context: RowContext;
       </Group>
     );
   });
+}
+
+/** How sure the suggestions are, and one button for the surest ones. */
+function Bands({ runId, bands, groups, context, ask }: { runId: string; bands: ProposalBands; groups: readonly ProposalGroup[]; context: RowContext; ask: (question: Asking) => void }) {
+  const sure = bands.high - bands.high_flagged;
+  const fresh = groups.filter((g) => g.is_new_label && g.high_confidence > 0).map((g) => g.label);
+  return (
+    <section aria-label="How sure the suggestions are" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-border bg-surface/90 px-3 py-2.5">
+      <p className="text-sm text-muted tabular-nums">
+        <span className="text-ok">Sure {bands.high}</span> &middot; <span className="text-text">Fairly sure {bands.medium}</span> &middot; <span className="text-warn">Unsure {bands.low}</span>
+      </p>
+      {sure > 0 ? (
+        <Button
+          size="sm"
+          variant="primary"
+          className="ml-auto"
+          disabled={context.decider.busy}
+          onClick={() =>
+            ask({
+              title: `Approve the ${plural(sure, "sure suggestion")}?`,
+              description: withArchive(
+                [
+                  `Adds the suggested label to ${plural(sure)}.`,
+                  fresh.length ? `New labels it may create: ${fresh.join(", ")}.` : "",
+                  bands.high_flagged ? leftOut(bands.high_flagged) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+                context.archive,
+              ),
+              confirm: "Approve them",
+              run: () =>
+                void context.decider.decide(async () => (await fetchAllProposals(runId, "proposed")).filter((p) => p.confidence === "high" && !p.suspicious).map((p) => p.id), "approve"),
+            })
+          }
+        >
+          Approve the sure ones ({sure})
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+/** What was approved, and undoing one approval as a whole. */
+function Approvals({ runId, context, ask }: { runId: string; context: RowContext; ask: (question: Asking) => void }) {
+  const approvals = useApprovals(runId).data?.items ?? [];
+  if (approvals.length === 0) return null;
+  return (
+    <Group title="Approved" count={approvals.reduce((n, a) => n + a.emails, 0)} note="Undo takes back what that approval changed, and nothing else.">
+      <ul>
+        {approvals.map((approval) => (
+          <ApprovalRow key={approval.id} approval={approval} context={context} ask={ask} />
+        ))}
+      </ul>
+    </Group>
+  );
+}
+
+function ApprovalRow({ approval, context, ask }: { approval: Approval; context: RowContext; ask: (question: Asking) => void }) {
+  const names = approval.labels.join(", ");
+  const time = formatRowDate(approval.created_at);
+  return (
+    <li data-testid="approval" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/60 px-3 py-2.5 last:border-b-0">
+      <p className="min-w-0 flex-1 basis-60 text-sm break-words text-text">
+        {plural(approval.emails)} &rarr; {names}
+        <span className="ml-2 text-xs text-muted">
+          {approval.archived ? `${approval.archived} archived · ` : ""}
+          {time}
+        </span>
+      </p>
+      <Button
+        size="sm"
+        className="ml-auto"
+        disabled={context.decider.busy}
+        aria-label={`Undo: ${plural(approval.emails)}, ${names}`}
+        onClick={() =>
+          ask({
+            title: "Undo this approval?",
+            description: `Takes the label off ${plural(approval.emails)} (${names})${approval.archived ? ` and puts ${approval.archived} back in your inbox` : ""}. No label is deleted.`,
+            confirm: "Undo",
+            run: () => void context.decider.undo(approval.id),
+          })
+        }
+      >
+        Undo
+      </Button>
+    </li>
+  );
 }
 
 /** Unclear emails, and ones that could not be labelled: a plain list of their own. */
@@ -350,14 +503,18 @@ export function Review({ run, overview }: { run: FreshStartRun; overview: FreshS
   const waiting = useProposals(run.id, "proposed");
   const unclear = useProposals(run.id, "unclear");
   const failed = useProposals(run.id, "failed");
-  const decider = useDecider(run.id);
+  // Off unless the person switches it on, each time they open the page.
+  const [archive, setArchive] = useState(false);
+  const decider = useDecider(run.id, archive);
   const [bySender, setBySender] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
   const switchId = useId();
+  const archiveId = useId();
 
   const first = waiting.data?.pages[0];
   const groups = first?.groups ?? [];
-  const context: RowContext = { runId: run.id, decider, options: labelOptions(overview, groups) };
+  const context: RowContext = { runId: run.id, decider, options: labelOptions(overview, groups), archive };
+  const waitingAny = groups.length > 0 || Boolean(unclear.data?.pages[0]?.items.length);
   const nothing = first && groups.length === 0 && !unclear.data?.pages[0]?.items.length && !failed.data?.pages[0]?.items.length;
 
   if (waiting.isError) {
@@ -372,14 +529,23 @@ export function Review({ run, overview }: { run: FreshStartRun; overview: FreshS
   }
   return (
     <div className="space-y-4">
-      {groups.length > 0 ? (
-        <div className="flex items-center gap-3">
-          <Switch checked={bySender} onCheckedChange={setBySender} labelledBy={switchId} />
-          <p id={switchId} className="text-sm text-text">
-            Group by sender
-          </p>
+      {waitingAny ? (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <div className="flex items-center gap-3">
+            <Switch checked={bySender} onCheckedChange={setBySender} labelledBy={switchId} />
+            <p id={switchId} className="text-sm text-text">
+              Group by sender
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Switch checked={archive} onCheckedChange={setArchive} labelledBy={archiveId} disabled={decider.busy} />
+            <p id={archiveId} className="text-sm text-text">
+              Archive after labelling
+            </p>
+          </div>
         </div>
       ) : null}
+      {first && groups.length > 0 ? <Bands runId={run.id} bands={first.bands} groups={groups} context={context} ask={setAsking} /> : null}
       {decider.progress ? (
         <div>
           <Progress label="Approval progress" done={decider.progress.done} total={decider.progress.total} className="h-1.5" />
@@ -393,15 +559,16 @@ export function Review({ run, overview }: { run: FreshStartRun; overview: FreshS
       ) : (
         groups.map((group) => <LabelGroup key={group.label} runId={run.id} group={group} context={context} ask={setAsking} />)
       )}
-      <Plain title="Unclear" note="No label fits for sure. Choose one, or reject to leave the email alone." query={unclear} count={run.unclear} context={context} />
+      {bySender ? null : <Plain title="Unclear" note="No label fits for sure. Choose one, or reject to leave the email alone." query={unclear} count={run.unclear} context={context} />}
       <Plain title="Couldn't label" note="These were not changed." query={failed} context={context} />
+      <Approvals runId={run.id} context={context} ask={setAsking} />
       {nothing && !isReading(run) && run.total > 0 ? <p className="text-center text-sm text-muted">Nothing left to review.</p> : null}
       <ConfirmDialog
         open={asking !== null}
         onOpenChange={(open) => !open && setAsking(null)}
         title={asking?.title ?? ""}
         description={asking?.description ?? ""}
-        confirmLabel="Approve all"
+        confirmLabel={asking?.confirm ?? "Approve all"}
         tone="primary"
         onConfirm={() => {
           asking?.run();

@@ -61,11 +61,20 @@ def clean_text(text: str, limit: int = MAX_BODY) -> str:
     return "\n".join(x for x in lines if x)[:limit]
 
 
+#: Added only when an email carries what the person decided earlier in the run.
+LEARNED = """
+- "no" lists label numbers the person turned down for that sender, and "picked" is the label number they chose \
+for it. Never answer a number in "no"; answer "picked" unless the email is clearly something else."""
+
+
 @dataclass(frozen=True, slots=True)
 class EmailInput:
     sender: str
     subject: str
     text: str | None = None
+    no: tuple[int, ...] = ()
+    """Label numbers (from 1) the person turned down for this sender. Numbers only: no email text comes this way."""
+    picked: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,11 +90,15 @@ def build_prompt(labels: Sequence[RunLabel], emails: Sequence[EmailInput]) -> tu
     data = {
         "labels": [{"n": n, "name": x.name, "about": x.about} for n, x in enumerate(labels, start=1)],
         "emails": [
-            {"n": n, "from": e.sender, "subject": e.subject} | ({} if e.text is None else {"text": e.text})
+            {"n": n, "from": e.sender, "subject": e.subject}
+            | ({} if e.text is None else {"text": e.text})
+            | ({"no": list(e.no)} if e.no else {})
+            | ({} if e.picked is None else {"picked": e.picked})
             for n, e in enumerate(emails, start=1)
         ],
     }
-    return SYSTEM, json.dumps(data, ensure_ascii=False)
+    learned = any(e.no or e.picked is not None for e in emails)
+    return SYSTEM + (LEARNED if learned else ""), json.dumps(data, ensure_ascii=False)
 
 
 def answer_schema(labels: int, emails: int) -> dict[str, Any]:

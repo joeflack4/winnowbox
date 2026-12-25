@@ -23,7 +23,7 @@ SECRET = "OWNERS-PRIVATE-WORDS"
 PERSONAL_TABLES = (
     "settings", "actions", "skills", "pipeline_steps", "classification_rules", "runs", "run_threads",
     "idempotency_keys", "sync_state", "labels_cache", "threads_cache", "fresh_start_runs", "fresh_start_emails",
-    "fresh_start_batches", "fresh_start_usage", "sample_mailboxes",
+    "fresh_start_batches", "fresh_start_usage", "sample_mailboxes", "fresh_start_approvals",
 )  # fmt: skip
 
 

@@ -1203,9 +1203,11 @@ paths:
       operationId: decideFreshStart
       summary: Approve or reject suggestions. Approving adds the label in the mailbox.
       description: |
-        Approving adds one label to each email and creates the label once if it is new. It never archives
-        and never removes a label. An email that got a label meanwhile is left alone and reported `failed`.
-        `label` replaces the suggested label, and is needed to approve an `unclear` email.
+        Approving adds one label to each email and creates the label once if it is new. With `archive` it also
+        takes the email out of the inbox. It never removes another label, trashes or deletes. An email that got a
+        label meanwhile is left alone and reported `failed`. `label` replaces the suggested label, and is needed
+        to approve an `unclear` email. Requests with the same `approval_id` are one approval, undone together.
+        Rejecting or changing a suggestion changes the same sender's waiting ones (`reproposed`).
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/FreshStartRunId'}
@@ -1222,6 +1224,85 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DecideResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}/sender:
+    post:
+      tags: [fresh start]
+      operationId: decideFreshStartSender
+      summary: One label for everything waiting from the sender of one suggestion.
+      description: |
+        Approves, with `label`, the emails of this run from that sender that wait for a decision (suggested,
+        unclear or failed), 100 a request. Emails that seem to give instructions are never included.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SenderDecideRequest'}
+      responses:
+        '200':
+          description: One result per email that was tried, how many are left, and how many flagged ones were left out.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DecideResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}/approvals:
+    get:
+      tags: [fresh start]
+      operationId: listFreshStartApprovals
+      summary: The approvals of a run that can still be undone, newest first.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+      responses:
+        '200':
+          description: The approvals.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/fresh-start/runs/{id}/approvals/{approval_id}/undo:
+    post:
+      tags: [fresh start]
+      operationId: undoFreshStartApproval
+      summary: Take back what one approval changed.
+      description: |
+        Removes the label the approval added and puts the emails it archived back in the inbox. Nothing else is
+        changed and no label is deleted. The suggestions wait for a decision again. 100 emails a request.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {name: approval_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: One result per email that was tried, and how many are left.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UndoResult'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -2429,6 +2510,11 @@ components:
         scope: {$ref: '#/components/schemas/FreshStartScope'}
         depth: {$ref: '#/components/schemas/FreshStartDepth'}
         presets: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 60}}
+        newsletters_by_header:
+          type: boolean
+          description: |
+            Suggest the run's newsletter label for email with a List-Unsubscribe header, without asking the AI.
+            Such emails count against no limit.
     FreshStartRun:
       type: object
       required: [id, status, scope, depth, requested, total, processed, pass1_done, pass2_total, pass2_done, proposed, unclear, approved, rejected, pause_reason, created_at, finished_at]
@@ -2452,7 +2538,7 @@ components:
         finished_at: {type: string, format: date-time, nullable: true}
     Proposal:
       type: object
-      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status, suspicious]
+      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status, suspicious, sender_key, by_header, learned]
       properties:
         id: {type: string, format: uuid}
         thread_id: {type: string}
@@ -2465,6 +2551,17 @@ components:
         read: {$ref: '#/components/schemas/FreshStartDepth'}
         status: {$ref: '#/components/schemas/ProposalStatus'}
         suspicious: {type: boolean, description: 'The email seems to give instructions to the sorter.'}
+        sender_key: {type: string, description: "The sender's bare address: what a sender decision goes by."}
+        by_header: {type: boolean, description: 'Suggested because of its unsubscribe header, without the AI.'}
+        learned: {type: boolean, description: 'Changed because of what the person turned down for this sender.'}
+    ProposalBands:
+      type: object
+      required: [high, medium, low, high_flagged]
+      properties:
+        high: {type: integer}
+        medium: {type: integer}
+        low: {type: integer}
+        high_flagged: {type: integer, description: 'How many of `high` seem to give instructions to the sorter.'}
     ProposalGroup:
       type: object
       required: [label, is_new_label, count, high_confidence, flagged]
@@ -2481,11 +2578,12 @@ components:
         text: {type: string}
     ProposalPage:
       type: object
-      required: [items, next_cursor, groups]
+      required: [items, next_cursor, groups, bands]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Proposal'}}
         next_cursor: {type: string, nullable: true}
         groups: {type: array, items: {$ref: '#/components/schemas/ProposalGroup'}}
+        bands: {$ref: '#/components/schemas/ProposalBands'}
     DecideItem:
       type: object
       required: [proposal_id]
@@ -2503,6 +2601,17 @@ components:
       properties:
         decision: {type: string, enum: [approve, reject]}
         items: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DecideItem'}}
+        archive: {type: boolean, description: 'Also take the approved emails out of the inbox. Off unless asked.'}
+        approval_id: {type: string, format: uuid, nullable: true}
+    SenderDecideRequest:
+      type: object
+      required: [proposal_id, label]
+      additionalProperties: false
+      properties:
+        proposal_id: {type: string, format: uuid}
+        label: {type: string, minLength: 1, maxLength: 100}
+        archive: {type: boolean}
+        approval_id: {type: string, format: uuid, nullable: true}
     DecideItemResult:
       type: object
       required: [proposal_id, status]
@@ -2512,10 +2621,33 @@ components:
         error: {type: string}
     DecideResult:
       type: object
-      required: [results, created_labels]
+      required: [results, created_labels, reproposed, remaining, left_out]
       properties:
         results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
         created_labels: {type: array, items: {type: string}}
+        reproposed: {type: integer, description: 'Other waiting suggestions that changed because of these decisions.'}
+        remaining: {type: integer, description: "Sender decisions: how many of that sender's emails are still to do."}
+        left_out: {type: integer, description: 'Sender decisions: flagged emails that were not touched.'}
+    Approval:
+      type: object
+      required: [id, created_at, emails, archived, labels]
+      properties:
+        id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        emails: {type: integer}
+        archived: {type: integer}
+        labels: {type: array, items: {type: string}}
+    ApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Approval'}}
+    UndoResult:
+      type: object
+      required: [results, remaining]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
+        remaining: {type: integer}
     AiProvider:
       type: object
       required: [key, name, how, enabled, note]

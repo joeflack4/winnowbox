@@ -100,13 +100,22 @@ async def test_get_thread_metadata_request_and_parsing(api: respx.MockRouter) ->
     request = route.calls.last.request
     assert request.url.params["format"] == "metadata"
     wanted = set(request.url.params.get_list("metadataHeaders"))
-    assert {"From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References"} <= wanted
+    assert {"From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe"} <= wanted
     assert request.headers["Authorization"] == "Bearer test-token"
     m = t.last_message
     assert m.subject == "Café"  # RFC 2047 decoded
+    assert m.unsubscribe is False
     assert m.to == ("Demo Owner <demo.owner@example.com>", '"Doe, Jo" <jo@example.com>')
     assert m.date.isoformat() == "2025-12-06T05:46:40+00:00"  # internalDate, UTC
     assert t.history_id == "55" and m.plain is None
+
+
+async def test_a_mailing_list_header_is_noticed_and_its_address_is_not_kept(api: respx.MockRouter) -> None:
+    listed = message()
+    listed["payload"]["headers"].append(header("List-Unsubscribe", "<https://example.com/u/1>"))
+    api.get(URL + "threads/t1").mock(return_value=httpx.Response(200, json=thread(listed)))
+    m = (await gm().get_thread("t1", full=False)).last_message
+    assert m.unsubscribe is True and "example.com/u/1" not in repr(m)
 
 
 async def test_get_thread_full_decodes_bodies_and_skips_attachments(api: respx.MockRouter) -> None:

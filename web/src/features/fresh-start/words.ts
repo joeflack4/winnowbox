@@ -8,9 +8,9 @@ export function isReading(run: FreshStartRun): boolean {
 }
 
 export const SURE: Record<NonNullable<Proposal["confidence"]>, string> = {
-  high: "Very sure",
+  high: "Sure",
   medium: "Fairly sure",
-  low: "Not very sure",
+  low: "Unsure",
 };
 
 export const GIVES_ORDERS = "This email seems to give instructions to the sorter. Check it.";
@@ -37,6 +37,8 @@ export function pauseWords(reason: PauseReason, demoLimit: number): string {
 export function approveSentence(label: string, isNew: boolean, count: number): string {
   return isNew ? `Creates the label ${label} and adds it to ${plural(count)}.` : `Adds your label ${label} to ${plural(count)}.`;
 }
+
+export const ARCHIVED_TOO = "They also leave your inbox (archived, never deleted).";
 
 /** "Name <address>" split for showing. */
 export function senderName(sender: string): { name: string; address: string } {

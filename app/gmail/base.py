@@ -134,6 +134,9 @@ class GmailMessage:
     """Gmail's short text preview (about 200 characters, entity-decoded; ``""`` when unknown).
     Present even for header-only reads. Used only as a hint (see ``app.gmail.sync.organized_marker``);
     never stored."""
+    unsubscribe: bool = False
+    """It has a ``List-Unsubscribe`` header, as mailing lists do. Only that it is there: the address in it is
+    never kept or opened."""
 
     @property
     def sent_by_owner(self) -> bool:
