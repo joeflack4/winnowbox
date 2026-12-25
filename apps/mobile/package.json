@@ -1,0 +1,18 @@
+{
+  "name": "winnowbox-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Winnowbox for phones: a thin shell around your own Winnowbox.",
+  "type": "module",
+  "scripts": {
+    "sync": "cap sync",
+    "build:android": "cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}
