@@ -3,6 +3,7 @@
   "appName": "Winnowbox",
   "webDir": "www",
   "loggingBehavior": "none",
+  "ios": { "backgroundColor": "#0a0c10" },
   "plugins": {
     "SystemBars": { "style": "DARK" }
   }
