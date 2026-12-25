@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -174,25 +175,26 @@ def _upto(tmp_path: Path, number: int) -> Path:
 async def test_every_migration_since_0006_rolls_back_and_applies_again(fresh_db: str, tmp_path: Path) -> None:
     async with await system_connect(fresh_db) as conn:
         shapes = {}
-        for number in (5, 6, 7, 8, 9, 10, 11):
+        numbers = sorted(int(p.name[:4]) for p in MIGRATIONS_DIR.glob("*.sql") if int(p.name[:4]) >= 5)
+        for number in numbers:
             await migrate(conn, directory=_upto(tmp_path, number))
             shapes[number] = await _shape(conn)
             await conn.commit()
         add_db_logins(fresh_db)
         add_db_logins(fresh_db, billing=False)  # safe to run again
         run_sql_file(fresh_db, "db_logins_undo.sql")
-        assert await _shape(conn) == shapes[11]
+        assert await _shape(conn) == shapes[numbers[-1]]
         await conn.commit()
 
         with pytest.raises(RuntimeError, match="later migrations first"):
             run_sql_file(fresh_db, "rollback_0007.sql")
-        for number in (11, 10, 9, 8, 7, 6):
+        for before, number in reversed(list(itertools.pairwise(numbers))):  # a script for each one
             run_sql_file(fresh_db, f"rollback_{number:04d}.sql")
-            assert await _shape(conn) == shapes.get(number - 1), number
+            assert await _shape(conn) == shapes[before], number
             await conn.commit()
 
         newer = sorted(p.name for p in MIGRATIONS_DIR.glob("*.sql") if int(p.name[:4]) >= 6)
         assert await migrate(conn) == newer
-        assert await _shape(conn) == shapes[11]
+        assert await _shape(conn) == shapes[numbers[-1]]
     add_db_logins(fresh_db)
     run_sql_file(fresh_db, "db_logins_undo.sql")

@@ -96,7 +96,7 @@ gh secret delete DATABASE_OWNER_URL
 Only when going back to an older version of the app. Take a backup, stop the app or deploy the old version first, run `db_logins_undo.sql` if you have separate logins, then go from the newest down. Each script says what data it deletes.
 
 ```
-for n in 0011 0010 0009 0008 0007 0006; do
+for n in 0014 0011 0010 0009 0008 0007 0006; do
   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_$n.sql || break
 done
 ```
