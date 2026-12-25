@@ -35,7 +35,7 @@ class SetupViewController: CAPBridgeViewController {
 class ShellPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "ShellPlugin"
     let jsName = "Shell"
-    let pluginMethods = [
+    let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "saved", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
     ]
