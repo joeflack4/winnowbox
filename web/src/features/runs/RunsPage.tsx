@@ -2,8 +2,10 @@ import { ChevronDown, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useActions, useRuns } from "@/api/hooks";
+import { useCancelRun } from "@/api/mutations";
 import type { Action, Run, RunStatus } from "@/api/models";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { isInFlight, outcomeWords, runTitle } from "@/features/inbox/runs";
 import { Gate, PageHeader } from "@/features/settings/parts";
@@ -21,6 +23,7 @@ const SIMPLE_TEXT: Record<Simple, string> = { in_progress: "In progress", failed
 const SIMPLE_TONE: Record<Simple, BadgeProps["tone"]> = { in_progress: "accent", failed: "danger", succeeded: "ok" };
 /** More detail next to the badge when the plain word is not the whole story. */
 const DETAIL: Partial<Record<RunStatus, string>> = {
+  queued: "Waiting for its turn. It has not been sent to Claude yet.",
   needs_input: "Claude is waiting for your answer",
   unknown: "No answer came back in time",
   cancelled: "Cancelled",
@@ -79,6 +82,8 @@ async function copyRunId(id: string): Promise<void> {
 
 function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) {
   const [open, setOpen] = useState(false);
+  const cancel = useCancelRun();
+  const queued = run.status === "queued";
   const simple = simpleStatus(run.status);
   const title = runTitle(run, actions);
   const count = run.thread_ids.length;
@@ -104,9 +109,9 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
             {count === 0 ? "No emails" : first ? `${first}${count > 1 ? ` and ${count - 1} more` : ""}` : `${count} ${count === 1 ? "email" : "emails"}`}
           </span>
         </span>
-        <Badge tone={SIMPLE_TONE[simple]}>
-          {isInFlight(run.status) ? <Spinner className="size-3 text-current" /> : null}
-          {SIMPLE_TEXT[simple]}
+        <Badge tone={queued ? "neutral" : SIMPLE_TONE[simple]}>
+          {isInFlight(run.status) && !queued ? <Spinner className="size-3 text-current" /> : null}
+          {queued ? "Queued" : SIMPLE_TEXT[simple]}
         </Badge>
         <span className="text-xs text-muted tabular-nums">{when(run.created_at)}</span>
       </button>
@@ -206,7 +211,13 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
             </section>
           ) : null}
 
-          {!run.error && !words && !run.question && !(run.postings && run.postings.length > 0) ? (
+          {queued ? (
+            <Button variant="ghost" size="sm" loading={cancel.isPending} onClick={() => cancel.mutate({ id: run.id })}>
+              Cancel this run
+            </Button>
+          ) : null}
+
+          {!queued && !run.error && !words && !run.question && !(run.postings && run.postings.length > 0) ? (
             <p className="text-muted">{isInFlight(run.status) ? "Still working. This page refreshes by itself." : "This run reported no results."}</p>
           ) : null}
 

@@ -214,7 +214,9 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
 
           {isInFlight(data.status) || data.status === "needs_input" ? (
             <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-              <p className="text-xs text-muted">Cancel stops waiting here. The Claude session may keep going.</p>
+              <p className="text-xs text-muted">
+                {data.status === "queued" ? "Not sent to Claude yet. Stop waiting removes it from the queue." : "Cancel stops waiting here. The Claude session may keep going."}
+              </p>
               <Button variant="ghost" size="sm" loading={cancel.isPending} onClick={() => cancel.mutate({ id: data.id })}>
                 Stop waiting
               </Button>

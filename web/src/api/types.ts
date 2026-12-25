@@ -609,7 +609,8 @@ export type paths = {
          *     each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
          *     else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
          *     and action that already has an active run returns that run instead of starting another.
-         *     Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
+         *     Answers 202 with the runs. Only as many as the "runs at once" and hourly limits allow are fired; the
+         *     rest are `queued` and fired later, so a large request is never refused for the limits;
          *     502 `runner_unavailable` when the runner is disabled or the fire request fails.
          *     Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
          *     refused here with 422 `action_not_allowed_here`.
@@ -1755,8 +1756,10 @@ export type components = {
             ai_prefix: string;
             /** @description Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5. */
             row_buttons: number;
-            /** @description How many AI skill runs Winnowbox may start per hour; requests over the limit are refused with 429. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value). */
+            /** @description How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value). */
             runner_max_fires_per_hour: number;
+            /** @description How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value). */
+            runner_max_concurrent_runs: number;
         };
         SettingsPatch: {
             label_order?: string[];
@@ -1766,6 +1769,8 @@ export type components = {
             row_buttons?: number;
             /** @description Whole number from 1 to 10000. */
             runner_max_fires_per_hour?: number;
+            /** @description Whole number from 1 to 100. */
+            runner_max_concurrent_runs?: number;
         };
         Category: {
             /** @description A base label name, no AI prefix. */

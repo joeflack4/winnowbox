@@ -88,7 +88,7 @@ describe("row actions", () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/settings", () =>
-        HttpResponse.json({ label_order: [], non_group_prefixes: [], non_group_names: [], ai_prefix: "?", row_buttons: 2, runner_max_fires_per_hour: 600 }),
+        HttpResponse.json({ label_order: [], non_group_prefixes: [], non_group_names: [], ai_prefix: "?", row_buttons: 2, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5 }),
       ),
     );
     renderWithApp(<InboxPage />);

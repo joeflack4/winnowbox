@@ -792,7 +792,8 @@ paths:
         each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
         else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
         and action that already has an active run returns that run instead of starting another.
-        Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
+        Answers 202 with the runs. Only as many as the "runs at once" and hourly limits allow are fired; the
+        rest are `queued` and fired later, so a large request is never refused for the limits;
         502 `runner_unavailable` when the runner is disabled or the fire request fails.
         Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
         refused here with 422 `action_not_allowed_here`.
@@ -2354,14 +2355,15 @@ components:
 
     Settings:
       type: object
-      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour]
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs]
       properties:
         label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
         non_group_prefixes: {type: array, items: {type: string}}
         non_group_names: {type: array, items: {type: string}}
         ai_prefix: {type: string}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5.'}
-        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; requests over the limit are refused with 429. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
+        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
+        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
     SettingsPatch:
       type: object
       additionalProperties: false
@@ -2371,6 +2373,7 @@ components:
         non_group_names: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 100}}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Whole number from 1 to 10.'}
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'Whole number from 1 to 10000.'}
+        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'Whole number from 1 to 100.'}
     Category:
       type: object
       required: [label, description, keywords, examples]

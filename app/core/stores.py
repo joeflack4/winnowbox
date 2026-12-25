@@ -23,8 +23,10 @@ from app.core.db import OWNER_ID
 from app.core.errors import ApiError
 from app.core.seed import FORCED_HANDLERS
 from app.domain.models import (
+    MAX_CONCURRENT_RUNS,
     MAX_FIRES_PER_HOUR,
     MAX_ROW_BUTTONS,
+    MIN_CONCURRENT_RUNS,
     MIN_FIRES_PER_HOUR,
     MIN_ROW_BUTTONS,
     ActionDef,
@@ -54,6 +56,8 @@ __all__ = [
 _FORCED = list(FORCED_HANDLERS)
 MAX_ACTIONS = 500
 SAMPLE_FIRES_PER_HOUR = 60
+#: Runs a sample account may have in flight at once.
+SAMPLE_CONCURRENT_RUNS = 5
 
 # ---------------------------------------------------------------- grouping settings
 
@@ -83,6 +87,18 @@ async def get_fire_cap(conn: AsyncConnection[Any], config: Config) -> int:
     return config.runner_max_fires_per_hour
 
 
+async def get_concurrency_cap(conn: AsyncConnection[Any], config: Config) -> int:
+    """Claude runs in flight at once: the owner's saved setting, else ``RUNNER_MAX_CONCURRENT_RUNS`` (default 5)."""
+    if getattr(conn, "user_id", OWNER_ID) != OWNER_ID:
+        return SAMPLE_CONCURRENT_RUNS  # like the hourly cap: fixed for sample accounts
+    cur = await conn.execute("select value from settings where key = 'runner_max_concurrent_runs'")
+    row = await cur.fetchone()
+    value = row["value"] if row else None
+    if isinstance(value, int) and not isinstance(value, bool) and MIN_CONCURRENT_RUNS <= value <= MAX_CONCURRENT_RUNS:
+        return value
+    return config.runner_max_concurrent_runs
+
+
 async def get_grouping_settings(conn: AsyncConnection[Any]) -> GroupingSettings:
     """The grouping settings; a missing key falls back to the seeded default."""
     cur = await conn.execute("select key, value from settings where key = any(%s)", (list(_SETTING_KEYS),))
@@ -105,6 +121,7 @@ async def update_grouping_settings(
     non_group_names: Sequence[str] | None = None,
     row_buttons: int | None = None,
     runner_max_fires_per_hour: int | None = None,
+    runner_max_concurrent_runs: int | None = None,
 ) -> GroupingSettings:
     """Replace whichever lists are given (duplicates dropped, order kept); ``ai_prefix`` is not editable.
 
@@ -135,6 +152,21 @@ async def update_grouping_settings(
             "insert into settings (key, value) values ('runner_max_fires_per_hour', %s) "
             "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
             (Jsonb(runner_max_fires_per_hour),),
+        )
+    if runner_max_concurrent_runs is not None:
+        if (
+            isinstance(runner_max_concurrent_runs, bool)
+            or not MIN_CONCURRENT_RUNS <= runner_max_concurrent_runs <= MAX_CONCURRENT_RUNS
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Claude runs at once: a whole number from {MIN_CONCURRENT_RUNS} to {MAX_CONCURRENT_RUNS}",
+            )
+        await conn.execute(
+            "insert into settings (key, value) values ('runner_max_concurrent_runs', %s) "
+            "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
+            (Jsonb(runner_max_concurrent_runs),),
         )
     for key, value in (
         ("label_order", label_order),

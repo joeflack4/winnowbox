@@ -6,13 +6,14 @@ test.describe("Claude runs per hour", () => {
     await openInbox(page);
     await openPage(page, "Settings");
     const field = page.getByRole("textbox", { name: "Runs per hour" });
-    await expect(page.getByText("How many AI skill runs Winnowbox may start per hour; requests over the limit are refused.")).toBeVisible();
+    const card = page.getByRole("region", { name: "Claude runs per hour" });
+    await expect(page.getByText("How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until there is room.")).toBeVisible();
     await expect(field).toHaveValue("600");
     await field.fill("20000");
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await field.fill("250");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled(); // saved, nothing left to save
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled(); // saved, nothing left to save
     expect((await (await page.request.get("/api/settings")).json()).runner_max_fires_per_hour).toBe(250);
     await page.reload();
     await expect(page.getByRole("textbox", { name: "Runs per hour" })).toHaveValue("250");
