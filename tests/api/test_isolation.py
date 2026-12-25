@@ -225,7 +225,11 @@ async def test_a_temporary_password_opens_nothing_but_the_password_change(make_w
 
 async def test_features_and_closed_sign_ups(make_wb: WbFactory) -> None:
     wb = await make_wb()
-    assert (await wb.client.get("/api/public-config")).json() == {"signups_open": False, "google_sign_in": False}
+    assert (await wb.client.get("/api/public-config")).json() == {
+        "signups_open": False,
+        "google_sign_in": False,
+        "turnstile_site_key": None,
+    }
     body = {"email": "x@example.com", "password": "long enough words", "features": ["inbox"]}
     r = await wb.client.post("/api/signup", json=body, headers={"Origin": ORIGIN})
     assert (r.status_code, r.json()["error"]["code"]) == (403, "signups_closed")

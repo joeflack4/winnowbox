@@ -18,7 +18,10 @@ Name                   Meaning
 ``WINNOWBOX_GOOGLE``   JSON of secret ``winnowbox-google``: ``client_id``, ``client_secret`` of the OAuth
                        client for "Sign in with Google" (not the Gmail one). ``{}`` or unset means the
                        feature is off: its routes answer 404.
-``<NAME>_FILE``        For each of the four names above, a path to a file holding the same JSON
+``WINNOWBOX_TURNSTILE``  JSON of secret ``winnowbox-turnstile``: ``site_key``, ``secret_key`` of a Cloudflare
+                       Turnstile widget, the bot check on sign-up. ``{}`` or unset means it is off: no
+                       widget and no call to Cloudflare.
+``<NAME>_FILE``        For each of the five names above, a path to a file holding the same JSON
                        (a mounted secret). Used only when ``<NAME>`` itself is not set.
 ``DATABASE_URL``       Postgres address. Wins over ``database_url`` in the core secret (CI, tests).
 ``PUBLIC_BASE_URL``    The app's public origin, for example ``https://app.example.com``. Builds the
@@ -39,6 +42,7 @@ Name                   Meaning
 ``FRESH_START_DEMO_LIMIT``, ``FRESH_START_DAILY_LIMIT``  integers: emails read by AI per person in total
                        (default 100) and units a day for everyone together (default 1000).
 ``SIGNUPS_OPEN``       ``1`` lets anyone make an account. Default: closed.
+``SIGNUP_ALERT_PER_HOUR``  integer: the owner is alerted when more accounts than this are made in an hour (default 10).
 ``PAYMENTS_MODE``      ``off`` (default), ``standin`` (no money, never on Cloud Run), ``test`` or ``live``.
                        ``live`` also needs ``ALLOW_LIVE_PAYMENTS=1``.
 ``WINNOWBOX_STRIPE``   JSON: ``secret_key`` and ``webhook_secret``. Needed for ``test`` and ``live`` only.
@@ -72,6 +76,7 @@ __all__ = [
     "GoogleSecrets",
     "PaymentsMode",
     "StripeSecrets",
+    "TurnstileSecrets",
     "config_for",
     "get_config",
     "load_config",
@@ -88,6 +93,7 @@ SECRET_ENV_NAMES = {
     "claude": "WINNOWBOX_CLAUDE",
     "hf": "WINNOWBOX_HF",
     "google": "WINNOWBOX_GOOGLE",
+    "turnstile": "WINNOWBOX_TURNSTILE",
 }
 DEFAULT_LLM_MODEL = (
     "openai/gpt-oss-20b:deepinfra"  # one named host, so it is known who reads the emails (docs/research/providers.md)
@@ -161,6 +167,17 @@ class GoogleSecrets:
         return "GoogleSecrets(<redacted>)"
 
 
+@dataclass(frozen=True, repr=False)
+class TurnstileSecrets:
+    """The ``winnowbox-turnstile`` secret (``app/core/turnstile.py``). ``site_key`` is public: the page needs it."""
+
+    site_key: str
+    secret_key: str
+
+    def __repr__(self) -> str:
+        return "TurnstileSecrets(<redacted>)"
+
+
 # ---------------------------------------------------------------- config
 
 
@@ -183,6 +200,7 @@ class Config(BaseSettings):
     fresh_start_daily_limit: int = Field(default=1000, ge=0, le=10_000_000)
     test_hooks: bool = False
     signups_open: bool = False
+    signup_alert_per_hour: int = Field(default=10, ge=1, le=100_000)
     payments_mode: PaymentsMode = "off"
     core: CoreSecrets = Field(default_factory=CoreSecrets, repr=False)
     gmail_secrets: GmailSecrets | None = Field(default=None, repr=False)
@@ -190,6 +208,7 @@ class Config(BaseSettings):
     stripe_secrets: StripeSecrets | None = Field(default=None, repr=False)
     hf_token: str | None = Field(default=None, repr=False)
     google_secrets: GoogleSecrets | None = Field(default=None, repr=False)
+    turnstile_secrets: TurnstileSecrets | None = Field(default=None, repr=False)
 
     @classmethod
     def settings_customise_sources(
@@ -338,6 +357,13 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         else None
     )
 
+    turnstile_raw = _read_secret_json(env, SECRET_ENV_NAMES["turnstile"])
+    turnstile = (
+        TurnstileSecrets(**_required_keys(turnstile_raw, "WINNOWBOX_TURNSTILE", ("site_key", "secret_key")))
+        if turnstile_raw
+        else None
+    )
+
     payments_mode = env.get("PAYMENTS_MODE") or "off"
     stripe = _stripe_secrets(env, payments_mode)
     hf_raw = _read_secret_json(env, SECRET_ENV_NAMES["hf"]) or {}
@@ -370,6 +396,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "llm_mode": env.get("LLM_MODE") or ("fake" if gmail_mode == "demo" else "off"),
         "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
         "google_secrets": google,
+        "turnstile_secrets": turnstile,
     }
     for field, name in (
         ("runner_delivery", "RUNNER_DELIVERY"),
@@ -379,6 +406,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ("llm_model", "LLM_MODEL"),
         ("fresh_start_demo_limit", "FRESH_START_DEMO_LIMIT"),
         ("fresh_start_daily_limit", "FRESH_START_DAILY_LIMIT"),
+        ("signup_alert_per_hour", "SIGNUP_ALERT_PER_HOUR"),
     ):
         if env.get(name):
             values[field] = env[name]
@@ -416,6 +444,7 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "stripe_secrets": None,
             "hf_token": None,
             "google_secrets": None,
+            "turnstile_secrets": None,
         }
     )
 

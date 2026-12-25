@@ -7,7 +7,9 @@
 # Optional: GMAIL_MODE (demo|real, default demo), RUNNER_MODE (demo|disabled|routine|local, default demo),
 # RUNNER_DELIVERY (callback|connector, default callback), SIGNUPS_OPEN (1 lets anyone make an account, default 0),
 # LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL,
-# GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0), SKIP_CHECK=1,
+# GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0),
+# TURNSTILE (1 turns on the bot check on sign-up and needs the secret winnowbox-turnstile, default 0),
+# SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10), SKIP_CHECK=1,
 # CHECK_DELAY (seconds between check tries, default 3).
 #
 # Nothing here prints the service's address: it contains the project number, which must stay out of public logs.
@@ -22,6 +24,8 @@ SIGNUPS_OPEN="${SIGNUPS_OPEN:-0}"
 LLM_MODE="${LLM_MODE:-off}"
 LLM_MODEL="${LLM_MODEL:-}"
 GOOGLE_SIGN_IN="${GOOGLE_SIGN_IN:-0}"
+TURNSTILE="${TURNSTILE:-0}"
+SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
 SERVICE="winnowbox"
 
 case "$GMAIL_MODE" in demo | real) ;; *) echo "GMAIL_MODE must be demo or real." >&2; exit 2 ;; esac
@@ -29,6 +33,8 @@ case "$RUNNER_MODE" in demo | disabled | routine | local) ;; *) echo "RUNNER_MOD
 case "$RUNNER_DELIVERY" in callback | connector) ;; *) echo "RUNNER_DELIVERY must be callback or connector." >&2; exit 2 ;; esac
 case "$SIGNUPS_OPEN" in 0 | 1) ;; *) echo "SIGNUPS_OPEN must be 0 or 1." >&2; exit 2 ;; esac
 case "$GOOGLE_SIGN_IN" in 0 | 1) ;; *) echo "GOOGLE_SIGN_IN must be 0 or 1." >&2; exit 2 ;; esac
+case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;; esac
+[[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
 [[ "$LLM_MODEL" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "LLM_MODEL has unexpected characters." >&2; exit 2; }
 if [ "$GMAIL_MODE" = real ] && [ "$RUNNER_MODE" = demo ]; then
@@ -47,9 +53,11 @@ BASE_URL="https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
 SECRETS="WINNOWBOX_CORE=winnowbox-core:latest,WINNOWBOX_GMAIL=winnowbox-gmail:latest,WINNOWBOX_CLAUDE=winnowbox-claude:latest"
 ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${RUNNER_DELIVERY},PUBLIC_BASE_URL=${BASE_URL},SIGNUPS_OPEN=${SIGNUPS_OPEN},LLM_MODE=${LLM_MODE}"
 [ -n "$LLM_MODEL" ] && ENV_VARS="$ENV_VARS,LLM_MODEL=$LLM_MODEL"
+[ -n "$SIGNUP_ALERT_PER_HOUR" ] && ENV_VARS="$ENV_VARS,SIGNUP_ALERT_PER_HOUR=$SIGNUP_ALERT_PER_HOUR"
 # Named only when it is used, because a deploy fails when a secret it names doesn't exist.
 [ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"
 [ "$GOOGLE_SIGN_IN" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_GOOGLE=winnowbox-google:latest"
+[ "$TURNSTILE" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_TURNSTILE=winnowbox-turnstile:latest"
 
 gcloud run deploy "$SERVICE" --source . --quiet \
   --project "$PROJECT_ID" --region "$REGION" \

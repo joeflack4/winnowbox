@@ -9,7 +9,7 @@
 typed. Without a terminal it refuses, unless ``--yes-delete-N`` is given, N being that number.
 
 "Never used" means older than that, no sign-in in that time, and no trace of anything done: no runs, no changes to
-the sample mailbox, features, settings, actions, skills, pipeline steps or rules, and no payment record. The owner's account is never listed. The
+the sample mailbox, features, settings, actions, skills, pipeline steps or rules, and no payment record. The owner's account is never listed, nor one the owner switched off. The
 database address comes from DATABASE_URL or the Keychain item ``winnowbox-neon-url``.
 """
 

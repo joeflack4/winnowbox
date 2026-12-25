@@ -39,7 +39,14 @@ router = session_router()
 async def get_public_config(request: Request) -> Response:
     """What the sign-in page needs to know. No session."""
     config: Config = request.app.state.config
-    return answer(s.PublicConfig(signups_open=config.signups_open, google_sign_in=config.google_sign_in))
+    bot_check = config.turnstile_secrets
+    return answer(
+        s.PublicConfig(
+            signups_open=config.signups_open,
+            google_sign_in=config.google_sign_in,
+            turnstile_site_key=bot_check.site_key if bot_check else None,
+        )
+    )
 
 
 @router.post("/signup", operation_id="signup", tags=["session"], status_code=204, response_class=Response,
@@ -55,6 +62,7 @@ async def signup(request: Request, body: s.SignupRequest) -> Response:
         password=body.password,
         features=body.features,
         now=clock.now(),
+        bot_token=body.turnstile_token,
     )
     response = Response(status_code=204)
     make_sign_in_cookies(response, value, config)

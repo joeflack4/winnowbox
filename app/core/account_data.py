@@ -15,7 +15,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from app.core.auth import DELETED_SIGNUP, SIGNUP_OVERALL_WINDOW, confirm_key, email_key, session_cache
+from app.core.alerts import DELETED_SIGNUP
+from app.core.auth import SIGNUP_OVERALL_WINDOW, confirm_key, email_key, session_cache
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
@@ -32,7 +33,7 @@ __all__ = [
 #: The columns a person gets a copy of, for every table that holds something of theirs. ``users`` is the account.
 EXPORTED: dict[str, tuple[str, ...]] = {
     "users": ("id", "email", "is_owner", "must_change_password", "features", "created_at", "google_sub",
-              "google_link_email", "google_link_until"),
+              "google_link_email", "google_link_until", "disabled_at", "last_sign_in_at"),
     "sessions": ("created_at", "expires_at"),
     "known_devices": ("seen_at",),
     "settings": ("key", "value", "updated_at"),
@@ -63,6 +64,9 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
 }  # fmt: skip
 
+#: ``account_switches`` (who switched an account off or on, and when) is the owner's record and is not exported. It
+#: has no ``user_id``, and goes with the account by its own cascade.
+
 #: Never given out: secrets, their hashes, and handles that only the server uses. ``user_id`` is in every table.
 LEFT_OUT: dict[str, tuple[str, ...]] = {
     "users": ("password_hash",),
@@ -83,6 +87,9 @@ async def export_account(db: Database, user_id: UUID) -> dict[str, list[dict[str
     """Every stored row of one account, by table. Only the database: nothing is read from Gmail."""
     out: dict[str, list[dict[str, Any]]] = {}
     async with db.system() as conn:
+        cur = await conn.execute("select 1 from users where id = %s and disabled_at is null", (user_id,))
+        if await cur.fetchone() is None:  # switched off, or gone: a session remembered for a moment gets nothing
+            raise ApiError(401, "unauthorized", "Sign in required")
         for table in _SYSTEM_TABLES:
             key = "id" if table == "users" else "user_id"
             cur = await conn.execute(f"select {', '.join(EXPORTED[table])} from {table} where {key} = %s", (user_id,))
@@ -106,7 +113,8 @@ async def delete_account(
         raise ApiError(403, "account_protected", "The owner's account can't be deleted")
     async with db.system() as conn:
         cur = await conn.execute(
-            "delete from users where id = %s and not is_owner and password_hash is not distinct from %s "
+            "delete from users where id = %s and not is_owner and disabled_at is null "
+            "and password_hash is not distinct from %s "
             "returning email, created_at",
             (user_id, checked_hash),
         )
@@ -137,6 +145,7 @@ UNUSED_MONTHS_LEAST = 3
 _SEEDED = "(select min(a.created_at) from actions a where a.user_id = u.id and a.seed_key is not null)"
 _UNUSED = f"""
   not u.is_owner and u.id <> %(owner)s and u.created_at < %(before)s
+  and u.disabled_at is null and (u.last_sign_in_at is null or u.last_sign_in_at < %(before)s)
   and not exists (select 1 from sessions x where x.user_id = u.id and x.expires_at > %(now)s)
   and not exists (select 1 from known_devices x where x.user_id = u.id and x.seen_at >= %(before)s)
   and not exists (select 1 from runs x where x.user_id = u.id)

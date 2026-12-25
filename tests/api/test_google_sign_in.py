@@ -162,7 +162,11 @@ async def test_without_the_secret_the_routes_do_not_exist(make_wb: WbFactory, go
     assert not google.token.called and not google.keys.called
 
     on = await make_wb(login=False, env=ENV)
-    assert (await on.client.get("/api/public-config")).json() == {"signups_open": False, "google_sign_in": True}
+    assert (await on.client.get("/api/public-config")).json() == {
+        "signups_open": False,
+        "google_sign_in": True,
+        "turnstile_site_key": None,
+    }
     assert on.app.state.config.google_secrets is not None
     assert config_for(on.app.state.config, is_owner=False).google_secrets is None  # never in someone else's settings
     assert CLIENT_SECRET not in repr(on.app.state.config)

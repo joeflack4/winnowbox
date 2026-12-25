@@ -17,6 +17,11 @@
   by Google's own id for the person, never by the address. A new Google person gets a new account only while
   sign-ups are open. An address that already has an account is never given the Google id here: only
   ``scripts/owner_account.py link-google`` opens a short window for the owner's own account.
+- The owner can switch an account off (``app/core/owner.py``). Its sessions are removed, a session is never read
+  for it, and a right password or Google sign-in is answered with ``account_disabled``. A wrong password gets the
+  usual answer, so only the person can learn that the account is off.
+- With the Turnstile secret, a password sign-up needs a passed bot check (``app/core/turnstile.py``). A Google
+  sign-up doesn't: Google has its own.
 - An account made with Google has no password. It can't set one with the password change route, which needs the
   current password, and it can't sign in with a password. Adding a password to it is a later feature.
 
@@ -42,7 +47,8 @@ from uuid import UUID
 from fastapi import Request, Response
 from psycopg import AsyncConnection
 
-from app.core import clock
+from app.core import alerts, clock, turnstile
+from app.core.alerts import DELETED_SIGNUP
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
@@ -110,10 +116,9 @@ SIGNUP_PER_ADDRESS_LIMIT = 5
 SIGNUP_ADDRESS_WINDOW = timedelta(hours=1)
 SIGNUP_OVERALL_LIMIT = 200
 SIGNUP_OVERALL_WINDOW = timedelta(days=1)
-#: In ``signup_attempts``, in place of an address: an account made that day and deleted since. It still counts.
-DELETED_SIGNUP = "deleted-account"
 #: Tries at one's own password (changing it, deleting the account) in ``LOGIN_WINDOW``, from any address.
 CONFIRM_PER_ACCOUNT_LIMIT = 10
+SWITCHED_OFF = "This account is switched off."
 AGENT_TOKEN_PREFIX = "Bearer "  # noqa: S105 (an HTTP scheme, not a secret)
 PLACEHOLDER_OWNER_EMAIL = "owner@localhost"
 FEATURES = ("inbox", "fresh_start")
@@ -264,6 +269,8 @@ class _SessionCache:
 
     def __init__(self) -> None:
         self._items: dict[str, tuple[float, datetime, User]] = {}
+        #: Goes up whenever entries are removed: a session read before that is not put back.
+        self.generation = 0
 
     def get(self, token_hash: str, now: datetime) -> User | None:
         item = self._items.get(token_hash)
@@ -275,15 +282,19 @@ class _SessionCache:
             return None
         return user
 
-    def put(self, token_hash: str, expires: datetime, user: User) -> None:
+    def put(self, token_hash: str, expires: datetime, user: User, generation: int | None = None) -> None:
+        if generation is not None and generation != self.generation:
+            return
         if len(self._items) >= self.MAX:
             self._items.clear()
         self._items[token_hash] = (time.monotonic(), expires, user)
 
     def clear(self) -> None:
+        self.generation += 1
         self._items.clear()
 
     def drop_user(self, user_id: UUID) -> None:
+        self.generation += 1
         self._items = {k: v for k, v in self._items.items() if v[2].id != user_id}
 
 
@@ -341,17 +352,19 @@ async def _read_session(db: Database, token: str, now: datetime) -> SessionData 
     cache = session_cache(db)
     user = cache.get(hashed, now)
     if user is None:
+        generation = cache.generation
         async with db.system() as conn:
             cur = await conn.execute(
                 f"select {', '.join('u.' + c for c in _USER_COLUMNS.split(', '))}, s.expires_at "  # noqa: S608
-                "from sessions s join users u on u.id = s.user_id where s.token_hash = %s and s.expires_at > %s",
+                "from sessions s join users u on u.id = s.user_id where s.token_hash = %s and s.expires_at > %s "
+                "and u.disabled_at is null",
                 (hashed, now),
             )
             row = await cur.fetchone()
         if row is None:
             return None
         user = _user(row)
-        cache.put(hashed, row["expires_at"], user)
+        cache.put(hashed, row["expires_at"], user, generation)
     return SessionData(csrf_token=_csrf_for(token), user=user)
 
 
@@ -617,26 +630,42 @@ async def sign_in(
     if not (right and account and stored):
         raise ApiError(401, "invalid_credentials", "Wrong email or password")
     async with db.system() as conn:
-        # The password may have changed while it was being checked: then this sign-in is no longer good.
+        # The password may have changed, or the account been switched off, while it was being checked. The lock
+        # keeps both from happening between here and the new session.
         cur = await conn.execute(
-            "select 1 from users where id = %s and password_hash = %s for share", (account["id"], stored)
+            "select disabled_at is not null as off from users where id = %s and password_hash = %s for no key update",
+            (account["id"], stored),
         )
-        if await cur.fetchone() is None:
+        current = await cur.fetchone()
+        if current is None:
             raise ApiError(401, "invalid_credentials", "Wrong email or password")
         await conn.execute("delete from login_failures where addr_hash = %s and email_hash = %s", (addr, email_hash))
-        device = await _remember_device(conn, account["id"], device, now)
-        token = await _new_session(conn, account["id"], now)
+        if not current["off"]:
+            known = await _remember_device(conn, account["id"], device, now)
+            token = await _new_session(conn, account["id"], now)
+            await conn.execute("update users set last_sign_in_at = %s where id = %s", (now, account["id"]))
+    if current["off"]:  # after the block, so that the right password isn't counted as a wrong try
+        raise ApiError(403, "account_disabled", SWITCHED_OFF)
     async with db.connection(account["id"]) as conn:  # what a newer version of the app adds
         await seed(conn, owner=account["is_owner"])
-    return SignedIn(token, device)
+    return SignedIn(token, known)
 
 
 async def sign_up(
-    db: Database, config: Config, *, address: str, email: str, password: str, features: Sequence[str], now: datetime
+    db: Database,
+    config: Config,
+    *,
+    address: str,
+    email: str,
+    password: str,
+    features: Sequence[str],
+    now: datetime,
+    bot_token: str | None = None,
 ) -> SignedIn:
     """Make an account and return its cookies' values.
 
-    Raises ``signups_closed`` (403), ``validation_error`` (422), ``rate_limited`` (429) or ``email_taken`` (409)."""
+    Raises ``signups_closed`` or ``bot_check_failed`` (403), ``validation_error`` (422), ``rate_limited`` (429) or
+    ``email_taken`` (409)."""
     if not config.signups_open:
         raise ApiError(403, "signups_closed", "Sign-ups are closed at the moment")
     clean = normalize_email(email)
@@ -646,12 +675,15 @@ async def sign_up(
         raise ApiError(422, "validation_error", "Choose a password that isn't your email address")
     addr = _keyed(config, "addr", address)
     await _count_signup_try(db, addr=addr, now=now)
+    # After the count, so that one address can't make the server ask Cloudflare without end.
+    if config.turnstile_secrets is not None and not await turnstile.passed(config.turnstile_secrets, bot_token):
+        raise ApiError(403, "bot_check_failed", "The bot check didn't pass. Try again.")
     hashed: str = await _gate.run(hash_password, password)
     async with db.system() as conn:
         cur = await conn.execute(
-            "insert into users (email, password_hash, features, created_at) values (%s, %s, %s, %s) "
-            "on conflict (email) do nothing returning id",
-            (clean, hashed, _ordered(features), now),
+            "insert into users (email, password_hash, features, created_at, last_sign_in_at) "
+            "values (%s, %s, %s, %s, %s) on conflict (email) do nothing returning id",
+            (clean, hashed, _ordered(features), now, now),
         )
         row = await cur.fetchone()
         if row is None:
@@ -659,6 +691,7 @@ async def sign_up(
         user_id: UUID = row["id"]
         device = await _remember_device(conn, user_id, None, now)
         token = await _new_session(conn, user_id, now)
+    await alerts.signup_jump(db, threshold=config.signup_alert_per_hour, now=now)
     async with db.connection(user_id) as conn:  # if this fails, the next sign-in does it
         await seed(conn, owner=False)
     return SignedIn(token, device)
@@ -731,7 +764,7 @@ async def sign_in_with_google(
       alone never links an account, because whoever controls a Google account with that address would get in.
     - Otherwise a new account is made, with both features and no password, but only while sign-ups are open.
 
-    Raises ``signups_closed`` (403), ``rate_limited`` (429) or ``email_taken`` (409)."""
+    Raises ``signups_closed`` or ``account_disabled`` (403), ``rate_limited`` (429) or ``email_taken`` (409)."""
     is_new = False
     async with db.system() as conn:
         cur = await conn.execute("select id, is_owner from users where google_sub = %s", (sub,))
@@ -764,6 +797,12 @@ async def sign_in_with_google(
             if account is None:  # the address or the id got an account a moment ago
                 raise ApiError(409, "email_taken", "There is already an account with that email")
         else:
+            cur = await conn.execute(  # the lock: it can't be switched off between here and the new session
+                "select disabled_at is not null as off from users where id = %s for no key update", (account["id"],)
+            )
+            current = await cur.fetchone()
+            if current is None or current["off"]:
+                raise ApiError(403, "account_disabled", SWITCHED_OFF)
             cur = await conn.execute(
                 "select count(*) as n, min(created_at) as oldest from sessions where user_id = %s and created_at > %s",
                 (account["id"], now - SESSION_WINDOW),
@@ -773,6 +812,9 @@ async def sign_in_with_google(
                 raise _too_many(recent["oldest"], SESSION_WINDOW, now, "sign-in")
         device = await _remember_device(conn, account["id"], None if is_new else device, now)
         token = await _new_session(conn, account["id"], now)
+        await conn.execute("update users set last_sign_in_at = %s where id = %s", (now, account["id"]))
+    if is_new:
+        await alerts.signup_jump(db, threshold=config.signup_alert_per_hour, now=now)
     async with db.connection(account["id"]) as conn:  # if this fails, the next sign-in does it
         await seed(conn, owner=account["is_owner"])
     return SignedIn(token, device)
@@ -810,7 +852,7 @@ async def change_password(
     async with db.system() as conn:
         cur = await conn.execute(
             "update users set password_hash = %s, must_change_password = false "
-            "where id = %s and password_hash = %s returning id",
+            "where id = %s and password_hash = %s and disabled_at is null returning id",
             (hashed, user.id, stored),
         )
         if await cur.fetchone() is None:
@@ -831,7 +873,7 @@ async def confirm_identity(
     Returns the password hash that was checked, or ``None``. Raises ``invalid_credentials`` (403),
     ``validation_error`` (422) or ``rate_limited`` (429)."""
     async with db.system() as conn:
-        cur = await conn.execute("select password_hash from users where id = %s", (user.id,))
+        cur = await conn.execute("select password_hash from users where id = %s and disabled_at is null", (user.id,))
         row = await cur.fetchone()
     if row is None:
         raise ApiError(401, "unauthorized", "Sign in required")

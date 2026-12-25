@@ -280,12 +280,51 @@ security delete-generic-password -s winnowbox-agent-token
 .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
 ```
 
+### Bot check on sign-up (optional)
+
+Off until you do all of this. With it off, the sign-up page shows nothing extra and the app never contacts Cloudflare. With it on, making an account with a password needs a passed [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check. Signing up with Google doesn't, because Google does its own checks. Turnstile is free; you need a Cloudflare account, but your app doesn't have to be hosted there.
+
+1. In the Cloudflare dashboard, open **Turnstile** and choose **Add widget**. Name it "Winnowbox sign-up", add your app's hostname (from step 7, without `https://`), and keep the mode **Managed**.
+2. Keep the page open: it shows the **site key** and the **secret key**.
+3. Make the secret, and let the app's account (and nothing else) read it:
+
+   ```bash
+   gcloud secrets create winnowbox-turnstile --project YOUR_PROJECT --replication-policy automatic
+   gcloud secrets add-iam-policy-binding winnowbox-turnstile --project YOUR_PROJECT \
+     --member "serviceAccount:winnowbox-runtime@YOUR_PROJECT.iam.gserviceaccount.com" \
+     --role roles/secretmanager.secretAccessor
+   ```
+
+4. Store the two keys. The script asks for each with hidden input:
+
+   ```bash
+   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --turnstile
+   ```
+
+5. Turn it on and deploy:
+
+   ```bash
+   gh variable set TURNSTILE --body 1
+   git commit --allow-empty -m "Turn on the sign-up bot check" && git push
+   ```
+
+Then make a test account. If nobody can sign up, set the variable to `0`, deploy, and check the two keys. The check fails closed: when Cloudflare doesn't answer, no account is made.
+
+### The Accounts page, and switching an account off
+
+Signed in as the owner, open **Settings**, then **Accounts** (`/owner`). It lists every account with when it was made, when it last signed in, its features and its Fresh Start use. The switch turns an account off: it is signed out at once and can't sign in by password or Google until you switch it on again. Nothing is deleted. Your own account can't be switched off. Each switch is recorded in the `account_switches` table. For everyone but you, the page and its API answer "not found".
+
+### Cap what Fresh Start can cost (do this at Hugging Face)
+
+The app's limits (`FRESH_START_DEMO_LIMIT`, `FRESH_START_DAILY_LIMIT`) are its own. For a limit it can't get past, set one at Hugging Face: keep the account on prepaid credit with auto-recharge off, or set a spending limit for Inference Providers in [billing settings](https://huggingface.co/settings/billing), and give `winnowbox-hf` a token that may only make inference calls.
+
 ## 12. Error alerts and the error log
 
 The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.
 
 - Put `alert_email = "you@example.com"` in your private `winnowbox.tfvars` (never in the repository) and apply as in step 4. It adds the Error Reporting and Monitoring APIs, an email notification channel "Winnowbox error alerts (email)" and an alert policy "Winnowbox: error in logs". The policy fires on any log entry of severity ERROR or worse from the `winnowbox` service, sends at most one email per 30 minutes, and closes itself after a day. Leave `alert_email` empty to skip the alert.
 - Look at the errors: [jf4.dev/winnowbox-logs](https://jf4.dev/winnowbox-logs) opens Error Reporting for the service. For raw logs, use Logs Explorer with `resource.type="cloud_run_revision" resource.labels.service_name="winnowbox" severity>=ERROR`.
+- **Alerts to you** use the same policy, as entries that start "Winnowbox owner alert:". One is sent when the daily AI limit for everyone is reached (once a day), and one when sign-ups jump: more than 10 new accounts in an hour, at most once an hour. Change the 10 with `gh variable set SIGNUP_ALERT_PER_HOUR --body 25` and deploy. Because the policy emails at most once per 30 minutes, an alert right after another error may not send its own email: the entry is still in the log.
 - Test the alert without touching the app (this sends one email): `gcloud logging write winnowbox-test-error --project YOUR_PROJECT --severity ERROR --payload-type json --monitored-resource-type cloud_run_revision --monitored-resource-labels service_name=winnowbox,revision_name=test,location=YOUR_REGION '{"severity":"ERROR","message":"TEST: winnowbox error alert check\nTraceback (most recent call last):\n  File \"/app/x.py\", line 1, in f\nRuntimeError","serviceContext":{"service":"winnowbox"}}'`
 
 ## 13. Remove everything

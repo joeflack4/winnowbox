@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import { AuthFrame } from "./AuthFrame";
 import { GoogleLink } from "./GoogleLink";
 import { PasswordField } from "./PasswordField";
+import { Turnstile } from "./Turnstile";
 import { accountError, FEATURE_CHOICES, PASSWORD_MIN, PRIVACY_URL, TERMS_URL } from "./words";
 
 const link = "font-medium text-accent underline underline-offset-2 hover:text-accent-strong";
@@ -27,12 +28,15 @@ export function SignupPage() {
   const [features, setFeatures] = useState<readonly Feature[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [botToken, setBotToken] = useState<string | null>(null);
+  const [botTry, setBotTry] = useState(0);
   const emailId = useId();
+  const siteKey = config.data?.turnstile_site_key ?? null;
 
   if (session.data) return <Navigate to="/" replace />;
 
   const short = password.length < PASSWORD_MIN;
-  const ready = email.trim() !== "" && !short && features.length > 0;
+  const ready = email.trim() !== "" && !short && features.length > 0 && !config.isPending && (!siteKey || botToken !== null);
 
   const toggle = (key: Feature, on: boolean) => setFeatures((all) => FEATURE_CHOICES.map((c) => c.key).filter((k) => (k === key ? on : all.includes(k))));
 
@@ -42,13 +46,15 @@ export function SignupPage() {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/api/signup", { body: { email: email.trim(), password, features }, idempotent: false });
+      await request("POST", "/api/signup", { body: { email: email.trim(), password, features, ...(siteKey ? { turnstile_token: botToken } : {}) }, idempotent: false });
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       await client.invalidateQueries({ queryKey: queryKeys.session });
       navigate("/", { replace: true });
     } catch (caught) {
       setError(accountError(caught));
       setBusy(false);
+      setBotToken(null); // a token works once
+      setBotTry((n) => n + 1);
     }
   };
 
@@ -105,6 +111,8 @@ export function SignupPage() {
           </a>
           , which are still drafts.
         </p>
+
+        {siteKey ? <Turnstile key={botTry} siteKey={siteKey} onToken={setBotToken} /> : null}
 
         {error ? (
           <p role="alert" className="text-sm text-danger">

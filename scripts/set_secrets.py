@@ -6,6 +6,7 @@ gcloud, from the project's virtualenv (it imports the app's own password hashing
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --claude     # the Claude routine's fire URL and token
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --google     # the "Sign in with Google" client
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --turnstile  # the bot check on sign-up (Cloudflare)
 
 What it does:
 * Makes a login password and an agent token (random, 24 and 32 bytes) and keeps both in the Mac's Keychain, as
@@ -41,6 +42,8 @@ CORE = "winnowbox-core"
 GMAIL = "winnowbox-gmail"
 CLAUDE = "winnowbox-claude"
 GOOGLE = "winnowbox-google"
+TURNSTILE = "winnowbox-turnstile"
+TURNSTILE_KEY = re.compile(r"^[A-Za-z0-9_-]{16,100}$")
 GOOGLE_CLIENT_ID = re.compile(r"^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$")
 KEYCHAIN_PASSWORD = "winnowbox-password"  # noqa: S105
 KEYCHAIN_AGENT = "winnowbox-agent-token"
@@ -202,6 +205,16 @@ def set_google(project: str, *, keep_old: bool) -> None:
     print(f"Saved {GOOGLE} (fields: {', '.join(fields)}).")
 
 
+def set_turnstile(project: str, *, keep_old: bool) -> None:
+    """Store the Cloudflare Turnstile widget's two keys, asking with hidden input."""
+    site_key = getpass.getpass("Turnstile site key (hidden): ").strip()
+    secret_key = getpass.getpass("Turnstile secret key (hidden): ").strip()
+    if not (TURNSTILE_KEY.match(site_key) and TURNSTILE_KEY.match(secret_key)) or site_key == secret_key:
+        raise SecretError("Those aren't a Turnstile site key and secret key. Nothing was changed.")
+    fields = write_secret(project, TURNSTILE, {"site_key": site_key, "secret_key": secret_key}, keep_old=keep_old)
+    print(f"Saved {TURNSTILE} (fields: {', '.join(fields)}).")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Put Winnowbox's secrets into Google Secret Manager.")
     parser.add_argument("--project", required=True, help="the Google Cloud project")
@@ -215,6 +228,11 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument(
         "--google", action="store_true", help='store the "Sign in with Google" client ID and secret (asked, hidden)'
     )
+    group.add_argument(
+        "--turnstile",
+        action="store_true",
+        help="store the Cloudflare Turnstile site key and secret key (asked, hidden)",
+    )
     parser.add_argument(
         "--show-once", action="store_true", help="not a Mac: print the generated password and token one time"
     )
@@ -227,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
             set_claude(args.project, keep_old=args.keep_old_versions)
         elif args.google:
             set_google(args.project, keep_old=args.keep_old_versions)
+        elif args.turnstile:
+            set_turnstile(args.project, keep_old=args.keep_old_versions)
         else:
             set_core(
                 args.project, new_password=args.new_password, show_once=args.show_once, keep_old=args.keep_old_versions

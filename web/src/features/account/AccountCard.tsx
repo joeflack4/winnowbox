@@ -68,6 +68,11 @@ export function AccountCard() {
             <PasswordForm />
           </div>
         </div>
+        {user.is_owner ? (
+          <Link to="/owner" className="mr-4 inline-block text-sm font-medium text-accent hover:underline">
+            Accounts
+          </Link>
+        ) : null}
         {PLANS_PATH ? (
           <Link to={PLANS_PATH} className="inline-block text-sm font-medium text-accent hover:underline">
             Plans

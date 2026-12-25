@@ -12,13 +12,16 @@ Winnowbox helps people sort their email. This page is about a hosted copy of it:
 
 | What | How long |
 | --- | --- |
-| Email address, the features you chose, when you made the account | Until you delete your account |
+| Email address, the features you chose, when you made the account and last signed in | Until you delete your account |
+| If the owner switches your account off or on: when, and who did it | Until you delete your account |
 | A one-way hash of your password (never the password itself) | Until you delete your account |
 | If you use "Sign in with Google": your email address and Google's own number for you. Not your name, picture or password | Until you delete your account |
 | Sign-ins: a hash of the sign-in cookie | 14 days, or until you sign out or change your password |
 | Browsers you signed in from: a hash of a cookie, and when | 90 days after the last sign-in there |
 
-We don't send email, so your address isn't confirmed.
+We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: no other account can see your emails, labels or settings. The owner can see a list of accounts (email address, when each was made and last signed in, which features it uses and how many emails Fresh Start has read), and can switch an account off. A switched-off account can't sign in, export or delete itself: [how to ask the owner].
+
+**Bot check.** If the owner turns it on, the sign-up page loads [Cloudflare Turnstile](https://www.cloudflare.com/turnstile-privacy-policy/), which looks at your browser to tell people from bots.
 
 **What you do in the app**
 
@@ -62,6 +65,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | --- | --- | --- |
 | Google Cloud (hosting) | Everything you send to the app passes through it, and it keeps the request logs above and the app's error log | Always |
 | Neon (database) | Stores everything in the tables above | Always |
+| Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes the owner makes to the owner's own mailbox | The owner's account only |
 | Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |

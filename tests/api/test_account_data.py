@@ -16,7 +16,7 @@ import pytest
 from app.billing.service import Billing
 from app.billing.stripe import StandInApi
 from app.core import clock
-from app.core.account_data import EXPORTED, LEFT_OUT, delete_account, remove_unused_accounts
+from app.core.account_data import EXPORTED, LEFT_OUT, delete_account, export_account, remove_unused_accounts
 from app.core.auth import CONFIRM_PER_ACCOUNT_LIMIT, LOGIN_PER_ADDRESS_LIMIT
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
@@ -229,6 +229,35 @@ def test_the_script_removes_only_after_the_exact_number(
     assert deleted == [[OWNER_ID]]
     out = capsys.readouterr().out
     assert "db.example.com" in out and "hidden-word" not in out and "someone" not in out
+
+
+async def test_a_switched_off_account_can_neither_export_nor_delete_and_switches_go_with_it(
+    make_wb: WbFactory,
+) -> None:
+    owner = await make_wb(env=ENV)
+    bea = await sign_up(owner)
+    bea_id = await user_id_of(owner, "bea@example.com")
+    path = f"/api/owner/accounts/{bea_id}"
+    assert (await owner.send("PATCH", path, {"enabled": False})).status_code == 200
+    assert (await bea.get("/api/account/export")).status_code == 401
+    assert (await delete(bea, {"password": BEAS_PASSWORD})).status_code == 401
+    # Also past the session: an instance may remember it for some seconds.
+    with pytest.raises(ApiError):
+        await export_account(owner.app.state.pool, bea_id)
+    stored = (await query(owner, "select password_hash from users where id = %s", bea_id))[0]["password_hash"]
+    with pytest.raises(ApiError):
+        await delete_account(owner.app.state.pool, owner.app.state.config, bea_id, checked_hash=stored, now=clock.now())
+    later = clock.now() + timedelta(days=400)
+    assert await remove_unused_accounts(owner.app.state.pool, now=later, months=6) == []
+
+    assert (await owner.send("PATCH", path, {"enabled": True})).status_code == 200
+    assert len(await query(owner, "select 1 from account_switches where account_id = %s", bea_id)) == 2
+    await bea.client.post(
+        "/api/login", json={"email": "bea@example.com", "password": BEAS_PASSWORD}, headers={"Origin": ORIGIN}
+    )
+    bea.csrf = (await bea.get("/api/session")).json()["csrf_token"]
+    assert (await delete(bea, {"password": BEAS_PASSWORD})).status_code == 204
+    assert not await query(owner, "select 1 from account_switches")
 
 
 async def test_the_owner_can_never_be_deleted(make_wb: WbFactory) -> None:
