@@ -3,12 +3,15 @@
 An email is claimed first, so two requests can't both work on it, and it is marked ``applied`` only when Gmail's
 answer shows the label. An email that got a label meanwhile is left alone. If a request dies half way, its emails
 can be approved again after two minutes; one that already has the label then needs no second change.
+
+An email that seems to give the sorter orders (``detect.py``) is approved only by itself, with ``checked`` set: the
+person looked at that one. No approve-all, here or added later, can take it along.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -28,6 +31,7 @@ ALREADY_LABELLED = "This email has a label by now, so it was left alone."
 IN_PROGRESS = "This one is being approved right now."
 NO_LABEL = "Choose a label first."
 BAD_LABEL = "That name can't be used for a label here."
+CHECK_FIRST = "This email seems to give instructions to the sorter. Check it and approve it on its own."
 ALREADY_APPLIED = "The label was already added. Change it in the inbox."
 
 
@@ -127,6 +131,7 @@ async def approve(
     items: Sequence[tuple[UUID, str | None]],
     settings: GroupingSettings,
     failure_text: Callable[[GmailError], str],
+    checked: Collection[UUID] = (),
 ) -> Decisions:
     """Add the suggested (or the given) label to each email. Raises a ``GmailError`` only before any change."""
     rows = await _load(db, run_id, [i for i, _ in items])
@@ -139,6 +144,8 @@ async def approve(
         if row["status"] == "applied":
             same = given is None or given.casefold() == (row["label"] or "").casefold()
             out.results[i] = Decision("applied", None if same else ALREADY_APPLIED)
+        elif row["suspicious"] and not (len(items) == 1 and i in checked):
+            out.results[i] = Decision(_shown(row["status"]), CHECK_FIRST)
         elif not name:
             out.results[i] = Decision(_shown(row["status"]), NO_LABEL)
         elif (usable := labels.usable(name)) is None:

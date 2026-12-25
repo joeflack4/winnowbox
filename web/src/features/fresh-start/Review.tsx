@@ -9,8 +9,8 @@ import { Progress } from "@/components/ui/progress";
 import { formatRowDate } from "@/features/inbox/format";
 import { Switch } from "@/features/settings/Switch";
 import { cn } from "@/lib/cn";
-import { fetchAllProposals, useAllWaiting, useDecider, useProposals, type Decider } from "./hooks";
-import { approveSentence, isReading, plural, senderName, SURE } from "./words";
+import { fetchAllProposals, useAllWaiting, useDecider, useProposals, useReadText, type Decider } from "./hooks";
+import { approveSentence, GIVES_ORDERS, isReading, leftOut, plural, senderName, SURE } from "./words";
 
 interface LabelOption {
   name: string;
@@ -32,6 +32,7 @@ function labelOptions(overview: FreshStartOverview, groups: readonly ProposalGro
 }
 
 interface RowContext {
+  runId: string;
   decider: Decider;
   options: readonly LabelOption[];
 }
@@ -52,13 +53,56 @@ function LabelMenu({ proposal, subject, text, context }: { proposal: Proposal; s
             <MenuItem
               key={option.name}
               hint={option.isNew ? "New label" : "Your label"}
-              onSelect={() => void context.decider.decide([proposal.id], "approve", option.name)}
+              onSelect={() => void context.decider.decide([proposal.id], "approve", { label: option.name, checked: true })}
             >
               {option.name}
             </MenuItem>
           ))}
       </MenuContent>
     </Menu>
+  );
+}
+
+/** "Show the text that was read", for emails that pass 2 read. */
+function ReadText({ proposal, subject, runId }: { proposal: Proposal; subject: string; runId: string }) {
+  const [open, setOpen] = useState(false);
+  const query = useReadText(runId, proposal.id, open);
+  const boxId = useId();
+  return (
+    <div className="basis-full">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={boxId}
+        aria-label={`${open ? "Hide" : "Show"} the text that was read: ${subject}`}
+        onClick={() => setOpen(!open)}
+        className="text-xs font-medium text-accent hover:underline"
+      >
+        {open ? "Hide" : "Show"} the text that was read
+      </button>
+      {open ? (
+        <div id={boxId} className="mt-1.5 rounded-lg border border-border bg-surface-3 px-3 py-2">
+          {query.isError ? (
+            <p role="alert" className="text-xs text-danger">
+              Couldn&rsquo;t read it from the mailbox.
+            </p>
+          ) : !query.data ? (
+            <p role="status" className="text-xs text-muted">
+              Loading&hellip;
+            </p>
+          ) : (
+            <>
+              {/* Focusable so that the keyboard can scroll it. */}
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+              <p tabIndex={0} className="max-h-48 overflow-y-auto text-xs break-words whitespace-pre-wrap text-text">
+                {query.data.text || "The message had no text."}
+              </p>
+              <p className="mt-1.5 text-xs text-muted">This is what the AI was given. It isn&rsquo;t saved: it was just read from your mailbox again.</p>
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -100,11 +144,12 @@ function Row({ proposal, context, showLabel }: { proposal: Proposal; context: Ro
             </>
           ) : null}
         </p>
+        {proposal.suspicious ? <p className="mt-1 text-xs font-medium text-warn">{GIVES_ORDERS}</p> : null}
         {error ? <p className="mt-1 text-xs text-danger">{error}</p> : null}
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
         {proposal.label ? (
-          <Button size="sm" variant="primary" disabled={decider.busy} aria-label={`${approve}: ${subject}`} onClick={() => void decider.decide([proposal.id], "approve")}>
+          <Button size="sm" variant="primary" disabled={decider.busy} aria-label={`${approve}: ${subject}`} onClick={() => void decider.decide([proposal.id], "approve", { checked: true })}>
             {approve}
           </Button>
         ) : null}
@@ -113,6 +158,7 @@ function Row({ proposal, context, showLabel }: { proposal: Proposal; context: Ro
           Reject
         </Button>
       </div>
+      {proposal.read === "bodies" ? <ReadText proposal={proposal} subject={subject} runId={context.runId} /> : null}
     </li>
   );
 }
@@ -183,23 +229,26 @@ interface Asking {
 function LabelGroup({ runId, group, context, ask }: { runId: string; group: ProposalGroup; context: RowContext; ask: (question: Asking) => void }) {
   const query = useProposals(runId, "proposed", group.label);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const inBulk = group.count - group.flagged;
+  const note = group.is_new_label ? `Approving creates the label ${group.label}.` : `Approving adds your label ${group.label}.`;
   return (
     <Group
       title={`?${group.label}`}
       ai
       badge={<NewOrOwn isNew={group.is_new_label} />}
       count={group.count}
-      note={group.is_new_label ? `Approving creates the label ${group.label}.` : `Approving adds your label ${group.label}.`}
+      note={group.flagged ? `${note} ${leftOut(group.flagged)}` : note}
       action={
-        <Button
+        inBulk === 0 ? undefined : <Button
           size="sm"
           disabled={context.decider.busy}
           aria-label={`Approve all: ${group.label}`}
           onClick={() =>
             ask({
               title: `Approve all for ${group.label}?`,
-              description: approveSentence(group.label, group.is_new_label, group.count),
-              run: () => void context.decider.decide(async () => (await fetchAllProposals(runId, "proposed", group.label)).map((p) => p.id), "approve"),
+              description: [approveSentence(group.label, group.is_new_label, inBulk), group.flagged ? leftOut(group.flagged) : ""].join(" ").trim(),
+              run: () =>
+                void context.decider.decide(async () => (await fetchAllProposals(runId, "proposed", group.label)).filter((p) => !p.suspicious).map((p) => p.id), "approve"),
             })
           }
         >
@@ -244,22 +293,25 @@ function BySender({ runId, context, ask }: { runId: string; context: RowContext;
   }
   return senders.map(([key, items]) => {
     const name = senderName(items[0]!.sender).name;
-    const fresh = [...new Set(items.filter((p) => p.is_new_label).map((p) => p.label))];
+    const inBulk = items.filter((p) => !p.suspicious);
+    const flagged = items.length - inBulk.length;
+    const fresh = [...new Set(inBulk.filter((p) => p.is_new_label).map((p) => p.label))];
     return (
       <Group
         key={key}
         title={name}
         count={items.length}
+        note={flagged ? leftOut(flagged) : undefined}
         action={
-          <Button
+          inBulk.length === 0 ? undefined : <Button
             size="sm"
             disabled={context.decider.busy}
             aria-label={`Approve all from ${name}`}
             onClick={() =>
               ask({
                 title: `Approve all from ${name}?`,
-                description: `Adds the suggested labels to ${plural(items.length)}.${fresh.length ? ` Creates ${fresh.length === 1 ? "the label" : "the labels"} ${fresh.join(", ")}.` : ""}`,
-                run: () => void context.decider.decide(items.map((p) => p.id), "approve"),
+                description: `Adds the suggested labels to ${plural(inBulk.length)}.${fresh.length ? ` Creates ${fresh.length === 1 ? "the label" : "the labels"} ${fresh.join(", ")}.` : ""}${flagged ? ` ${leftOut(flagged)}` : ""}`,
+                run: () => void context.decider.decide(inBulk.map((p) => p.id), "approve"),
               })
             }
           >
@@ -305,7 +357,7 @@ export function Review({ run, overview }: { run: FreshStartRun; overview: FreshS
 
   const first = waiting.data?.pages[0];
   const groups = first?.groups ?? [];
-  const context: RowContext = { decider, options: labelOptions(overview, groups) };
+  const context: RowContext = { runId: run.id, decider, options: labelOptions(overview, groups) };
   const nothing = first && groups.length === 0 && !unclear.data?.pages[0]?.items.length && !failed.data?.pages[0]?.items.length;
 
   if (waiting.isError) {

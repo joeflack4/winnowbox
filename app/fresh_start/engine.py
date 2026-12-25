@@ -8,6 +8,9 @@ by side, and each is saved as it ends. No database connection is open while Gmai
    before they are needed: Gmail allows about 100 a minute, so reading 3,000 first would take half an hour.
 2. **Pass 1** judges 25 emails at a time by sender and subject, emails of one sender together.
 3. **Pass 2**, when the person chose it, judges the ones still unclear by the text of the newest message, 5 at a time.
+
+An email that seems to give the model orders (``detect.py``) is marked, and is never in the same request as another
+sender's email.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from uuid import UUID
 from app.domain.models import address_key
 from app.domain.text import message_text
 from app.fresh_start import store
+from app.fresh_start.detect import MAX_CHECKED, call_groups, gives_instructions
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.llm import (
     LlmBusy,
@@ -45,7 +49,7 @@ from app.fresh_start.prompt import (
 from app.fresh_start.store import Batch, Db, Header, Limits
 from app.gmail.base import GmailClient, GmailMessage, GmailNotFound, GmailUnavailable
 
-__all__ = ["Worker", "step"]
+__all__ = ["Worker", "read_excerpt", "step"]
 
 logger = logging.getLogger("winnowbox.fresh_start")
 
@@ -195,6 +199,14 @@ async def _header(gmail: GmailClient, email_id: UUID, thread_id: str, user_label
         sender_key=_sender_key(message.from_),
         subject=clean_line(message.subject, MAX_SUBJECT),
         sent_at=thread.last_message.date,
+        # Both as written (cleaning blurs what hidden characters spell) and as sent (cleaning can join up words
+        # that other characters kept apart).
+        suspicious=gives_instructions(
+            message.from_[:MAX_CHECKED],
+            message.subject[:MAX_CHECKED],
+            clean_line(message.from_, MAX_SENDER),
+            clean_line(message.subject, MAX_SUBJECT),
+        ),
     )
 
 
@@ -219,65 +231,93 @@ async def _batch(
     )
     if batch is None or isinstance(batch, str):
         return batch
-    asked = False
+    asking = False  # a request is on its way, or its answer is not saved yet
     try:
-        emails = await _inputs(w.gmail, batch)
-        system, user = build_prompt(labels, emails)
-        asked = True
-        reply = await w.provider.complete(
-            system=system,
-            user=user,
-            schema=answer_schema(len(labels), len(emails)),
-            max_tokens=1000 + 60 * len(emails),
-            seconds=max(LEAST_MODEL_SECONDS, end - monotonic()),
-        )
+        emails, found = await _inputs(w.gmail, batch)
+        flagged = [e.suspicious or f for e, f in zip(batch.emails, found, strict=True)]
+        # One request, unless the text just read shows that an email gives orders: then it gets one of its own.
+        groups = call_groups([(e.sender_key, f) for e, f in zip(batch.emails, flagged, strict=True)])
+        for number, group in enumerate(groups, start=1):
+            system, user = build_prompt(labels, [emails[i] for i in group])
+            asking = True
+            reply = await w.provider.complete(
+                system=system,
+                user=user,
+                schema=answer_schema(len(labels), len(group)),
+                max_tokens=1000 + 60 * len(group),
+                seconds=max(LEAST_MODEL_SECONDS, end - monotonic()),
+            )
+            # Saved at once: if a later request of this batch fails, this one is not paid for and asked again.
+            saved = await store.finish_batch(
+                w.db,
+                replace(batch, emails=tuple(batch.emails[i] for i in group)),
+                read_answers(reply.text, labels=len(labels), emails=len(group)),
+                labels,
+                flagged=[flagged[i] for i in group],
+                read_bodies=run["depth"] == "bodies",
+                input_tokens=reply.input_tokens,
+                output_tokens=reply.output_tokens,
+                last=number == len(groups),
+            )
+            asking = False
+            if not saved:  # the batch was taken over
+                break
     except LlmError as exc:
         await store.return_batch(w.db, batch, keep_units=exc.maybe_spent)
         reason = next(name for kind, name in _REASONS if isinstance(exc, kind))
         logger.warning("fresh start paused: %s", reason)
         return reason
     except BaseException:
-        await store.return_batch(w.db, batch, keep_units=asked)
+        await store.return_batch(w.db, batch, keep_units=asking)
         raise
-    answers = read_answers(reply.text, labels=len(labels), emails=len(emails))
-    await store.finish_batch(
-        w.db,
-        batch,
-        answers,
-        labels,
-        read_bodies=run["depth"] == "bodies",
-        input_tokens=reply.input_tokens,
-        output_tokens=reply.output_tokens,
-    )
     return True
 
 
-async def _inputs(gmail: GmailClient, batch: Batch) -> list[EmailInput]:
+async def _inputs(gmail: GmailClient, batch: Batch) -> tuple[list[EmailInput], list[bool]]:
+    """What is sent for each email of the batch, and whether the text read for it seems to give orders."""
     if batch.pass_no == 1:
-        return [EmailInput(e.sender, e.subject) for e in batch.emails]
+        return [EmailInput(e.sender, e.subject) for e in batch.emails], [False] * len(batch.emails)
     try:
         async with asyncio.timeout(TEXTS_SECONDS):
             texts = await asyncio.gather(*(_text(gmail, e.message_id) for e in batch.emails))
     except TimeoutError:
         raise GmailUnavailable("reading took too long") from None
-    return [EmailInput(e.sender, e.subject, text) for e, text in zip(batch.emails, texts, strict=True)]
+    emails = [EmailInput(e.sender, e.subject, text) for e, (text, _) in zip(batch.emails, texts, strict=True)]
+    return emails, [flagged for _, flagged in texts]
 
 
-async def _text(gmail: GmailClient, message_id: str) -> str:
-    """The start of the newest message, new text only. In memory for one request, never stored or logged."""
+async def read_excerpt(gmail: GmailClient, message_id: str) -> str:
+    """The text pass 2 sends for this message, made the same way, so the person can see it. Nothing is kept."""
+    message = await gmail.get_message(message_id)
+    return await asyncio.to_thread(_new_text, message)
+
+
+async def _text(gmail: GmailClient, message_id: str) -> tuple[str, bool]:
+    """The start of the newest message, new text only, and whether it gives orders. In memory for one request,
+    never stored or logged."""
     try:
         message = await gmail.get_message(message_id)
     except GmailNotFound:
-        return ""
-    return await asyncio.to_thread(_new_text, message)  # parsing can take a while: keep it off the event loop
+        return "", False
+    return await asyncio.to_thread(_text_and_flag, message)  # parsing can take a while: keep it off the event loop
+
+
+def _text_and_flag(message: GmailMessage) -> tuple[str, bool]:
+    body = _body(message)
+    sent = clean_text(body)
+    return sent, gives_instructions(body[:MAX_CHECKED], sent)
 
 
 def _new_text(message: GmailMessage) -> str:
+    return clean_text(_body(message))
+
+
+def _body(message: GmailMessage) -> str:
     """The new text of one message. Strangers write it, so it is cut before parsing, and a message that can't be
     parsed is judged by its subject instead of stopping the run."""
     plain, html = message.plain, message.html
     short = replace(message, plain=plain and plain[:MAX_PLAIN], html=html and html[:MAX_HTML])
     try:
-        return clean_text(message_text(short, strip_signature=True).text)
+        return message_text(short, strip_signature=True).text
     except (RecursionError, ValueError):
         return ""

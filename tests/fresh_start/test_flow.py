@@ -111,8 +111,9 @@ async def test_suggest_then_approve_adds_labels_only_then(join: Join) -> None:
     gmail = mailbox(wb, "a@example.com")
     assert "modify_thread" not in gmail.calls() and "create_label" not in gmail.calls()
 
-    new = [p for p in first["items"] if p["is_new_label"]][:5]
-    own = [p for p in first["items"] if p["label"] == "Bills"][:1]
+    plain = [p for p in first["items"] if not p["suspicious"]]  # flagged ones are approved one at a time
+    new = [p for p in plain if p["is_new_label"]][:5]
+    own = [p for p in plain if p["label"] == "Bills"][:1]
     assert new and own and not own[0]["is_new_label"]
     items = [{"proposal_id": p["id"]} for p in new + own]
     done = (await wb.post(f"/api/fresh-start/runs/{run['id']}/decide", {"decision": "approve", "items": items})).json()
@@ -198,7 +199,9 @@ async def test_steps_at_the_same_time_read_each_email_once(join: Join) -> None:
     await asyncio.gather(*(wb.post(f"/api/fresh-start/runs/{run['id']}/step") for _ in range(5)))
     run = await finish(wb, run["id"])
     assert run["processed"] == run["total"] == 75
-    assert model.calls == 3 and value(wb, "select emails from fresh_start_usage") == 75
+    # One request for each batch, so no email was asked about twice (flagged ones get a batch of their own).
+    assert model.calls == value(wb, "select count(*) from fresh_start_batches where state = 'done'")
+    assert value(wb, "select emails from fresh_start_usage") == 75
     assert value(wb, "select units from fresh_start_daily") == 75
 
 
@@ -239,14 +242,16 @@ async def test_a_dead_worker_is_counted_once_and_its_late_answer_is_dropped(join
     batch = await store.reserve(
         db, run_id, lease["lease_token"], 1, size=25, limits=Limits(100, 1000), day=clock.now().date()
     )
-    assert isinstance(batch, store.Batch) and value(wb, "select emails from fresh_start_usage") == 25
+    assert isinstance(batch, store.Batch) and value(wb, "select emails from fresh_start_usage") == len(batch.emails)
     with psycopg.connect(wb.dsn) as conn:
         conn.execute("update fresh_start_runs set lease_until = now() - interval '1 second'")
     model.fail_with = None
     run = await finish(wb, str(run_id))
     assert run["status"] == "ready" and value(wb, "select emails from fresh_start_usage") == 25
-    late = [Answer(None, None)] * 25
-    assert not await store.finish_batch(db, batch, late, [], read_bodies=False, input_tokens=0, output_tokens=0)
+    late = [Answer(None, None)] * len(batch.emails)
+    assert not await store.finish_batch(
+        db, batch, late, [], flagged=[], read_bodies=False, input_tokens=0, output_tokens=0
+    )
     assert (await page(wb, str(run_id)))["groups"]
 
 

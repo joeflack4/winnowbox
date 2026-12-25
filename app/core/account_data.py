@@ -57,7 +57,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "fresh_start_batches": ("id", "run_id", "emails", "units", "day", "state"),
     "fresh_start_emails": ("id", "run_id", "position", "thread_id", "message_id", "sender", "sender_key", "subject",
                            "sent_at", "status", "label", "confidence", "pass1_done", "pass2_needed", "pass2_done",
-                           "batch_id", "claimed_at"),
+                           "batch_id", "claimed_at", "suspicious"),
     "fresh_start_usage": ("emails",),
     "sample_mailboxes": ("state", "updated_at"),
     "payment_customers": ("mode", "customer_id", "created_at"),

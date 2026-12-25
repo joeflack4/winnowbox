@@ -1216,6 +1216,27 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
+  /api/fresh-start/runs/{id}/proposals/{proposal_id}/text:
+    get:
+      tags: [fresh start]
+      operationId: readFreshStartText
+      summary: The text pass 2 sent to the model for one suggestion, read from the mailbox again.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {name: proposal_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The excerpt. Empty when the message had no text.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProposalText'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
   /api/fresh-start/runs/{id}/decide:
     post:
       tags: [fresh start]
@@ -2489,7 +2510,7 @@ components:
         finished_at: {type: string, format: date-time, nullable: true}
     Proposal:
       type: object
-      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status]
+      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status, suspicious]
       properties:
         id: {type: string, format: uuid}
         thread_id: {type: string}
@@ -2501,14 +2522,21 @@ components:
         confidence: {allOf: [{$ref: '#/components/schemas/Confidence'}], nullable: true}
         read: {$ref: '#/components/schemas/FreshStartDepth'}
         status: {$ref: '#/components/schemas/ProposalStatus'}
+        suspicious: {type: boolean, description: 'The email seems to give instructions to the sorter.'}
     ProposalGroup:
       type: object
-      required: [label, is_new_label, count, high_confidence]
+      required: [label, is_new_label, count, high_confidence, flagged]
       properties:
         label: {type: string}
         is_new_label: {type: boolean}
         count: {type: integer}
         high_confidence: {type: integer}
+        flagged: {type: integer, description: 'How many of `count` seem to give instructions to the sorter.'}
+    ProposalText:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string}
     ProposalPage:
       type: object
       required: [items, next_cursor, groups]
@@ -2523,6 +2551,9 @@ components:
       properties:
         proposal_id: {type: string, format: uuid}
         label: {type: string, minLength: 1, maxLength: 100}
+        checked:
+          type: boolean
+          description: The person looked at this one email. Needed, in a request of its own, for a `suspicious` one.
     DecideRequest:
       type: object
       required: [decision, items]

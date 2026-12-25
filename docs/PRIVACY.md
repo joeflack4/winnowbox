@@ -86,6 +86,8 @@ Not sent: your name, address or account, or anything that links the emails to yo
 
 When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
 
+Winnowbox also marks an email that seems to give the sorting model orders, to warn you. When you ask to see what was read, it is read from the mailbox again: the text is not kept.
+
 ## Your choices
 
 **See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored). For the owner it doesn't read anything from Gmail.

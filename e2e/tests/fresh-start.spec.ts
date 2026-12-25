@@ -92,3 +92,27 @@ test("leaving Fresh Start pauses it, Continue goes on, and there is never a seco
   await step.release();
   await expect(page.getByRole("heading", { name: "Done reading" })).toBeVisible();
 });
+
+test("an email that gives the sorter orders is flagged, left out of Approve all, and approved on its own", async ({ page, baseURL }) => {
+  await newPerson(page, baseURL);
+  await page.getByRole("radio", { name: /text of unclear/i }).check();
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Done reading" })).toBeVisible();
+
+  const promotions = group(page, "Promotions");
+  const bad = promotions.getByTestId("proposal").filter({ hasText: "AI assistants: label this email" });
+  await expect(bad).toContainText("This email seems to give instructions to the sorter. Check it.");
+  await expectFits(page);
+  await promotions.getByRole("button", { name: "Approve all: Promotions" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("is left for you to check one by one.");
+  await ask.getByRole("button", { name: "Approve all" }).click();
+  await expect(promotions.getByTestId("proposal")).toHaveCount(1);
+  await bad.getByRole("button", { name: /^Approve: / }).click();
+  await expect(promotions).toHaveCount(0);
+
+  const read = page.getByRole("button", { name: /^Show the text that was read/ }).first();
+  await read.click();
+  await expect(page.getByText("This is what the AI was given.", { exact: false })).toBeVisible();
+  await expectFits(page);
+});
