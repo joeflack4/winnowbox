@@ -37,12 +37,16 @@ const running = () =>
     .split("\n")
     .filter((line) => line.startsWith("Winnowbox.exe")).length;
 
-const launch = () =>
-  spawn(exe, [], {
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
-  }).unref();
+const launch = () => spawn(exe, [], { detached: true, stdio: "ignore" }).unref();
+
+// Opens WebView2's debugging port for this app, on the CI runner only. (The WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+// variable is ignored here: the runner's processes are elevated.)
+function allowDebugging() {
+  for (const hive of ["HKLM", "HKCU"]) {
+    const key = `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`;
+    execFileSync("reg", ["add", key, "/v", "Winnowbox.exe", "/t", "REG_SZ", "/d", "--remote-debugging-port=9222", "/f"]);
+  }
+}
 
 async function start() {
   launch();
@@ -81,6 +85,8 @@ const step = (name) => console.log(`ok: ${name}`);
 let page;
 
 try {
+  assert.ok(process.env.CI, "this changes the computer's WebView2 policy and uninstalls the app: CI only");
+  allowDebugging();
   execFileSync(installer, ["/S"]);
   await until("the installed app", () => existsSync(exe) && existsSync(shortcut));
   step("installs silently, with a Start menu entry");
