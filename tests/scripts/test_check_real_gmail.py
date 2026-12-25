@@ -76,6 +76,36 @@ def test_the_guard_refuses_every_write_outside_the_test_label_and_thread(mod: Mo
         guard.check("POST", "messages/send", {"raw": raw(TO, "X-N: 3\n")})
 
 
+def test_the_guard_reads_every_recipient_header(mod: ModuleType) -> None:
+    guard = mod.Guard(TO, "?winnowbox-check-0000aaaa")
+    for message in (
+        raw(TO, "To: stranger@example.com\n"),
+        raw(TO, f"To: {TO}\n"),
+        raw(TO, "Cc:\n"),
+        raw(TO, f"Cc: {TO}\nCc: stranger@example.com\n"),
+        raw(TO, "Bcc:\nBcc: stranger@example.com\n"),
+    ):
+        with pytest.raises(mod.Refused):
+            guard.check("POST", "messages/send", {"raw": message})
+
+
+async def test_an_accepted_message_is_never_sent_again(mod: ModuleType, server: GmailServer) -> None:
+    guard = mod.Guard(TO, "?winnowbox-check-0000aaaa")
+    gmail, http = maker(mod, server)("p", guard, mod.Stats())
+    messages = [f"From: demo.owner@example.com\nTo: {TO}\nSubject: {n}\n\nhello\n".encode() for n in range(4)]
+    try:
+        await gmail.send(messages[0], None)
+        with pytest.raises(mod.Refused):
+            await gmail.send(messages[0], None)
+        for message in messages[1:3]:
+            await gmail.send(message, None)
+        with pytest.raises(mod.Refused):
+            await gmail.send(messages[3], None)
+    finally:
+        await http.aclose()
+    assert len([s for s in server.seen if s.path == "messages/send"]) == 3
+
+
 def test_nothing_happens_without_permission_to_send_or_on_a_dry_run(
     mod: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -45,6 +45,7 @@ from app.runner.results import _find_label  # noqa: E402
 SECRET = "winnowbox-gmail"  # noqa: S105
 LABEL_PREFIX = "?winnowbox-check-"
 MAX_MESSAGES = 3
+MAX_LABEL_POSTS = 2  # check 1 creates the label; check 2 tries the same name again
 DEFAULT_LIMIT = int(Config.model_fields["inbox_max_threads"].default)
 NAMES = {
     1: 'Gmail accepts a label name that starts with "?"',
@@ -75,14 +76,19 @@ class Guard:
         self.thread_id: str | None = None  # the thread of the first message this run sends
         self.message_ids: set[str] = set()  # messages this run sent
         self._raws: set[str] = set()  # distinct messages let through (a retry of one is the same message)
+        self._accepted: set[str] = set()  # messages Gmail answered 2xx to: never sent again
+        self._label_posts = 0
 
     def check(self, method: str, path: str, body: Any) -> None:
         if method == "GET":
             return
         if method == "POST" and path == "labels":
-            if isinstance(body, dict) and body.get("name") == self.label_name:
-                return
-            raise Refused("creating a label other than the test label")
+            if not isinstance(body, dict) or body.get("name") != self.label_name:
+                raise Refused("creating a label other than the test label")
+            if self._label_posts >= MAX_LABEL_POSTS:
+                raise Refused(f"asking to create a label more than {MAX_LABEL_POSTS} times")
+            self._label_posts += 1
+            return
         parts = path.split("/")
         if method == "POST" and len(parts) == 3 and parts[0] == "threads" and parts[2] == "modify":
             self._check_modify(parts[1], body)
@@ -105,12 +111,19 @@ class Guard:
             raise Refused("sending into a thread this run did not create")
         raw = str(body.get("raw", ""))
         message = message_from_bytes(base64.urlsafe_b64decode(raw), policy=policy.default)
-        recipients = [a for name in ("To", "Cc", "Bcc") for _, a in getaddresses([str(message.get(name, ""))]) if a]
-        if [a.casefold() for a in recipients] != [self.to.casefold()]:
+        to = [str(value) for value in message.get_all("To", [])]
+        recipients = [a.casefold() for _, a in getaddresses(to)]
+        if len(to) != 1 or recipients != [self.to.casefold()] or message.get_all("Cc") or message.get_all("Bcc"):
             raise Refused("sending to anyone but the --to address")
-        if raw not in self._raws and len(self._raws) >= MAX_MESSAGES:
+        if raw in self._accepted:
+            raise Refused("sending a message Gmail already accepted")
+        if len(self._accepted) >= MAX_MESSAGES or (raw not in self._raws and len(self._raws) >= MAX_MESSAGES):
             raise Refused(f"sending more than {MAX_MESSAGES} messages")
         self._raws.add(raw)
+
+    def accepted(self, body: Any) -> None:
+        """Gmail took this send."""
+        self._accepted.add(str(body.get("raw", "")))
 
 
 class Stats:
@@ -139,6 +152,8 @@ def build_client(
             stats.list_pages += 1
 
     async def on_response(response: httpx.Response) -> None:
+        if response.request.url.path.endswith("/messages/send") and response.is_success:
+            guard.accepted(json.loads(response.request.content))
         if response.status_code in (403, 429):
             await response.aread()
             if response.status_code == 429 or "ratelimit" in response.text.lower():
@@ -201,6 +216,7 @@ class Run:
         self.run_id = run_id
         self.label_tried = False
         self.label: GmailLabel | None = None
+        self.second_label: GmailLabel | None = None  # only if Gmail accepted the same name twice
         self.send_tried = False
         self.first: GmailMessage | None = None
         self.other_threads: list[str] = []  # where Gmail put a reply or forward that left the test thread
@@ -249,7 +265,7 @@ class Run:
     async def check_2(self) -> list[str]:
         label = await self.ensure_label()
         try:
-            await self.gmail.create_label(self.guard.label_name)
+            self.second_label = await self.gmail.create_label(self.guard.label_name)
         except LabelExists:
             pass
         else:
@@ -377,6 +393,8 @@ async def run_checks(run: Run, selected: list[int]) -> int:
     if run.label_tried:
         note = "" if run.label else " (creating it failed; it may not exist)"
         print(f"Left behind, label: {run.guard.label_name}{note}")
+        if run.label and run.second_label:
+            print(f"Left behind, two labels with that name, ids: {run.label.id}, {run.second_label.id}")
     if run.first:
         print(f"Left behind, test thread: {run.first.thread_id}")
         if run.other_threads:
@@ -421,14 +439,15 @@ async def amain(
     stats = Stats()
     gmail, http = make(args.project, guard, stats)
     try:
-        profile = await gmail.profile()
-        if profile.address.casefold() != gmail.address.casefold():
+        try:
+            same = (await gmail.profile()).address.casefold() == gmail.address.casefold()
+        except Exception as exc:  # any odd first answer: safe words, no traceback
+            print(f"FAIL could not reach the mailbox: {describe(exc)}")
+            return 1
+        if not same:
             print("Error: the signed-in mailbox is not the one saved in the secret. Nothing was done.", file=sys.stderr)
             return 1
         return await run_checks(Run(gmail, guard, stats, args.limit, run_id), args.only)
-    except GmailError as exc:
-        print(f"FAIL could not reach the mailbox: {describe(exc)}")
-        return 1
     finally:
         await http.aclose()
 
