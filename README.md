@@ -93,7 +93,7 @@ Anyone can send you an email, including one that tries to give your AI orders. S
 - **No permanent deletes.** The app has no permission for that. Delete moves mail to Gmail's trash.
 - **Little is stored.** Subjects, senders, dates and labels are kept in your own database. The text of your emails isn't.
 
-This lowers the risk. It doesn't remove it, and skills you add yourself can do whatever those skills do. See [Privacy](docs/PRIVACY.md) and the [security design](docs/IMPLEMENTATION_GUIDE.md#11-security).
+This lowers the risk. It doesn't remove it, and skills you add yourself can do whatever those skills do. See the draft [privacy policy](docs/PRIVACY.md) and [terms](docs/TERMS.md), and the [security design](docs/IMPLEMENTATION_GUIDE.md#11-security).
 
 ## Where it stands
 

@@ -90,7 +90,7 @@ async def test_no_route_lets_a_new_person_see_or_change_the_owners_data(live: Wb
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             op = route.operation_id or ""
-            if op in ("logout", "changePassword"):
+            if op in ("logout", "changePassword", "deleteAccount"):
                 continue
             for owned in ("t01", "run_OWNER", owner_actions[0], owner_actions[-1], "Label_1"):
                 body = None if method in SAFE else BODIES[op]
@@ -117,7 +117,7 @@ async def test_a_new_person_gets_sample_mail_the_sample_runner_and_no_secrets(li
     assert session["mode"] == {"gmail": "demo", "runner": "demo"}
     assert session["user"] == {
         "email": "bea@example.com", "is_owner": False, "features": ["inbox"], "must_change_password": False,
-        "mailbox": "sample",
+        "mailbox": "sample", "has_password": True,
     }  # fmt: skip
     owner = (await live.get("/api/session")).json()
     assert owner["mode"] == {"gmail": "real", "runner": "routine"} and owner["user"]["mailbox"] == "gmail"

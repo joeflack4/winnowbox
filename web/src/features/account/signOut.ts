@@ -9,6 +9,11 @@ export async function signOut(client: QueryClient): Promise<void> {
   } catch {
     // Signing out locally is still right if the server is unreachable.
   }
+  forgetSession(client);
+}
+
+/** Forget everything this person's pages had loaded, once the server has ended the session. */
+export function forgetSession(client: QueryClient): void {
   setCsrfToken(null);
   resetDrafts();
   client.clear();

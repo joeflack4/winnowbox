@@ -36,6 +36,7 @@ def account_view(request: Request, config: Config, user: User) -> s.AccountUser:
         features=[f for f in s.FEATURES if f in user.features],
         must_change_password=user.must_change_password,
         mailbox=mailbox,
+        has_password=user.has_password,
     )
 
 
