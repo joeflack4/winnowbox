@@ -30,6 +30,7 @@ SAMPLE_ACTION = {
 #: A valid body for every state-changing session route (by operationId). A new route must be added here.
 BODIES: dict[str, Any] = {
     "logout": None,
+    "deleteAccount": {"password": "not this one"},
     "changePassword": {"current_password": "not this one", "new_password": "something new"},
     "startCheckout": {"plan": "plus"},
     "openPortal": None,
@@ -62,7 +63,7 @@ BODIES: dict[str, Any] = {
     "cancelFreshStart": None,
     "decideFreshStart": {"decision": "reject", "items": [{"proposal_id": "00000000-0000-4000-8000-000000000009"}]},
 }
-NO_KEY = {"logout", "changePassword"}
+NO_KEY = {"logout", "changePassword", "deleteAccount"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -189,7 +190,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 32
+    assert checked == 33
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

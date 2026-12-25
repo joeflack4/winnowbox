@@ -63,8 +63,10 @@ __all__ = [
     "change_password",
     "clear_session_cookie",
     "client_address",
+    "confirm_identity",
     "count_address_try",
     "device_cookie_name",
+    "email_key",
     "end_session",
     "forget_try",
     "hash_agent_token",
@@ -199,6 +201,7 @@ class User:
     is_owner: bool
     must_change_password: bool
     features: tuple[str, ...]
+    has_password: bool = True
 
 
 @dataclass(frozen=True)
@@ -209,12 +212,19 @@ class SessionData:
     user: User
 
 
-_USER_COLUMNS = "id, email, is_owner, must_change_password, features"
+_USER_COLUMNS = "id, email, is_owner, must_change_password, features, password_hash is not null as has_password"
 _EMAIL = re.compile(r"[^\s@<>\"(),:;\\\x00-\x1f\x7f]{1,64}@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 
 def _user(row: dict[str, Any]) -> User:
-    return User(row["id"], row["email"], row["is_owner"], row["must_change_password"], tuple(row["features"]))
+    return User(
+        row["id"],
+        row["email"],
+        row["is_owner"],
+        row["must_change_password"],
+        tuple(row["features"]),
+        row["has_password"],
+    )
 
 
 def normalize_email(email: str) -> str | None:
@@ -640,6 +650,11 @@ async def sign_up(
     return SignedIn(token, device)
 
 
+def email_key(config: Config, email: str) -> str:
+    """An email address as the limits store it: a keyed hash."""
+    return _keyed(config, "email", email)
+
+
 def address_key(config: Config, address: str) -> str:
     """The caller's address as the limits store it: a keyed hash, never the address."""
     return _keyed(config, "addr", address)
@@ -786,6 +801,47 @@ async def change_password(
         token = await _new_session(conn, user.id, now)
     session_cache(db).drop_user(user.id)
     return token
+
+
+async def confirm_identity(
+    db: Database, config: Config, user: User, *, address: str, password: str | None, email: str | None, now: datetime
+) -> str | None:
+    """Ask again who this is, before something that can't be undone. An account with a password needs it (tries are
+    limited as at sign-in). One made with Google has none, so its email address is typed instead.
+
+    Returns the password hash that was checked, or ``None``. Raises ``invalid_credentials`` (403),
+    ``validation_error`` (422) or ``rate_limited`` (429)."""
+    async with db.system() as conn:
+        cur = await conn.execute("select password_hash from users where id = %s", (user.id,))
+        row = await cur.fetchone()
+    if row is None:
+        raise ApiError(401, "unauthorized", "Sign in required")
+    if row["password_hash"] is None:
+        if normalize_email(email or "") != user.email:
+            raise ApiError(422, "validation_error", "Type your email address exactly as it is shown")
+        return None
+    wrong = ApiError(403, "invalid_credentials", "The password isn't right")
+    if not password:
+        raise wrong
+    try_id, account = await _count_login_try(
+        db,
+        addr=_keyed(config, "addr", address),
+        email_hash=email_key(config, user.email),
+        email=user.email,
+        device=None,
+        now=now,
+        known=True,
+    )
+    stored: str | None = account["password_hash"] if account else None
+    try:
+        right = stored is not None and await _gate.run(verify_password, password, stored)
+    except ApiError:  # busy: the password wasn't looked at, so it doesn't count
+        await forget_try(db, try_id)
+        raise
+    if not right:
+        raise wrong
+    await forget_try(db, try_id)
+    return stored
 
 
 async def set_features(db: Database, user: User, features: Sequence[str]) -> User:

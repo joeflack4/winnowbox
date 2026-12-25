@@ -1,29 +1,104 @@
-# Privacy
+# Privacy policy
 
-Winnowbox helps people sort their email. The copy at one address has an **owner**, whose Gmail is connected, and other people can make accounts when the owner allows it. New accounts work on a **sample mailbox of made-up emails**: connecting your own Gmail isn't possible yet.
+> **DRAFT. Not in force.** The owner has not approved this text, and no lawyer has checked it. It describes what the code does today. Text in [square brackets] is still to be decided.
 
-**Accounts.** We store your email address, a one-way hash of your password, and which features you chose. To stop password guessing we keep keyed hashes of the addresses that wrong sign-ins come from, for up to a day, and a cookie marks browsers that signed in, for 90 days. We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: nobody can see another account's emails, labels or settings.
+Winnowbox helps people sort their email. This page is about a hosted copy of it: one that somebody, the **owner**, runs on the internet, and that other people can make accounts on when the owner allows it. The owner's own Gmail is connected. Other accounts work on a **sample mailbox of made-up emails**: connecting your own Gmail isn't possible yet.
 
-**What it uses from Google (the owner's account only).** With the owner's permission, it reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently.
+## What is kept, and for how long
 
-**What it stores.** Subjects, sender names, dates and labels, so that the page loads quickly, plus the owner's settings and a history of actions. These are in a private database. The text of emails is read from Gmail when it's needed and isn't stored in the database.
+"Until you delete your account" also covers an account the owner removes.
 
-**What it shares.** Nothing is sold, used for advertising, or used to train AI models by this app. If the owner connects Claude and presses a button that uses it, the emails chosen are sent to the owner's own Claude account (Anthropic) to do that task. The app runs on Google Cloud, and its database is hosted by Neon.
+**Your account**
 
-**Fresh Start: what goes to an AI model.** Only when a person starts a Fresh Start run, and only for the emails in that run, Winnowbox sends these to [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model:
+| What | How long |
+| --- | --- |
+| Email address, the features you chose, when you made the account | Until you delete your account |
+| A one-way hash of your password (never the password itself) | Until you delete your account |
+| If you use "Sign in with Google": your email address and Google's own number for you. Not your name, picture or password | Until you delete your account |
+| Sign-ins: a hash of the sign-in cookie | 14 days, or until you sign out or change your password |
+| Browsers you signed in from: a hash of a cookie, and when | 90 days after the last sign-in there |
+
+We don't send email, so your address isn't confirmed.
+
+**What you do in the app**
+
+| What | How long |
+| --- | --- |
+| Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
+| Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
+| History of actions and runs: which emails, their subjects, and the result | 90 days after a run finishes |
+| Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when nine newer runs exist |
+| How many emails AI has read for your account (a number) | Until you delete your account |
+| A record of each change you made, so that a double click doesn't do it twice | About 48 hours |
+| If paid plans are on: the payment provider's number for you, your plan, its state and dates. Never card details | Until you delete your account |
+
+**For the owner's own Gmail**, the database also holds the subject, sender name, date and labels of inbox emails, and label names, so that the page loads quickly. The text of emails is read from Gmail when it's needed and isn't stored.
+
+**To stop abuse**
+
+| What | How long |
+| --- | --- |
+| Wrong sign-ins: keyed hashes of the email address tried and of the internet address it came from | About a day at most |
+| Sign-ups and sign-ins with Google: a keyed hash of the internet address | About a day at most |
+| A count of how much AI reading everyone did each day. It names nobody | Kept |
+| If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
+
+Old records are cleared when the app starts, or when the same kind of thing next happens, so some can stay a little longer than shown.
+
+Accounts that are never used are not removed today. [Whether to remove them, and after how long.]
+
+**Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days.
+
+**Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
+
+**In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away. There are no advertising or tracking cookies and no analytics.
+
+## Who receives what
+
+Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
+
+| Company | What it gets | When |
+| --- | --- | --- |
+| Google Cloud (hosting) | Everything you send to the app passes through it, and it keeps the request logs above and the app's error log | Always |
+| Neon (database) | Stores everything in the tables above | Always |
+| Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
+| Google (Gmail) | The changes the owner makes to the owner's own mailbox | The owner's account only |
+| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |
+| Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
+| Stripe (payments) | Your email address and an account number of ours. You type card details on Stripe's own page | Only if paid plans are on and you choose one |
+
+Each of these companies has its own privacy rules.
+
+### Fresh Start: what goes to an AI model
+
+Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model:
 
 - the sender and subject of each email;
-- if the person chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
-- the names of the person's labels, and what they wrote about those labels on the Classification page.
+- if you chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
+- the names of your labels, and what you wrote about those labels on the Classification page.
 
-Not sent: the person's name, address or account, or anything that links the emails to them other than what the emails say. Winnowbox pays for this with its own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
+Not sent: your name, address or account, or anything that links the emails to you other than what the emails say. Winnowbox pays for this with its own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
 
-Winnowbox keeps the sender, subject, date and suggested label of the emails in a run, so that the person can review them. They are deleted 90 days after the run ends, or sooner when nine newer runs exist, or with the account. The text of emails is never kept or written to logs.
+When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
 
-**The sample mailbox.** People who haven't connected Gmail work on made-up emails. The labels and changes they make there are kept. The text of replies they write there is not.
+## Your choices
 
-**Removing access.** The owner can end the app's access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections), and can delete the stored data by deleting the database.
+**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored). For the owner it doesn't read anything from Gmail.
+
+**Delete your account.** Settings, "Delete my account". This removes the account and its data from the database at once and signs you out. It can't be undone. It does not remove:
+
+- the logs and database history described above, until they age out;
+- the records under "To stop abuse", until their time is up;
+- the records a payment provider keeps if you ever paid.
+
+If you have a paid plan, end it first. The owner's account can't be deleted this way.
+
+**The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can end this access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections).
 
 Winnowbox's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements.
 
-Questions: open an issue at [github.com/joeflack4/winnowbox](https://github.com/joeflack4/winnowbox/issues).
+## Questions
+
+[A private way to reach whoever runs this copy.] For questions about the software itself, open an issue at [github.com/joeflack4/winnowbox](https://github.com/joeflack4/winnowbox/issues). Issues are public, so don't put personal details in them.
+
+See also the draft [terms of use](TERMS.md).

@@ -1,16 +1,24 @@
-"""Routes: sign-up, the public settings, and one's own account."""
+"""Routes: sign-up, the public settings, and one's own account (changing, exporting and deleting it)."""
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, Request, Response
+from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
+from app.billing.service import Billing
 from app.core import clock
+from app.core.account_data import delete_account, export_account
 from app.core.auth import (
     SessionData,
     change_password,
+    clear_session_cookie,
     client_address,
+    confirm_identity,
+    device_cookie_name,
     make_session_cookie,
     make_sign_in_cookies,
     require_session,
@@ -19,8 +27,10 @@ from app.core.auth import (
 )
 from app.core.config import Config
 from app.core.csrf import require_origin
+from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 
+logger = logging.getLogger("winnowbox.account")
 router = session_router()
 
 
@@ -92,3 +102,48 @@ async def patch_account(
         return stored(account_view(request, config, user))
 
     return await idempotent(request, conn, key, handler)
+
+
+@router.get("/account/export", operation_id="exportAccount", tags=["session"], response_model=s.AccountExport)
+async def get_export(request: Request, session: SessionData = Depends(require_session)) -> Response:  # noqa: B008
+    """A copy of everything stored for this account, as a file. No secrets, and nothing read from Gmail."""
+    tables = await export_account(request.app.state.pool, session.user.id)
+    body = s.AccountExport(exported_at=clock.now(), has_password=session.user.has_password, tables=tables)
+    headers = {"Content-Disposition": 'attachment; filename="winnowbox-data.json"', "Cache-Control": "no-store"}
+    return JSONResponse(body.model_dump(mode="json"), headers=headers)
+
+
+@router.post("/account/delete", operation_id="deleteAccount", tags=["session"], status_code=204,
+             response_class=Response)  # fmt: skip
+async def post_delete(
+    request: Request,
+    body: s.AccountDelete,
+    session: SessionData = Depends(require_session),  # noqa: B008
+) -> Response:
+    """Delete this account and everything of it, for good, after asking again who this is. Never the owner's. No
+    idempotency key: after it there is no session to repeat it with."""
+    config: Config = request.app.state.config
+    db = request.app.state.pool
+    user = session.user
+    if user.is_owner:
+        raise ApiError(403, "account_protected", "The owner's account can't be deleted")
+    checked = await confirm_identity(
+        db,
+        config,
+        user,
+        address=client_address(request),
+        password=body.password,
+        email=body.confirm_email,
+        now=clock.now(),
+    )
+    billing: Billing = request.app.state.billing
+    async with billing.closing(user):
+        await delete_account(db, config, user.id, checked_hash=checked)
+    request.app.state.samples.drop(user.id)
+    logger.info("an account was deleted")  # never whose
+    response = Response(status_code=204)
+    clear_session_cookie(response, config)
+    response.delete_cookie(
+        device_cookie_name(config), path="/", secure=config.secure_cookies, httponly=True, samesite="strict"
+    )
+    return response

@@ -41,5 +41,8 @@ class SampleMailboxes:
         self._items.move_to_end(user_id)
         return client
 
+    def drop(self, user_id: UUID) -> None:
+        self._items.pop(user_id, None)
+
     def clear(self) -> None:
         self._items.clear()

@@ -215,6 +215,16 @@ Once the app has a password for you, the one in `winnowbox-core` is no longer us
 
 **Other people** can make accounts when `SIGNUPS_OPEN` is `1` (a repository variable; anything else means closed). They get a sample mailbox of made-up emails, and never your Gmail, Claude or settings.
 
+### Accounts nobody used
+
+People can delete their own account in Settings. Removing accounts that were never used is **switched off**: nothing runs it by itself. This lists what it would remove, and changes nothing:
+
+```bash
+.venv/bin/python scripts/remove_unused_accounts.py --months 6
+```
+
+To remove them, run it again with `--delete`. This can't be undone, so take a database backup first. To have it happen regularly you would have to set up a schedule yourself; there is none. Before you do, say in the privacy policy (`docs/PRIVACY.md`) how long unused accounts are kept.
+
 ### Sign in with Google (optional)
 
 Off until you do all of this. Nothing in the app changes before the last step. It lets people choose **Continue with Google** on the sign-in page instead of a password. It only learns who they are: it asks Google for `openid`, `email` and `profile`, never for mail. Use a client of its own, not the Gmail one from step 8.

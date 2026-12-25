@@ -1,0 +1,156 @@
+# ruff: noqa: S608  (the queries are put together from constants of this module only)
+"""Everything kept about one account: giving a person a copy of it, deleting it, and finding accounts nobody used.
+
+**A new table with a ``user_id``, or a new column in one of these tables,** must be added to ``EXPORTED`` or to
+``LEFT_OUT``, and its foreign key must be ``on delete cascade``. ``tests/api/test_account_data.py`` fails otherwise.
+
+``remove_unused_accounts`` is switched off: nothing in the app calls it. Only ``scripts/remove_unused_accounts.py``
+does, when somebody runs it (docs/SETUP.md, "Accounts nobody used").
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from app.core.auth import email_key, session_cache
+from app.core.config import Config
+from app.core.db import OWNER_ID, Database
+from app.core.errors import ApiError
+
+__all__ = [
+    "EXPORTED",
+    "LEFT_OUT",
+    "UNUSED_MONTHS_LEAST",
+    "delete_account",
+    "export_account",
+    "remove_unused_accounts",
+]
+
+#: The columns a person gets a copy of, for every table that holds something of theirs. ``users`` is the account.
+EXPORTED: dict[str, tuple[str, ...]] = {
+    "users": ("id", "email", "is_owner", "must_change_password", "features", "created_at", "google_sub",
+              "google_link_email", "google_link_until"),
+    "sessions": ("created_at", "expires_at"),
+    "known_devices": ("seen_at",),
+    "settings": ("key", "value", "updated_at"),
+    "actions": ("id", "seed_key", "label", "icon", "kind", "handler", "skill", "extra_prompt", "input_mode",
+                "visibility", "runner", "locked", "draft", "position", "created_at", "updated_at", "deleted_at"),
+    "skills": ("name", "description", "source", "seen_at"),
+    "pipeline_steps": ("position", "key", "label", "skill"),
+    "classification_rules": ("id", "version", "skill_synced_version", "general", "categories", "archive_done",
+                             "allow_new_labels", "updated_at"),
+    "runs": ("id", "action_id", "kind", "status", "thread_ids", "thread_subjects", "args", "session_url", "result",
+             "error_code", "fired_at", "created_at", "updated_at", "finished_at"),
+    "run_threads": ("run_id", "thread_id", "action_id", "active"),
+    "idempotency_keys": ("key", "route", "status", "response_code", "response", "created_at"),
+    "sync_state": ("id", "history_id", "full_synced_at", "synced_at", "complete", "phase", "total", "done",
+                   "pending_thread_ids", "target_history_id", "started_at", "lease_until"),
+    "labels_cache": ("id", "name", "type"),
+    "threads_cache": ("id", "subject", "sender", "last_date", "last_message_id", "last_from_owner", "label_ids",
+                      "history_id", "marker", "counterpart", "sender_kind"),
+    "fresh_start_runs": ("id", "scope", "depth", "requested", "phase", "pause_reason", "labels", "input_tokens",
+                         "output_tokens", "created_at", "finished_at"),
+    "fresh_start_batches": ("id", "run_id", "emails", "units", "day", "state"),
+    "fresh_start_emails": ("id", "run_id", "position", "thread_id", "message_id", "sender", "sender_key", "subject",
+                           "sent_at", "status", "label", "confidence", "pass1_done", "pass2_needed", "pass2_done",
+                           "batch_id", "claimed_at"),
+    "fresh_start_usage": ("emails",),
+    "sample_mailboxes": ("state", "updated_at"),
+    "payment_customers": ("mode", "customer_id", "created_at"),
+    "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
+}  # fmt: skip
+
+#: Never given out: secrets, their hashes, and handles that only the server uses. ``user_id`` is in every table.
+LEFT_OUT: dict[str, tuple[str, ...]] = {
+    "users": ("password_hash",),
+    "sessions": ("token_hash",),
+    "known_devices": ("device_hash",),
+    "runs": ("nonce_hash",),
+    "idempotency_keys": ("request_hash",),
+    "sync_state": ("mailbox_hash",),
+    "fresh_start_runs": ("lease_token", "lease_until"),
+    "payment_customers": ("open_checkout_id",),
+}
+
+#: Tables the role of a request can't read. They are read by a system connection, always for one person's id.
+_SYSTEM_TABLES = ("users", "sessions", "known_devices")
+
+
+async def export_account(db: Database, user_id: UUID) -> dict[str, list[dict[str, Any]]]:
+    """Every stored row of one account, by table. Only the database: nothing is read from Gmail."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    async with db.system() as conn:
+        for table in _SYSTEM_TABLES:
+            key = "id" if table == "users" else "user_id"
+            cur = await conn.execute(f"select {', '.join(EXPORTED[table])} from {table} where {key} = %s", (user_id,))
+            out[table] = list(await cur.fetchall())
+    async with db.connection(user_id) as conn:  # row-level security, and the where as well
+        for table, columns in EXPORTED.items():
+            if table not in _SYSTEM_TABLES:
+                cur = await conn.execute(f"select {', '.join(columns)} from {table} where user_id = %s", (user_id,))
+                out[table] = list(await cur.fetchall())
+    return out
+
+
+async def delete_account(db: Database, config: Config, user_id: UUID, *, checked_hash: str | None) -> None:
+    """Delete an account and, by the database's cascades, every row that belongs to it, sessions included.
+
+    Never the owner's: refused here and again in the statement. ``checked_hash`` is what ``confirm_identity``
+    checked, so an account whose password has changed meanwhile stays."""
+    if user_id == OWNER_ID:
+        raise ApiError(403, "account_protected", "The owner's account can't be deleted")
+    async with db.system() as conn:
+        cur = await conn.execute(
+            "delete from users where id = %s and not is_owner and password_hash is not distinct from %s "
+            "returning email",
+            (user_id, checked_hash),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            raise ApiError(403, "invalid_credentials", "The account changed meanwhile. Try again.")
+        # Not tied to the account by a key: the wrong sign-ins counted for its address.
+        await conn.execute("delete from login_failures where email_hash = %s", (email_key(config, row["email"]),))
+    session_cache(db).drop_user(user_id)
+
+
+# ---------------------------------------------------------------- accounts nobody used (switched off)
+
+#: Fewer would be unsafe: a sign-in is remembered for 90 days, so a shorter wait could miss that somebody came.
+UNUSED_MONTHS_LEAST = 3
+
+#: No sign-in since ``before`` and no trace of anything done. When in doubt an account is kept.
+_UNUSED = """
+  not u.is_owner and u.id <> %(owner)s and u.created_at < %(before)s
+  and not exists (select 1 from sessions x where x.user_id = u.id and x.expires_at > %(now)s)
+  and not exists (select 1 from known_devices x where x.user_id = u.id and x.seen_at >= %(before)s)
+  and not exists (select 1 from runs x where x.user_id = u.id)
+  and not exists (select 1 from fresh_start_runs x where x.user_id = u.id)
+  and not exists (select 1 from fresh_start_usage x where x.user_id = u.id and x.emails > 0)
+  and not exists (select 1 from sample_mailboxes x where x.user_id = u.id)
+  and not exists (select 1 from payment_customers x where x.user_id = u.id)
+  and not exists (select 1 from idempotency_keys x where x.user_id = u.id)
+  and not exists (select 1 from actions x where x.user_id = u.id
+                  and (x.seed_key is null or x.deleted_at is not null or x.updated_at > x.created_at))
+  and not exists (select 1 from classification_rules x where x.user_id = u.id and x.version > 1)
+  and not exists (select 1 from settings x where x.user_id = u.id and x.updated_at > u.created_at + interval '1 day')
+"""
+
+
+async def remove_unused_accounts(
+    db: Database, *, now: datetime, months: int, delete: bool = False
+) -> list[dict[str, Any]]:
+    """The accounts nobody used for ``months``, oldest first. Only with ``delete`` are they removed."""
+    if months < UNUSED_MONTHS_LEAST:
+        raise ValueError(f"months must be at least {UNUSED_MONTHS_LEAST}")
+    args = {"owner": OWNER_ID, "now": now, "before": now - timedelta(days=30 * months)}
+    async with db.system() as conn:
+        if delete:
+            sql = f"delete from users u where {_UNUSED} returning u.id, u.email, u.created_at"
+        else:
+            await conn.execute("set transaction read only")
+            sql = f"select u.id, u.email, u.created_at from users u where {_UNUSED}"
+        cur = await conn.execute(sql, args)
+        rows = list(await cur.fetchall())
+    return sorted(rows, key=lambda r: (r["created_at"], r["id"]))

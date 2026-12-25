@@ -90,7 +90,7 @@ async def test_no_route_lets_a_new_person_see_or_change_the_owners_data(live: Wb
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             op = route.operation_id or ""
-            if op in ("logout", "changePassword"):
+            if op in ("logout", "changePassword", "deleteAccount"):
                 continue
             for owned in ("t01", "run_OWNER", owner_actions[0], owner_actions[-1], "Label_1"):
                 body = None if method in SAFE else BODIES[op]

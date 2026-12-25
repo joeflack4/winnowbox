@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import { AuthFrame } from "./AuthFrame";
 import { GoogleLink } from "./GoogleLink";
 import { PasswordField } from "./PasswordField";
-import { accountError, FEATURE_CHOICES, PASSWORD_MIN, PRIVACY_URL } from "./words";
+import { accountError, FEATURE_CHOICES, PASSWORD_MIN, PRIVACY_URL, TERMS_URL } from "./words";
 
 const link = "font-medium text-accent underline underline-offset-2 hover:text-accent-strong";
 
@@ -97,9 +97,13 @@ export function SignupPage() {
         <p className="text-xs text-muted">
           New accounts work on a sample mailbox of made-up emails, because connecting Gmail isn&rsquo;t possible yet. Read the{" "}
           <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={link}>
-            privacy notes
+            privacy policy
+          </a>{" "}
+          and{" "}
+          <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={link}>
+            terms
           </a>
-          .
+          , which are still drafts.
         </p>
 
         {error ? (
