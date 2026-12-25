@@ -301,6 +301,7 @@ async def run_action(
             rules=None,
             config=config,
             now=clock.now(),
+            gmail=gmail,
         )
     return await _answer(request, conn, config, list({r.id: r for r in runs}.values()))
 
@@ -398,6 +399,7 @@ async def _classify(
         config=config,
         now=clock.now(),
         label_names=label_names,
+        gmail=gmail,
     )
     merged = list({r.id: r for r in [*existing, *runs]}.values())
     return await _answer(request, conn, config, merged, archived, changes, (), remaining)

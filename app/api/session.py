@@ -22,6 +22,7 @@ from app.core.auth import (
 )
 from app.core.config import Config
 from app.core.csrf import require_origin
+from app.gmail.headerstore import store_for
 
 router = session_router()
 
@@ -89,10 +90,8 @@ async def get_status(request: Request, conn: Conn, config: Cfg) -> Response:
     if state == "demo":
         synced_at, complete = clock.now(), True
     elif state in ("connected", "disconnected"):
-        cur = await conn.execute("select synced_at, complete from sync_state where id")
-        row = await cur.fetchone()
-        if row is not None:
-            synced_at, complete = row["synced_at"], bool(row["complete"])
+        saved = await (await store_for(conn)).state()
+        synced_at, complete = saved["synced_at"], bool(saved["complete"])
     status = s.Status(
         gmail=s.GmailStatus(state=state),
         runner=s.RunnerStatusBody(state=runner.state, delivery=runner.delivery),

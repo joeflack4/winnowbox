@@ -31,7 +31,16 @@ from psycopg import AsyncConnection
 from app.domain.models import ThreadHeader
 from app.gmail.base import GmailLabel
 
-__all__ = ["DbStore", "HeaderStore", "MemoryStore", "StoreBusy", "choose_store", "forget_memory", "store_for"]
+__all__ = [
+    "DbStore",
+    "HeaderStore",
+    "MemoryStore",
+    "StoreBusy",
+    "choose_store",
+    "clear_database",
+    "forget_memory",
+    "store_for",
+]
 
 Conn = AsyncConnection[Any]
 
@@ -343,6 +352,13 @@ async def store_for(conn: Conn) -> HeaderStore:
     return DbStore(conn) if await keeps_on_server(conn) else _memory_of(conn)
 
 
+async def clear_database(conn: Conn) -> None:
+    """Remove a copy that should not be there: written by an older release during a deploy, or by a sync that hung
+    while the setting was turned off. Every sync into memory calls this. Doesn't commit."""
+    await conn.execute("delete from threads_cache")
+    await conn.execute("delete from labels_cache")
+
+
 async def choose_store(conn: Conn, *, on_server: bool, now: datetime) -> None:
     """Save the choice and move what is loaded to the other store. Going to memory leaves nothing in the database.
     Raises ``StoreBusy`` during a sync. Doesn't commit."""
@@ -352,6 +368,8 @@ async def choose_store(conn: Conn, *, on_server: bool, now: datetime) -> None:
     cur = await conn.execute("select value from settings where key = %s for update", (SETTING,))
     row = await cur.fetchone()
     if row is not None and row["value"] is on_server:
+        if not on_server:
+            await clear_database(conn)
         return
     memory, database = _memory_of(conn), DbStore(conn)
     source: HeaderStore = memory if on_server else database

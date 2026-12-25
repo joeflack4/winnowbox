@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
+from app.core.db import OWNER_ID
+from app.core.migrate import MIGRATIONS_DIR, migrate
 from app.gmail.fixtures import THREAD_IDS
 from app.gmail.headerstore import MemoryStore, forget_memory
+from tests.api.runhelpers import run_action
 from tests.conftest import Wb, WbFactory
-from tests.pgfixtures import owner_connect
+from tests.pgfixtures import owner_connect, system_connect
 
 T = THREAD_IDS
 LUNCH = "Lunch on Thursday?"
@@ -92,3 +99,51 @@ async def test_opting_in_keeps_the_copy_and_opting_out_removes_it(real: Wb) -> N
     assert (await real.send("PATCH", "/api/settings", {"keep_mail_on_server": False})).status_code == 200
     assert LUNCH not in await whole_database(real.dsn)
     assert "t08" in (await real.inbox())["threads"]  # moved to memory, not lost
+
+
+async def test_a_copy_that_another_release_left_is_removed_by_the_next_sync(real: Wb) -> None:
+    await real.post("/api/sync", {"full": True})
+    async with await owner_connect(real.dsn) as conn:
+        await conn.execute(
+            "insert into threads_cache (id, subject, sender, last_date, last_message_id, last_from_owner, label_ids, "
+            "history_id) values ('t08', %s, 'x', now(), 'm', false, '{}', '1')",
+            (LUNCH,),
+        )
+    assert LUNCH in await whole_database(real.dsn)
+    assert (await real.post("/api/sync")).status_code == 200
+    assert LUNCH not in await whole_database(real.dsn)
+
+
+async def test_a_waiting_run_after_a_restart_has_its_labels_or_stays_queued(make_wb: WbFactory) -> None:
+    wb = await make_wb(gmail_mode="real", runner_mode="local", real_fake_gmail=True)
+    await wb.post("/api/sync", {"full": True})
+    r = await run_action(wb, "classify-emails", ["t08"], "uncategorized")
+    assert r.status_code == 202, r.text
+    forget_memory()
+    wb.app.state.gmail.fail_next("list_labels", "unavailable")
+    assert (await wb.agent("GET", "/api/agent/jobs/next")).status_code == 204  # not claimed, so not lost
+    job = (await wb.agent("GET", "/api/agent/jobs/next")).json()
+    assert "- finance\n" in job["rules"]["text"] and job["threads"][0]["subject"] == LUNCH
+    assert (await wb.get("/api/status")).json()["sync"]["synced_at"] is None
+
+
+async def test_the_migration_keeps_the_guards_against_doing_things_twice(fresh_db: str, tmp_path: Path) -> None:
+    before = tmp_path / "m"
+    before.mkdir()
+    for file in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if file.name < "0017":
+            shutil.copy(file, before)
+    async with await system_connect(fresh_db) as conn:
+        await migrate(conn, directory=before)
+        for n, route in enumerate(("send-guard", "POST /api/threads/t08/reply", "PATCH /api/settings")):
+            await conn.execute(
+                "insert into idempotency_keys (user_id, key, route, request_hash, status, response_code, response) "
+                "values (%s, %s, %s, 'h', 'done', 200, %s)",
+                (OWNER_ID, UUID(int=n), route, None if n == 0 else Jsonb({"subject": LUNCH})),
+            )
+        await conn.commit()
+        await migrate(conn)
+        cur = await conn.execute("select route, response_code, response::text as r from idempotency_keys order by key")
+        guard, reply, setting = await cur.fetchall()
+        assert (guard["response_code"], reply["response_code"], setting["response_code"]) == (200, 500, 200)
+        assert LUNCH not in reply["r"]
