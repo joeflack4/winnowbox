@@ -10,7 +10,8 @@ typed. Without a terminal it refuses, unless ``--yes-delete-N`` is given, N bein
 
 "Never used" means older than that, no sign-in in that time, and no trace of anything done: no runs, no changes to
 the sample mailbox, features, settings, actions, skills, pipeline steps or rules, and no payment record. The owner's account is never listed, nor one the owner switched off. The
-database address comes from DATABASE_URL or the Keychain item ``winnowbox-neon-url``.
+database address is the OWNER's: from DATABASE_OWNER_URL, DATABASE_URL or the Keychain item ``winnowbox-neon-url``.
+The app's separate logins (docs/runbooks/separate-db-logins.md) can't do this.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args([a for a in argv if not re.fullmatch(r"--yes-delete-\d+", a)])
     if args.months < UNUSED_MONTHS_LEAST:
         parser.error(f"--months must be at least {UNUSED_MONTHS_LEAST}")
-    dsn = os.environ.get("DATABASE_URL") or keychain_read(DATABASE_ITEM)
+    dsn = os.environ.get("DATABASE_OWNER_URL") or os.environ.get("DATABASE_URL") or keychain_read(DATABASE_ITEM)
     if not dsn:
         raise SystemExit(f"No database address: set DATABASE_URL or the Keychain item {DATABASE_ITEM}.")
     db, now = Database(dsn), datetime.now(UTC)

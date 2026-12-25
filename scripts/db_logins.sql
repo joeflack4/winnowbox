@@ -71,7 +71,7 @@ grant execute on function fresh_start_return_units(date, integer) to winnowbox_a
 
 -- ---------------------------------------------------------------- the auth login
 
--- No column of users that would make an owner or switch an account off can be written, and no account deleted.
+-- No column of users that would make an owner or switch an account off can be written, and nothing deleted directly.
 grant select on users to winnowbox_auth;
 grant insert (email, password_hash, features, created_at, google_sub, last_sign_in_at) on users to winnowbox_auth;
 grant update (email, password_hash, must_change_password, features, google_sub, google_link_email, google_link_until,
@@ -79,6 +79,19 @@ grant update (email, password_hash, must_change_password, features, google_sub, 
   on users to winnowbox_auth;
 grant select, insert, delete on sessions, login_failures, signup_attempts, google_sign_in_states to winnowbox_auth;
 grant select, insert, update, delete on known_devices to winnowbox_auth;
+
+-- Deleting one's own account (app/core/account_data.py: delete_account, which has the same conditions). The auth
+-- login may not delete from users itself. SECURITY DEFINER: one account a call, never the owner's, never one that
+-- is switched off, and only with its current password hash.
+create or replace function winnowbox_delete_account(p_id uuid, p_hash text)
+returns table (email text, created_at timestamptz)
+language sql security definer set search_path = pg_catalog, pg_temp as $$
+  delete from public.users u
+  where u.id = p_id and not u.is_owner and u.disabled_at is null and u.password_hash is not distinct from p_hash
+  returning u.email, u.created_at
+$$;
+revoke all on function winnowbox_delete_account(uuid, text) from public;
+grant execute on function winnowbox_delete_account(uuid, text) to winnowbox_auth;
 
 -- ---------------------------------------------------------------- the Accounts page and the alerts
 
@@ -89,6 +102,7 @@ grant update (disabled_at) on users to winnowbox_admin;
 grant select (user_id), delete on sessions to winnowbox_admin;
 grant insert on account_switches to winnowbox_admin;
 grant select, insert on owner_alerts to winnowbox_admin;
+grant select (addr_hash, attempted_at) on signup_attempts to winnowbox_admin;  -- accounts deleted since they were made
 grant select on fresh_start_usage, fresh_start_daily to winnowbox_admin;
 -- These three have row-level security (0007, 0010). winnowbox_app gets nothing new.
 drop policy if exists admin_only on account_switches;

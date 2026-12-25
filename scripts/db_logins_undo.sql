@@ -2,6 +2,7 @@
 -- (docs/runbooks/separate-db-logins.md), and before rolling back any migration:
 --   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/db_logins_undo.sql
 drop function if exists winnowbox_purge();
+drop function if exists winnowbox_delete_account(uuid, text);
 
 do $$
 declare t text;

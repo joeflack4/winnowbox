@@ -172,6 +172,10 @@ class Billing:
     async def closing(self, user: User) -> AsyncIterator[None]:
         """Held while an account is deleted: no checkout can start meanwhile, and nothing may be left that would go
         on charging. 409 ``plan_active`` while a plan renews."""
+        if self._db.split and self.mode == "off":  # no checkout can start, and the billing role may not be granted
+            await self._refuse_if_charging(user.id)
+            yield
+            return
         async with self._lease(f"checkout:{self.mode}:{user.id}"):
             await self._refuse_if_charging(user.id)
             yield
@@ -180,7 +184,7 @@ class Billing:
         running = ApiError(
             409, "plan_active", "You have a paid plan. End it on the Plans page first, then delete your account."
         )
-        async with self._db.system() as conn:  # real money taken in a mode we can't ask Stripe about now
+        async with self._db.connection(user_id) as conn:  # real money taken in a mode we can't ask Stripe about now
             cur = await conn.execute(
                 "select 1 from subscriptions s join payment_customers c using (user_id, customer_id) "
                 "where s.user_id = %s and c.mode = 'live' and c.mode <> %s and s.status = any(%s) "

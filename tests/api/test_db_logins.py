@@ -97,6 +97,7 @@ async def test_the_auth_login_reaches_the_sign_in_tables_only(make_wb: WbFactory
             "set role winnowbox_app",
             "create table mine (x int)",
             "select winnowbox_purge()",
+            "delete from users where not is_owner",
         ):
             await refused(conn, statement)
     async with wb.app.state.pool.admin() as conn:  # accounts and alerts: no hashes, no mail, no owner
@@ -113,6 +114,21 @@ async def test_the_auth_login_reaches_the_sign_in_tables_only(make_wb: WbFactory
     async with wb.app.state.pool.billing() as conn:  # payment records, and still no mail
         assert await count(conn, "select count(*) as n from payment_customers") == 0
         await refused(conn, "select * from threads_cache")
+
+
+async def test_deleting_an_account_needs_no_delete_right_and_no_billing_role(make_wb: WbFactory) -> None:
+    wb = await make_wb(logins="split", env={"SIGNUPS_OPEN": "1"})
+    add_db_logins(wb.dsn, billing=False)  # payments are off, so the auth login has no billing role
+    bea = await sign_up(wb)
+    async with wb.app.state.pool.auth() as conn:  # the function refuses the owner, whatever it is given
+        cur = await conn.execute(
+            "select * from winnowbox_delete_account(%s, (select password_hash from users where is_owner))", (OWNER_ID,)
+        )
+        assert await cur.fetchall() == []
+    r = await bea.post("/api/account/delete", {"password": "bea's own password"})
+    assert r.status_code == 204, r.text
+    async with await system_connect(wb.dsn) as conn:
+        assert await count(conn, "select count(*) as n from users") == 1
 
 
 async def test_start_up_with_separate_logins(make_wb: WbFactory) -> None:

@@ -204,7 +204,7 @@ async def test_any_change_even_on_the_first_day_counts_as_use(
     await sign_up(owner, "idle@example.com")
     assert (await bea.send(*change)).status_code == 200
     await query(owner, "delete from idempotency_keys")
-    listed = await remove_unused_accounts(owner.app.state.pool, now=clock.now() + timedelta(days=400), months=6)
+    listed = await remove_unused_accounts(Database(owner.dsn), now=clock.now() + timedelta(days=400), months=6)
     assert [r["email"] for r in listed] == ["idle@example.com"]
 
 
@@ -248,7 +248,7 @@ async def test_a_switched_off_account_can_neither_export_nor_delete(
     with pytest.raises(ApiError):
         await delete_account(owner.app.state.pool, owner.app.state.config, bea_id, checked_hash=stored, now=clock.now())
     later = clock.now() + timedelta(days=400)
-    assert await remove_unused_accounts(owner.app.state.pool, now=later, months=6) == []
+    assert await remove_unused_accounts(Database(owner.dsn), now=later, months=6) == []
 
     assert (await owner.send("PATCH", path, {"enabled": True})).status_code == 200
     assert len(await query(owner, "select 1 from account_switches where account_id = %s", bea_id)) == 2
@@ -354,7 +354,7 @@ async def test_unused_accounts_are_only_listed_unless_asked_and_used_ones_stay(m
     await sign_up(owner, "idle@example.com")
     busy = await sign_up(owner, "busy@example.com", ["inbox"])
     assert (await busy.post("/api/threads/archive", {"thread_ids": ["s001"]})).status_code == 200
-    db: Database = owner.app.state.pool
+    db = Database(owner.dsn)  # the owner, as the script connects
     now = clock.now() + timedelta(days=400)
     await query(owner, "delete from idempotency_keys")  # gone after two days
 

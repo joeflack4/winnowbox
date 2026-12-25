@@ -6,7 +6,7 @@ By default Winnowbox connects to its database with one login, the owner's, and s
 |---|---|---|
 | `winnowbox_request` | the running app, for requests | Nothing by itself. It can switch to `winnowbox_app`, where row-level security applies. |
 | `winnowbox_auth` | the running app, for sign-in, sign-up and one's account | The sign-in tables. It can switch to `winnowbox_admin` (the Accounts page and alerts) and, with payments on, to the payment tables. |
-| the owner | the deploy step, and you | Migrations. The running app no longer has its address. |
+| the owner | the deploy step, and you | Migrations and scripts run by hand (such as `remove_unused_accounts.py`). The running app no longer has its address. |
 
 Nothing changes until you do these steps. Plan for 20 minutes. Run the commands on your own computer, from a copy of the repository that matches what is deployed. You need `psql` 15 or later, `gcloud` signed in, `gh` signed in and the project's `.venv`.
 

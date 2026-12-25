@@ -872,7 +872,7 @@ async def confirm_identity(
 
     Returns the password hash that was checked, or ``None``. Raises ``invalid_credentials`` (403),
     ``validation_error`` (422) or ``rate_limited`` (429)."""
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute("select password_hash from users where id = %s and disabled_at is null", (user.id,))
         row = await cur.fetchone()
     if row is None:

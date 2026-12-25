@@ -103,6 +103,10 @@ async def verify_logins(db: Database, *, billing: bool) -> None:
         )
         if await cur.fetchone() is None:
             raise IsolationError("the auth login lacks the admin role: run scripts/db_logins.sql again")
+        cur = await conn.execute("select to_regprocedure('winnowbox_delete_account(uuid,text)') is null as missing")
+        row = await cur.fetchone()
+        if row is None or row["missing"]:
+            raise IsolationError("account deletion isn't set up: run scripts/db_logins.sql again")
         if billing:
             cur = await conn.execute(
                 "select 1 from pg_roles where rolname = %s and pg_has_role(oid, 'member')", (BILLING_ROLE,)
