@@ -93,6 +93,15 @@ def test_the_google_sign_in_secret_is_named_only_when_it_is_used(fakes: Fakes) -
     assert deploy(fakes, GOOGLE_SIGN_IN="yes").returncode == 2
 
 
+def test_the_turnstile_secret_is_named_only_when_it_is_used(fakes: Fakes) -> None:
+    assert deploy(fakes, TURNSTILE="1", SIGNUP_ALERT_PER_HOUR="25").returncode == 0
+    args = deploy_args(fakes)
+    assert "WINNOWBOX_TURNSTILE=winnowbox-turnstile:latest" in value_of(args, "--set-secrets").split(",")
+    assert "SIGNUP_ALERT_PER_HOUR=25" in value_of(args, "--set-env-vars").split(",")
+    for bad in ({"TURNSTILE": "yes"}, {"SIGNUP_ALERT_PER_HOUR": "1,TEST_HOOKS=1"}):
+        assert deploy(fakes, **bad).returncode == 2
+
+
 def test_defaults_are_demo_and_blank_variables_count_as_unset(fakes: Fakes) -> None:
     assert deploy(fakes, GMAIL_MODE="", RUNNER_MODE="", RUNNER_DELIVERY="").returncode == 0
     env = dict(item.split("=", 1) for item in value_of(deploy_args(fakes), "--set-env-vars").split(","))
@@ -321,6 +330,8 @@ def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> Non
         "LLM_MODE",
         "LLM_MODEL",
         "GOOGLE_SIGN_IN",
+        "TURNSTILE",
+        "SIGNUP_ALERT_PER_HOUR",
     }
 
 

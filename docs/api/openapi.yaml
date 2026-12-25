@@ -34,6 +34,7 @@ tags:
   - {name: fresh start}
   - {name: agent}
   - {name: billing}
+  - {name: owner}
   - {name: test hooks}
 
 paths:
@@ -144,7 +145,10 @@ paths:
       tags: [session]
       operationId: signup
       summary: Make an account and sign in.
-      description: Origin check only. 403 `signups_closed`, 409 `email_taken`. At most 5 tries an hour per address and 100 a day overall.
+      description: |
+        Origin check only. 403 `signups_closed` or `bot_check_failed`, 409 `email_taken`. At most 5 tries an hour per
+        address and 100 a day overall. When `turnstile_site_key` in `GET /api/public-config` is set, `turnstile_token`
+        must be a token from that Cloudflare Turnstile widget; otherwise it is ignored.
       security: []
       requestBody:
         required: true
@@ -160,6 +164,47 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/owner/accounts:
+    get:
+      tags: [owner]
+      operationId: listAccounts
+      summary: The accounts and their use. The owner only; everyone else, signed in or not, gets 404.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The owner first, then the newest (at most 1000), and how many there are.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerAccounts'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/owner/accounts/{id}:
+    patch:
+      tags: [owner]
+      operationId: switchAccount
+      summary: Switch an account off or on. The owner only; everyone else gets 404.
+      description: Off ends the account's sessions and blocks sign-in. Nothing is deleted. 422 for the owner's own account.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerAccountPatch'}
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerAccount'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
 
   /api/account:
     patch:
@@ -1508,6 +1553,8 @@ components:
         - invalid_credentials
         - password_change_required
         - signups_closed
+        - account_disabled
+        - bot_check_failed
         - email_taken
         - payments_closed
         - payments_unavailable
@@ -1570,6 +1617,7 @@ components:
         email: {type: string, minLength: 3, maxLength: 254}
         password: {type: string, minLength: 10, maxLength: 200}
         features: {type: array, minItems: 1, maxItems: 2, items: {$ref: '#/components/schemas/Feature'}}
+        turnstile_token: {type: string, maxLength: 2048, nullable: true}
     PasswordChange:
       type: object
       required: [current_password, new_password]
@@ -1594,10 +1642,36 @@ components:
         mailbox: {$ref: '#/components/schemas/Mailbox'}
     PublicConfig:
       type: object
-      required: [signups_open, google_sign_in]
+      required: [signups_open, google_sign_in, turnstile_site_key]
       properties:
         signups_open: {type: boolean}
         google_sign_in: {type: boolean}
+        turnstile_site_key: {type: string, nullable: true}
+    OwnerAccount:
+      type: object
+      required: [id, email, is_owner, features, created_at, last_sign_in_at, fresh_start_used, fresh_start_limit, enabled]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        is_owner: {type: boolean}
+        features: {type: array, items: {$ref: '#/components/schemas/Feature'}}
+        created_at: {type: string, format: date-time}
+        last_sign_in_at: {type: string, format: date-time, nullable: true}
+        fresh_start_used: {type: integer}
+        fresh_start_limit: {type: integer}
+        enabled: {type: boolean}
+    OwnerAccounts:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OwnerAccount'}}
+        total: {type: integer}
+    OwnerAccountPatch:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
     GmailMode:
       type: string
       enum: [demo, real]

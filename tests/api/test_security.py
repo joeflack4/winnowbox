@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
+from app.api.owner import require_owner
 from app.core.auth import require_agent, require_session, signed_message
 from app.core.config import get_config
 from app.core.csrf import require_csrf, require_origin
@@ -114,6 +115,8 @@ def kind(route: Found) -> str:
         return "login"
     if route.path == "/api/billing/webhook":
         return "signed"
+    if route.path.startswith("/api/owner/"):
+        return "owner"  # its own check, which answers 404 and not 401: tests/api/test_owner.py
     if route.path.startswith("/api/agent/"):
         return "agent"
     if route.path.startswith("/api/test/"):
@@ -137,6 +140,8 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert require_session in used, f"{method} {route.path} has no session check"
             if method not in SAFE:
                 assert require_csrf in used, f"{method} {route.path} has no CSRF check"
+        elif k == "owner":
+            assert require_owner in used, f"{method} {route.path} has no owner check"
         elif k == "agent":
             assert require_agent in used and require_session not in used, route.path
         elif k == "login":
@@ -145,7 +150,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 64
+    assert seen == 66
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:

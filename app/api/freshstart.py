@@ -31,7 +31,7 @@ from app.api.common import (
 )
 from app.api.gmailops import failure_text
 from app.api.labelcache import refresh_label_cache
-from app.core import clock
+from app.core import alerts, clock
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -277,7 +277,14 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
         worker = Worker(db, gmail, _provider(request), _limits(request), clock.now())
         with gmail_guard(request):
             await step(worker, id)
-        return stored(_run_view(await _run_or_404(db, id)))
+        view = _run_view(await _run_or_404(db, id))
+        await alerts.daily_limit(
+            request.app.state.pool,
+            cap=worker.limits.daily,
+            now=worker.now,
+            refused=view.pause_reason == "daily_limit",
+        )
+        return stored(view)
 
     return await _once(request, key, handler)
 

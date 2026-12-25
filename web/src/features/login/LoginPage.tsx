@@ -32,9 +32,11 @@ export function LoginPage() {
   const config = usePublicConfig();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(() =>
-    new URLSearchParams(location.search).get("error") === "google" ? "Signing in with Google didn't work. Try again, or use your email and password." : null,
-  );
+  const [error, setError] = useState<string | null>(() => {
+    const failed = new URLSearchParams(location.search).get("error");
+    if (failed === "switched_off") return "This account is switched off.";
+    return failed === "google" ? "Signing in with Google didn't work. Try again, or use your email and password." : null;
+  });
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const emailId = useId();

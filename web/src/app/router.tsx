@@ -6,6 +6,7 @@ import { ClassificationPage } from "@/features/classification";
 import { FreshStartPage } from "@/features/fresh-start";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
+import { OwnerPage } from "@/features/owner";
 import { RunsPage } from "@/features/runs";
 import { SettingsPage } from "@/features/settings";
 import { Layout, Needs } from "./layout";
@@ -34,6 +35,7 @@ export const routes: RouteObject[] = [
       { element: <Needs feature="fresh_start" />, children: [{ path: "/fresh-start", element: <FreshStartPage /> }] },
       { path: "/settings", element: <SettingsPage /> },
       { path: "/plans", element: <PlansPage /> },
+      { path: "/owner", element: <OwnerPage /> },
     ],
   },
 ];
