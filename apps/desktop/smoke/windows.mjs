@@ -46,7 +46,25 @@ const launch = () =>
 
 async function start() {
   launch();
-  return until("the app's web view", () => chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null));
+  let last;
+  try {
+    return await until(
+      "the app's web view",
+      () => chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 10_000 }).catch((error) => void (last = error)),
+    );
+  } catch (error) {
+    // What the web view was really started with, to tell a refused port from a connection that hangs.
+    console.log(String(last));
+    console.log(await fetch("http://127.0.0.1:9222/json/list").then((r) => r.text(), (e) => String(e.cause ?? e)));
+    console.log(
+      execFileSync(
+        "powershell",
+        ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object CommandLine | Select-Object -First 2"],
+        { encoding: "utf8" },
+      ),
+    );
+    throw error;
+  }
 }
 
 const pageAt = (browser, test) =>
