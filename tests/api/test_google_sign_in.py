@@ -154,6 +154,20 @@ def refused(r: httpx.Response) -> bool:
     return r.status_code == 303 and r.headers["location"] == FAILED and "winnowbox_session" not in r.cookies
 
 
+async def test_a_switched_off_account_is_refused(make_wb: WbFactory, google: Google) -> None:
+    wb = await make_wb(login=False, env=OPEN)
+    assert (await sign_in(wb.client, google)).headers["location"] == "/"
+    async with await system_connect(wb.dsn) as conn:
+        await conn.execute("update users set disabled_at = now() where google_sub = %s", (SUB,))
+        await conn.execute("delete from sessions")
+    other = browser(wb)
+    r = await sign_in(other, google)
+    assert (r.status_code, r.headers["location"]) == (303, "/login?error=switched_off")
+    assert "winnowbox_session" not in r.cookies
+    assert await one(wb, "select count(*) from sessions") == 0
+    await other.aclose()
+
+
 async def test_without_the_secret_the_routes_do_not_exist(make_wb: WbFactory, google: Google) -> None:
     wb = await make_wb(login=False)
     assert (await wb.client.get("/api/public-config")).json()["google_sign_in"] is False
