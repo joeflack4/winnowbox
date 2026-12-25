@@ -44,7 +44,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "classification_rules": ("id", "version", "skill_synced_version", "general", "categories", "archive_done",
                              "allow_new_labels", "updated_at"),
     "runs": ("id", "action_id", "kind", "status", "thread_ids", "thread_subjects", "args", "session_url", "result",
-             "error_code", "fired_at", "created_at", "updated_at", "finished_at"),
+             "error_code", "fired_at", "created_at", "updated_at", "finished_at", "started_at", "not_before", "attempts"),
     "run_threads": ("run_id", "thread_id", "action_id", "active"),
     "idempotency_keys": ("key", "route", "status", "response_code", "created_at"),
     "sync_state": ("id", "history_id", "full_synced_at", "synced_at", "complete", "phase", "total", "done",
