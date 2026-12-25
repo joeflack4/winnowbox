@@ -1,5 +1,7 @@
 import { useId, useState, useEffect, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/api/hooks";
+import { queryKeys } from "@/api/keys";
 import { Button } from "@/components/ui/button";
 import { usage, type Usage } from "@/cache/db";
 import { eraseSavedMail } from "@/cache/device-cache";
@@ -94,6 +96,7 @@ function Radios<T extends string>({ legend, value, options, onChange }: {
 const Indented = ({ children }: { children: ReactNode }) => <div className="space-y-4 border-l-2 border-border pl-4">{children}</div>;
 
 function SavedNow() {
+  const client = useQueryClient();
   const user = useSession().data?.user.email;
   const { keep, maxMb } = useCacheSettings();
   const [found, setFound] = useState<Usage | null>(null);
@@ -112,6 +115,7 @@ function SavedNow() {
 
   const erase = async () => {
     await eraseSavedMail();
+    void client.invalidateQueries({ queryKey: queryKeys.session }); // saving goes on once this is answered
     setFound({ bytes: 0, threads: 0 });
     setErased(true);
   };
@@ -180,7 +184,7 @@ export function CacheCards() {
             value={settings.sync}
             options={[
               { value: "auto", label: "Automatic", hint: "Syncs by itself at the moments you choose below." },
-              { value: "manual", label: "Manual", hint: "Syncs only when you press Sync, apart from the check at the end of this card." },
+              { value: "manual", label: "Manual", hint: "Syncs only when you press Sync, apart from the very first time and the check at the end of this card." },
             ]}
             onChange={(sync) => updateCacheSettings({ sync })}
           />

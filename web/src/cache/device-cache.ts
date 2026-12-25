@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { ApiError, api } from "@/api/client";
+import { ApiError, api, newIdempotencyKey } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import type { Inbox, SessionInfo, ThreadDetail } from "@/api/models";
 import { canSave, dropThreadsExcept, erase, readPages, readThread, trimThreads, writePages, writeThread } from "./db";
@@ -11,8 +11,13 @@ import { getCacheSettings, subscribeCacheSettings, type Keep } from "./settings"
  *
  * Whose mail it is: records carry the person's email address, and are written only after the server has said in
  * this page view who is signed in. Signing out, a 401, or another person signing in erases everything.
+ *
+ * Every erase changes the *epoch*, which all tabs share. A save carries the epoch its data arrived in and is
+ * dropped when that has passed, and after an erase a tab saves again only once the server has said anew who is
+ * signed in. So no tab can bring erased mail back, or save one person's mail for another.
  */
 const SESSION_KEY = "winnowbox:last-session";
+const EPOCH_KEY = "winnowbox:mail-epoch";
 /** The page may be drawn before the server has said who is signed in for this long after it last did. */
 const TRUST_SESSION_MS = 3 * 24 * 60 * 60_000;
 const SAVE_DELAY_MS = 400;
@@ -26,14 +31,37 @@ const SAVED_PAGES: ReadonlySet<string> = new Set([
   queryKeys.settings[0],
 ]);
 
-/** Goes up when saved mail is erased, so that a save already on its way is dropped. */
-let generation = 0;
 let restoredFor: string | null = null;
+/** The epoch in which the server last said who is signed in. */
+let confirmedIn: string | null = null;
+/** What was put on the page from saved mail: not news, so not saved again. */
+const restored = new WeakSet<object>();
 
 const megabytes = (mb: number) => mb * 1024 * 1024;
 
+export function mailEpoch(): string {
+  try {
+    return window.localStorage.getItem(EPOCH_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** The server said who is signed in. `epoch` is the one in which it was asked. */
+export function sessionConfirmed(epoch: string): void {
+  confirmedIn = epoch;
+}
+
 function verifiedUser(client: QueryClient): string | null {
-  return client.getQueryData<SessionInfo>(queryKeys.session)?.user.email ?? null;
+  const session = client.getQueryState<SessionInfo>(queryKeys.session);
+  return session?.status === "success" && confirmedIn === mailEpoch() ? (session.data?.user.email ?? null) : null;
+}
+
+/** Whether data that arrives now may still be saved later: nothing was erased and the choice is the same. */
+function saveGuard(): () => boolean {
+  const epoch = mailEpoch();
+  const { keep } = getCacheSettings();
+  return () => epoch === mailEpoch() && keep === getCacheSettings().keep;
 }
 
 // ---- who was signed in -----------------------------------------------------------------------
@@ -61,14 +89,14 @@ function rememberSession(session: SessionInfo): void {
 
 /** Erase all mail saved in this browser. Called on sign-out, on a 401, for another person, and by the button. */
 export async function eraseSavedMail(): Promise<void> {
-  generation += 1;
   restoredFor = null;
   try {
+    window.localStorage.setItem(EPOCH_KEY, newIdempotencyKey());
     window.localStorage.removeItem(SESSION_KEY);
   } catch {
     // storage blocked: nothing was saved
   }
-  await erase("all");
+  await erase();
 }
 
 // ---- lists -----------------------------------------------------------------------------------
@@ -86,24 +114,25 @@ export function savedInbox(inbox: Inbox, keep: Keep): Inbox {
 async function restore(client: QueryClient, user: string): Promise<void> {
   if (restoredFor === user || getCacheSettings().keep === "nothing") return;
   restoredFor = user;
-  const started = generation;
+  const wanted = saveGuard();
   for (const page of await readPages(user)) {
-    if (started !== generation) return;
-    if (client.getQueryData([page.name]) === undefined) client.setQueryData([page.name], page.value, { updatedAt: page.savedAt });
+    if (!wanted()) return;
+    if (client.getQueryData([page.name]) !== undefined) continue;
+    if (typeof page.value === "object" && page.value !== null) restored.add(page.value);
+    client.setQueryData([page.name], page.value, { updatedAt: page.savedAt });
   }
 }
 
 // ---- opened emails ---------------------------------------------------------------------------
 
-function saveThread(user: string, detail: ThreadDetail, makeRoom: boolean): Promise<boolean> {
+function saveThread(user: string, detail: ThreadDetail, makeRoom: boolean, wanted: () => boolean): Promise<boolean> {
   const { keep, maxMb } = getCacheSettings();
   if (keep !== "contents") return Promise.resolve(false);
-  const started = generation;
   const now = Date.now();
   return writeThread(
     { user, id: detail.id, savedAt: now, usedAt: now, value: detail },
     { maxBytes: megabytes(maxMb), makeRoom },
-    () => started === generation,
+    wanted,
   );
 }
 
@@ -111,9 +140,9 @@ function saveThread(user: string, detail: ThreadDetail, makeRoom: boolean): Prom
 export async function restoreThread(client: QueryClient, id: string): Promise<void> {
   const user = verifiedUser(client) ?? lastSession()?.user.email;
   if (!user || getCacheSettings().keep !== "contents") return;
-  const started = generation;
+  const wanted = saveGuard();
   const saved = await readThread(user, id);
-  if (!saved || started !== generation || client.getQueryData(queryKeys.thread(id)) !== undefined) return;
+  if (!saved || !wanted() || client.getQueryData(queryKeys.thread(id)) !== undefined) return;
   client.setQueryData(queryKeys.thread(id), saved.value, { updatedAt: saved.savedAt });
 }
 
@@ -127,7 +156,7 @@ export async function saveAhead(client: QueryClient): Promise<void> {
   const inbox = client.getQueryData<Inbox>(queryKeys.inbox);
   if (savingAhead || keep !== "contents" || !user || !inbox || !canSave()) return;
   savingAhead = true;
-  const started = generation;
+  const wanted = saveGuard();
   try {
     const newest = Object.values(inbox.threads)
       .sort((a, b) => b.last_date.localeCompare(a.last_date))
@@ -135,9 +164,9 @@ export async function saveAhead(client: QueryClient): Promise<void> {
     for (const thread of newest) {
       const saved = (await readThread(user, thread.id))?.value as ThreadDetail | undefined;
       if (saved?.last_date === thread.last_date) continue;
-      if (started !== generation || document.visibilityState === "hidden" || getCacheSettings().keep !== "contents") return;
+      if (!wanted() || document.visibilityState === "hidden") return;
       const detail = await api.get<ThreadDetail>(`/api/threads/${encodeURIComponent(thread.id)}`);
-      if (started !== generation || !(await saveThread(user, detail, false))) return;
+      if (verifiedUser(client) !== user || !(await saveThread(user, detail, false, wanted))) return;
       await pause(AHEAD_PAUSE_MS);
     }
   } catch {
@@ -153,27 +182,36 @@ export async function saveAhead(client: QueryClient): Promise<void> {
 export function attachDeviceCache(client: QueryClient): void {
   if (!canSave()) return;
   const waiting = new Set<string>();
+  let wanted = saveGuard();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const flush = async () => {
     timer = null;
+    if (!wanted()) return waiting.clear();
     const user = verifiedUser(client);
     const { keep } = getCacheSettings();
     if (!user || keep === "nothing") return; // not confirmed yet: saved once the session is
-    const started = generation;
-    const pages = new Map<string, unknown>();
+    const pages = new Map<string, { value: unknown; savedAt: number }>();
     for (const name of waiting) {
-      const value = client.getQueryData([name]);
-      if (value !== undefined) pages.set(name, name === queryKeys.inbox[0] ? savedInbox(value as Inbox, keep) : value);
+      const state = client.getQueryState([name]);
+      if (state?.data === undefined) continue;
+      const value = name === queryKeys.inbox[0] ? savedInbox(state.data as Inbox, keep) : state.data;
+      pages.set(name, { value, savedAt: state.dataUpdatedAt });
     }
     waiting.clear();
-    await writePages(user, pages, () => started === generation);
-    const inbox = pages.get(queryKeys.inbox[0]) as Inbox | undefined;
-    if (inbox?.complete && started === generation) await dropThreadsExcept(user, new Set(Object.keys(inbox.threads)));
+    const still = wanted;
+    await writePages(user, pages, still);
+    const inbox = pages.get(queryKeys.inbox[0])?.value as Inbox | undefined;
+    if (inbox?.complete && still()) await dropThreadsExcept(user, new Set(Object.keys(inbox.threads)));
   };
-  const schedule = () => {
+  /** Save these lists soon. Ones that waited since before an erase are dropped, not saved with them. */
+  const save = (names: Iterable<string>) => {
+    if (!wanted()) waiting.clear();
+    if (waiting.size === 0) wanted = saveGuard();
+    for (const name of names) waiting.add(name);
     timer ??= setTimeout(() => void flush(), SAVE_DELAY_MS);
   };
+  const askWhoIsSignedIn = () => void client.invalidateQueries({ queryKey: queryKeys.session });
 
   client.getQueryCache().subscribe((event) => {
     if (event.type !== "updated") return;
@@ -183,7 +221,7 @@ export function attachDeviceCache(client: QueryClient): void {
         const session = event.query.state.data as SessionInfo;
         rememberSession(session);
         void restore(client, session.user.email);
-        if (waiting.size > 0) schedule();
+        save([]);
       } else if (event.action.type === "error" && event.action.error instanceof ApiError && event.action.error.status === 401) {
         void eraseSavedMail();
       }
@@ -191,11 +229,11 @@ export function attachDeviceCache(client: QueryClient): void {
     }
     if (event.action.type !== "success") return;
     if (typeof name === "string" && SAVED_PAGES.has(name)) {
-      waiting.add(name);
-      schedule();
+      const data = event.query.state.data;
+      if (typeof data !== "object" || data === null || !restored.has(data)) save([name]);
     } else if (name === queryKeys.thread("")[0] && !event.action.manual) {
       const user = verifiedUser(client);
-      if (user) void saveThread(user, event.query.state.data as ThreadDetail, true);
+      if (user) void saveThread(user, event.query.state.data as ThreadDetail, true, saveGuard());
     }
   });
 
@@ -204,17 +242,19 @@ export function attachDeviceCache(client: QueryClient): void {
     const now = getCacheSettings();
     const user = verifiedUser(client);
     if (now.keep !== before.keep) {
-      generation += 1; // a save under the old choice must not land after it
-      if (now.keep === "nothing") void eraseSavedMail();
-      else {
-        if (now.keep === "headers") void erase("threads");
-        const session = client.getQueryData<SessionInfo>(queryKeys.session);
-        if (session) rememberSession(session);
-        SAVED_PAGES.forEach((name) => waiting.add(name));
-        schedule();
-      }
+      // Choosing less erases first, so that nothing of the old choice is left, and then saves what is still chosen.
+      const less = now.keep === "nothing" || before.keep === "contents";
+      void (less ? eraseSavedMail() : Promise.resolve()).then(() => {
+        if (now.keep === "nothing") return;
+        save(SAVED_PAGES);
+        askWhoIsSignedIn();
+      });
     } else if (now.maxMb < before.maxMb && user) void trimThreads(user, megabytes(now.maxMb));
     before = now;
+  });
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === EPOCH_KEY) askWhoIsSignedIn(); // another tab erased: signed out, or somebody else is here now
   });
 
   const last = lastSession();

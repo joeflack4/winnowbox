@@ -5,8 +5,8 @@ import { inboxQuery } from "@/api/hooks";
 import { nextSeq, storeFetchedInbox } from "@/api/inbox-cache";
 import { queryKeys } from "@/api/keys";
 import type { Inbox, SyncProgress } from "@/api/models";
-import { saveAhead } from "@/cache/device-cache";
-import { setSyncer, synced } from "@/cache/freshness";
+import { mailEpoch, saveAhead } from "@/cache/device-cache";
+import { reloadOutdated, setSyncer, synced } from "@/cache/freshness";
 import { dataSaverOn, getCacheSettings, useCacheSettings } from "@/cache/settings";
 import { useToast } from "@/components/ui/toast";
 
@@ -48,6 +48,7 @@ export function SyncProvider({ children, enabled = true }: { children: ReactNode
     async (options?: { full?: boolean }) => {
       lastStart.current = Date.now();
       setSyncing(true);
+      const epoch = mailEpoch();
       try {
         for (let round = 0; round < MAX_SYNC_ROUNDS; round++) {
           const seq = nextSeq();
@@ -59,8 +60,10 @@ export function SyncProvider({ children, enabled = true }: { children: ReactNode
             setProgress((result.data as SyncProgress).progress);
             continue;
           }
+          if (epoch !== mailEpoch()) break; // signed out meanwhile: this may be somebody else's inbox now
           storeFetchedInbox(client, result.data as Inbox, seq);
           synced();
+          reloadOutdated(client);
           void saveAhead(client);
           break;
         }

@@ -37,7 +37,7 @@ export interface ApiResult<T> {
 
 let csrfToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
-let sessionWaiter: (() => Promise<unknown>) | null = null;
+let sessionWaiter: (() => Promise<boolean>) | null = null;
 let retryDelaysMs: number[] = [250, 750];
 
 /** Remember the session's CSRF token; it goes on every state-changing request. */
@@ -47,7 +47,8 @@ export function setCsrfToken(token: string | null): void {
 
 /**
  * Called when the server says the browser may not go on as it is: signed out (401), or a temporary password
- * that has to be changed first (403 `password_change_required`). A wrong password is neither.
+ * that has to be changed first (403 `password_change_required`), or a token of another session (403
+ * `csrf_failed`: somebody else signed in in another tab). A wrong password is none of these.
  */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
@@ -55,9 +56,10 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 /**
  * How to wait for the session. The page can be drawn from saved mail before the server has answered, so a
- * change made in that moment waits for the CSRF token instead of being refused.
+ * change made in that moment waits for the CSRF token instead of being refused. It answers false when somebody
+ * else than the page showed is signed in: then the change is not made.
  */
-export function setSessionWaiter(waiter: (() => Promise<unknown>) | null): void {
+export function setSessionWaiter(waiter: (() => Promise<boolean>) | null): void {
   sessionWaiter = waiter;
 }
 
@@ -74,7 +76,7 @@ export function newIdempotencyKey(): string {
 }
 
 /** Changes that are made signed out: they have no token to wait for. */
-const SIGNED_OUT_PATHS = /^\/api\/(login|logout|signup|auth)\b/;
+const SIGNED_OUT_PATHS = /^\/api\/(login|signup|auth)\b/;
 
 const NO_401_HANDLER = new Set(["/api/session", "/api/login"]);
 
@@ -103,7 +105,8 @@ async function parseError(response: Response): Promise<ApiError> {
  */
 export async function request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
   if (method !== "GET" && !csrfToken && sessionWaiter && !SIGNED_OUT_PATHS.test(path)) {
-    await sessionWaiter().catch(() => undefined); // still without one: the server says what is wrong
+    const same = await sessionWaiter().catch(() => true); // still without a token: the server says what is wrong
+    if (!same) throw new ApiError(401, "unauthorized", "Somebody else is signed in now. Nothing was changed.");
   }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -135,7 +138,7 @@ export async function request<T>(method: Method, path: string, options: RequestO
   if (!response.ok) {
     const error = await parseError(response);
     const signedOut = response.status === 401 && error.code !== "invalid_credentials" && !NO_401_HANDLER.has(path);
-    if (signedOut || error.code === "password_change_required") unauthorizedHandler?.();
+    if (signedOut || error.code === "password_change_required" || error.code === "csrf_failed") unauthorizedHandler?.();
     throw error;
   }
   if (response.status === 204) return { status: 204, data: undefined as T };
