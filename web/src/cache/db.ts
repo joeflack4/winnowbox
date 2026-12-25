@@ -6,6 +6,7 @@ const DB_NAME = "winnowbox-mail";
 const PAGES = "pages";
 const THREADS = "threads";
 const BY_USE = "by-use";
+const OPEN_TIMEOUT_MS = 3000;
 
 /** The lists a page is drawn from (inbox, labels, actions, settings), one record for each. */
 interface PageRecord {
@@ -62,7 +63,10 @@ export function canSave(): boolean {
 async function run<T>(mode: IDBTransactionMode, fallback: T, work: (tx: IDBTransaction) => () => T): Promise<T> {
   if (!canSave()) return fallback;
   try {
-    const db = await open();
+    const db = await Promise.race([
+      open(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("IndexedDB does not answer")), OPEN_TIMEOUT_MS)),
+    ]);
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction([PAGES, THREADS], mode);
       const result = work(tx);
@@ -87,11 +91,11 @@ export function readPages(user: string): Promise<{ name: string; savedAt: number
   });
 }
 
-export function writePages(user: string, pages: ReadonlyMap<string, unknown>, stillWanted: () => boolean): Promise<boolean> {
+export function writePages(user: string, pages: ReadonlyMap<string, { value: unknown; savedAt: number }>, stillWanted: () => boolean): Promise<boolean> {
   return run("readwrite", false, (tx) => {
     if (stillWanted()) {
-      for (const [name, value] of pages) {
-        tx.objectStore(PAGES).put({ user, name, value, savedAt: Date.now(), bytes: sizeOf(value) } satisfies PageRecord);
+      for (const [name, { value, savedAt }] of pages) {
+        tx.objectStore(PAGES).put({ user, name, value, savedAt, bytes: sizeOf(value) } satisfies PageRecord);
       }
     }
     return () => true;
@@ -197,11 +201,11 @@ export function usage(user: string): Promise<Usage> {
   });
 }
 
-/** Erase saved mail of everybody in this browser: all of it, or only the opened emails. */
-export function erase(what: "all" | "threads"): Promise<void> {
+/** Erase the saved mail of everybody in this browser. */
+export function erase(): Promise<void> {
   return run<void>("readwrite", undefined, (tx) => {
     tx.objectStore(THREADS).clear();
-    if (what === "all") tx.objectStore(PAGES).clear();
+    tx.objectStore(PAGES).clear();
     return () => undefined;
   });
 }

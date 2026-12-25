@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { eraseSavedMail, lastSession, restoreThread } from "@/cache/device-cache";
+import { eraseSavedMail, lastSession, mailEpoch, restoreThread, sessionConfirmed } from "@/cache/device-cache";
 import { useCacheSettings } from "@/cache/settings";
 import { api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
@@ -29,14 +29,17 @@ export function sessionQuery(client: QueryClient) {
   return queryOptions({
     queryKey: queryKeys.session,
     queryFn: async () => {
+      let epoch = mailEpoch();
       const session = await api.get<SessionInfo>("/api/session");
       setCsrfToken(session.csrf_token);
       const before = client.getQueryData<SessionInfo>(queryKeys.session) ?? lastSession();
       if (before && before.user.email !== session.user.email) {
         resetDrafts();
         await eraseSavedMail();
+        epoch = mailEpoch();
         void client.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       }
+      sessionConfirmed(epoch);
       return session;
     },
     staleTime: 5 * 60_000,

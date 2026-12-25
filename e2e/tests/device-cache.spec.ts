@@ -105,3 +105,41 @@ test("a change on an old picture syncs first, and stops when a new message arriv
   await row(page, LUNCH).getByRole("button", { name: /^Archive/ }).click();
   await expect(row(page, LUNCH)).toHaveCount(0);
 });
+
+test("signing out in one tab leaves nothing saved by another tab", async ({ page, context, allowConsole }) => {
+  allowConsole(/status of 401/);
+  await openInbox(page);
+  const other = await context.newPage();
+  await openInbox(other);
+  await other.getByRole("button", { name: "Sync" }).click(); // its answer is about to be saved
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(other).toHaveURL(/\/login/);
+  await page.waitForTimeout(800);
+  expect(await saved(page)).not.toContain(LUNCH);
+});
+
+test("Sign out pressed before the server has answered signs out", async ({ page, allowConsole }) => {
+  allowConsole(/status of 401/);
+  await openInbox(page);
+  await expect.poll(() => saved(page)).toContain(LUNCH);
+  await page.route(/\/api\/session$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test("an open email shows a message that a sync finds, though its saved copy counts as fresh", async ({ page, hooks }) => {
+  await choose(page, "Subjects, labels and email text");
+  await page.getByLabel("When I open a saved email, check Gmail again").selectOption("1440");
+  await openInbox(page);
+  await row(page, LUNCH).getByRole("button", { name: LUNCH, exact: true }).click();
+  await expect(page.getByText(LUNCH_TEXT)).toBeVisible();
+  await hooks.addMessage({ thread_id: "t08", from_owner: false, text: "Friday instead?" });
+  await page.getByRole("button", { name: "Sync" }).click();
+  await expect(page.getByText("Friday instead?")).toBeVisible();
+});
