@@ -1713,12 +1713,12 @@ components:
         groupable: {type: boolean, description: 'False for labels excluded by the non-group prefixes and names.'}
     SectionKind:
       type: string
-      enum: [uncategorized, base, ai]
+      enum: [uncategorized, base, ai, ignored]
     Section:
       type: object
       required: [key, kind, label_id, title, thread_ids, action_ids]
       properties:
-        key: {type: string, description: '`uncategorized` or the label ID.'}
+        key: {type: string, description: '`uncategorized`, `ignored` or the label ID.'}
         kind: {$ref: '#/components/schemas/SectionKind'}
         label_id: {type: string, nullable: true}
         title: {type: string}

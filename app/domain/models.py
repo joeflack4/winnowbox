@@ -76,7 +76,7 @@ MAX_ROW_BUTTONS = 10
 MIN_FIRES_PER_HOUR = 1
 MAX_FIRES_PER_HOUR = 10000
 
-SectionKind = Literal["uncategorized", "base", "ai"]
+SectionKind = Literal["uncategorized", "base", "ai", "ignored"]
 OrganizeStage = Literal["run", "copy"]
 SenderKind = Literal["you_and", "to", "you"]
 ActionKind = Literal["builtin", "skill"]
