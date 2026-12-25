@@ -373,7 +373,7 @@ async def proposal_text(id: UUID, proposal_id: UUID, request: Request, gmail: Gm
             text = await read_excerpt(gmail, row["message_id"])
         except GmailNotFound:
             raise ApiError(404, "not_found", "That email is no longer in the mailbox") from None
-    return answer(s.ProposalText(text=text))
+    return answer(s.ProposalText(text=text), headers={"Cache-Control": "no-store"})
 
 
 @router.post(

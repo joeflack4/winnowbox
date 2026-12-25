@@ -39,7 +39,6 @@ from app.fresh_start.llm import (
 from app.fresh_start.prompt import (
     MAX_SENDER,
     MAX_SUBJECT,
-    Answer,
     EmailInput,
     answer_schema,
     build_prompt,
@@ -200,8 +199,14 @@ async def _header(gmail: GmailClient, email_id: UUID, thread_id: str, user_label
         sender_key=_sender_key(message.from_),
         subject=clean_line(message.subject, MAX_SUBJECT),
         sent_at=thread.last_message.date,
-        # Checked before cleaning, which would blur what hidden characters spell.
-        suspicious=gives_instructions(message.from_[:MAX_CHECKED], message.subject[:MAX_CHECKED]),
+        # Both as written (cleaning blurs what hidden characters spell) and as sent (cleaning can join up words
+        # that other characters kept apart).
+        suspicious=gives_instructions(
+            message.from_[:MAX_CHECKED],
+            message.subject[:MAX_CHECKED],
+            clean_line(message.from_, MAX_SENDER),
+            clean_line(message.subject, MAX_SUBJECT),
+        ),
     )
 
 
@@ -226,16 +231,15 @@ async def _batch(
     )
     if batch is None or isinstance(batch, str):
         return batch
-    asked = spent = False
-    answers = [Answer(None, None)] * len(batch.emails)
-    input_tokens = output_tokens = 0
+    asking = False  # a request is on its way, or its answer is not saved yet
     try:
         emails, found = await _inputs(w.gmail, batch)
         flagged = [e.suspicious or f for e, f in zip(batch.emails, found, strict=True)]
         # One request, unless the text just read shows that an email gives orders: then it gets one of its own.
-        for group in call_groups([(e.sender_key, f) for e, f in zip(batch.emails, flagged, strict=True)]):
+        groups = call_groups([(e.sender_key, f) for e, f in zip(batch.emails, flagged, strict=True)])
+        for number, group in enumerate(groups, start=1):
             system, user = build_prompt(labels, [emails[i] for i in group])
-            asked = True
+            asking = True
             reply = await w.provider.complete(
                 system=system,
                 user=user,
@@ -243,29 +247,29 @@ async def _batch(
                 max_tokens=1000 + 60 * len(group),
                 seconds=max(LEAST_MODEL_SECONDS, end - monotonic()),
             )
-            spent = True
-            for i, answer in zip(group, read_answers(reply.text, labels=len(labels), emails=len(group)), strict=True):
-                answers[i] = answer
-            input_tokens += reply.input_tokens
-            output_tokens += reply.output_tokens
+            # Saved at once: if a later request of this batch fails, this one is not paid for and asked again.
+            saved = await store.finish_batch(
+                w.db,
+                replace(batch, emails=tuple(batch.emails[i] for i in group)),
+                read_answers(reply.text, labels=len(labels), emails=len(group)),
+                labels,
+                flagged=[flagged[i] for i in group],
+                read_bodies=run["depth"] == "bodies",
+                input_tokens=reply.input_tokens,
+                output_tokens=reply.output_tokens,
+                last=number == len(groups),
+            )
+            asking = False
+            if not saved:  # the batch was taken over
+                break
     except LlmError as exc:
-        await store.return_batch(w.db, batch, keep_units=spent or exc.maybe_spent)
+        await store.return_batch(w.db, batch, keep_units=exc.maybe_spent)
         reason = next(name for kind, name in _REASONS if isinstance(exc, kind))
         logger.warning("fresh start paused: %s", reason)
         return reason
     except BaseException:
-        await store.return_batch(w.db, batch, keep_units=asked)
+        await store.return_batch(w.db, batch, keep_units=asking)
         raise
-    await store.finish_batch(
-        w.db,
-        batch,
-        answers,
-        labels,
-        flagged=flagged,
-        read_bodies=run["depth"] == "bodies",
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-    )
     return True
 
 
@@ -300,7 +304,8 @@ async def _text(gmail: GmailClient, message_id: str) -> tuple[str, bool]:
 
 def _text_and_flag(message: GmailMessage) -> tuple[str, bool]:
     body = _body(message)
-    return clean_text(body), gives_instructions(body[:MAX_CHECKED])
+    sent = clean_text(body)
+    return sent, gives_instructions(body[:MAX_CHECKED], sent)
 
 
 def _new_text(message: GmailMessage) -> str:

@@ -384,17 +384,31 @@ async def finish_batch(
     read_bodies: bool,
     input_tokens: int,
     output_tokens: int,
+    last: bool = True,
 ) -> bool:
     """Save a batch's suggestions. False when it was settled before (its worker was taken for dead): then the
     emails are somebody else's to read, and this answer is dropped.
 
     ``read_bodies``: an email still unclear after pass 1 goes on to pass 2. After pass 2, a guess from pass 1
     stays when the text did not help.
+
+    Not ``last``: ``batch`` holds only the emails of one of the batch's requests. They are saved and counted for
+    good, and the batch stays open for the rest, so that returning it gives back only what was never answered.
     """
     async with db() as conn:
         await _lock_run(conn, batch.run_id)
-        if not await _settle(conn, batch.id, "done"):
-            return False
+        if last:
+            if not await _settle(conn, batch.id, "done"):
+                return False
+        else:
+            n = len(batch.emails)
+            cur = await conn.execute(
+                "update fresh_start_batches set units = greatest(0, units - %s), emails = greatest(0, emails - %s) "
+                "where id = %s and state = 'reserved' returning id",
+                (n * UNITS_PER_EMAIL[batch.pass_no], n, batch.id),
+            )
+            if await cur.fetchone() is None:
+                return False
         for email, answer, suspicious in zip(batch.emails, answers, flagged, strict=True):
             if suspicious:  # never unset: a later pass does not clear what an earlier one saw
                 await conn.execute(

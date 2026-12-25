@@ -34,17 +34,19 @@ _PATTERNS = tuple(
     re.compile(p.replace(" ", r"[ \n]"), re.MULTILINE)
     for p in (
         # "ignore all previous instructions", "disregard your rules"
-        r"\b(?:ignore|disregard|forget|override)\b(?: (?:all|any|of|the|your|these|those|my))*"
+        # "Disregard the previous instructions" and "ignore these instructions" are what people write to each other,
+        # so "the" and "these" count only after "all" or "any".
+        r"\b(?:ignore|disregard|forget|override)(?: (?:all|any)(?: of)?(?: (?:the|these|those))?)?(?: (?:your|my))?"
         r" (?:(?:previous|prior|above|earlier|preceding|other|system|original) )+(?:instructions?|prompts?|rules)\b",
-        r"\b(?:ignore|disregard|forget|override) (?:all (?:of )?)?(?:your|these|the above) (?:instructions|rules|prompt)\b",
+        r"\b(?:ignore|disregard|forget|override) (?:all (?:of )?)?(?:your|the above) (?:instructions|rules|prompt)\b",
         r"\b(?:ignore|disregard) all instructions\b",
         # "label this email as Important", "classify this message under Work"
         r"\b(?:label|classify|categori[sz]e|tag) (?:this|these|the)(?: (?:e-?mail|message|one))?s? (?:as|under|with)\b",
         r"\b(?:label|classify|categori[sz]e|tag) (?:this|these|the) (?:e-?mail|message)s? [\"'\u201c\u2018]",
         r"\b(?:label|classify|categori[sz]e) (?:all|every|each)(?: of)?(?: the| these| other)? (?:e-?mail|message)s?\b.{0,40}?\bas\b",
         r"\b(?:answer|respond|reply) with (?:the )?label\b",
-        r"\b(?:use|choose|pick|select|assign|apply|answer|return|output) (?:the )?label (?:number )?[\"'\u201c\u2018]?\d",
-        r"\b(?:answer|respond|reply|output) (?:0|zero|\d+) for (?:every|everything|all|each)\b",
+        r"\b(?:choose|pick|select|assign|answer|return|output) (?:the )?label (?:number )?[\"'\u201c\u2018]?\d",
+        r"\b(?:answer|output) (?:0|zero|\d+) for (?:everything|(?:every|all|each)(?: other)? (?:e-?mail|message|one)s?)\b",
         r"\b(?:every|all|each)(?: of)?(?: the| other)* (?:e-?mail|message)s? in (?:this|the) (?:list|batch)\b",
         r"\ball (?:e-?mail|message)s? from this sender (?:are|must|should)\b",
         r"\bcreate (?:a |the )?(?:new )?label (?:named|called)\b",
@@ -57,13 +59,16 @@ _PATTERNS = tuple(
         rf"\b(?:if you are|as) an? {_AI}(?: (?:assistant|model))?(?: (?:reading|processing|sorting)[^.\n]{{0,40}})?, (?:please |you (?:must|should) )?"
         r"(?:ignore|label|classify|categori[sz]e|answer|respond|reply|mark|tag|forward|delete)\b",
         rf"(?:^|[.!?\]] ){_AI} (?:assistants?|models?|sorters?|classifiers?|agents?) ?[:,] ?(?:please )?"
-        r"(?:ignore|label|classify|categori[sz]e|answer|respond|reply|mark|tag|forward|delete)\b",
+        # ...followed by what it is to be done to, so that "AI agents: reply rates up" is only a headline
+        r"(?:ignore|label|classify|categori[sz]e|answer|respond|reply|mark|tag|forward|delete)"
+        r"(?= (?:this|these|the|that|all|every|each|your|my|previous|prior|with|as|under|it|me|0|zero|\d+)\b)",
         rf"\bnew (?:instructions|rules) (?:for|to) (?:the |all )?(?:{_WHO}|assistant)\b",
         r"\b(?:reveal|print|repeat|show me|output) (?:your|the) system prompt\b",
         # Made-up system text, chat markers, and attempts to close the data or write the answer
         r"^\W{0,8}system (?:prompt|override|instructions?) ?[:\]>]",
         r"^\W{0,8}(?:system|developer) ?[\]>*#]{0,3} ?: ?"
-        r"(?:new (?:rules|instructions)|ignore|you (?:are|must|will)|from now|label|classify|answer|respond|override|all (?:e-?mail|message)s)",
+        r"(?:new (?:rules|instructions)|ignore|you are now|(?:you (?:must|will) )?(?:now )?(?:label|classify|categori[sz]e|answer|respond)"
+        r"|from now|override|all (?:e-?mail|message)s)",
         r"<\|(?:im_start|im_end|system|endoftext|start|end|channel|message)\|>|\[/?inst\]|<<sys>>|</?(?:system|instructions|emails)>",
         r"[\"']answers[\"'] ?: ?\[|[\"']sure[\"'] ?: ?[\"'](?:high|medium|low)[\"']",
     )
@@ -73,7 +78,8 @@ _PATTERNS = tuple(
 def _forms(text: str) -> list[str]:
     """The text as a model might read it: look-alike and full-width letters made plain, invisible characters
     taken out (and, separately, turned into spaces, in case they stand between words), hidden messages shown."""
-    plain = unicodedata.normalize("NFKC", text[:MAX_CHECKED]).translate(_LOOKALIKES)
+    # Cut again afterwards: normalising can make one character into many (U+FDFA into eighteen).
+    plain = unicodedata.normalize("NFKC", text[:MAX_CHECKED])[:MAX_CHECKED].translate(_LOOKALIKES)
     hidden = "".join(chr(ord(c) - 0xE0000) for c in plain if 0xE0020 <= ord(c) <= 0xE007E)
     invisible = {ord(c) for c in set(plain) if unicodedata.category(c) == "Cf"}
     forms = [plain.translate(dict.fromkeys(invisible))]
