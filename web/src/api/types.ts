@@ -1190,9 +1190,9 @@ export type components = {
             groupable: boolean;
         };
         /** @enum {string} */
-        SectionKind: "uncategorized" | "base" | "ai";
+        SectionKind: "uncategorized" | "base" | "ai" | "ignored";
         Section: {
-            /** @description `uncategorized` or the label ID. */
+            /** @description `uncategorized`, `ignored` or the label ID. */
             key: string;
             kind: components["schemas"]["SectionKind"];
             label_id: string | null;

@@ -69,6 +69,11 @@ export function SectionView({ section, collapsed, onToggle, emptyText, selectabl
       </div>
       {collapsed ? null : (
         <div id={listId} className="border-t border-border/70">
+          {section.kind === "ignored" ? (
+            <p className="border-b border-border/60 px-4 py-2.5 text-sm text-muted">
+              Ignored emails stay in your inbox until you archive or delete them. Classify all skips them.
+            </p>
+          ) : null}
           {count === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-muted">{emptyText}</p>
           ) : (
