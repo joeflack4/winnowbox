@@ -6,15 +6,17 @@ from fastapi import Request, Response
 
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
+from app.core import clock
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_concurrency_cap, get_fire_cap, get_grouping_settings, update_grouping_settings
 from app.domain.models import GroupingSettings
+from app.gmail.headerstore import StoreBusy, choose_store, keeps_on_server
 
 router = session_router()
 
 
-def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int) -> s.Settings:
+def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int, on_server: bool) -> s.Settings:
     return s.Settings(
         label_order=list(settings.label_order),
         non_group_prefixes=list(settings.non_group_prefixes),
@@ -23,6 +25,7 @@ def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int) -> s.
         row_buttons=settings.row_buttons,
         runner_max_fires_per_hour=fire_cap,
         runner_max_concurrent_runs=concurrency_cap,
+        keep_mail_on_server=on_server,
     )
 
 
@@ -43,6 +46,7 @@ async def get_settings(conn: Conn, config: Cfg) -> Response:
             await get_grouping_settings(conn),
             await get_fire_cap(conn, config),
             await get_concurrency_cap(conn, config),
+            await keeps_on_server(conn),
         )
     )
 
@@ -52,6 +56,13 @@ async def update_settings(
     request: Request, body: s.SettingsPatch, conn: Conn, config: Cfg, key: IdemKey = None
 ) -> Response:
     async def handler() -> StoredResponse:
+        if body.keep_mail_on_server is not None:
+            try:
+                await choose_store(conn, on_server=body.keep_mail_on_server, now=clock.now())
+            except StoreBusy:
+                raise ApiError(
+                    429, "rate_limited", "A sync is running. Try again in a moment.", headers={"Retry-After": "5"}
+                ) from None
         updated = await update_grouping_settings(
             conn,
             label_order=_cleaned(body.label_order),
@@ -61,6 +72,13 @@ async def update_settings(
             runner_max_fires_per_hour=body.runner_max_fires_per_hour,
             runner_max_concurrent_runs=body.runner_max_concurrent_runs,
         )
-        return stored(_view(updated, await get_fire_cap(conn, config), await get_concurrency_cap(conn, config)))
+        return stored(
+            _view(
+                updated,
+                await get_fire_cap(conn, config),
+                await get_concurrency_cap(conn, config),
+                await keeps_on_server(conn),
+            )
+        )
 
     return await idempotent(request, conn, key, handler)

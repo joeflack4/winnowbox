@@ -24,6 +24,16 @@ export function nextSeq(): number {
   return counter;
 }
 
+let reloadSeq = 0;
+
+/**
+ * The server had just started, refused the changes in flight and has now been given the inbox by a sync. Those
+ * changes are sent again after it, so their answers are newer than the sync, though they began before it.
+ */
+export function changesSentAgain(): void {
+  reloadSeq = nextSeq();
+}
+
 function guardOf(client: QueryClient): Guard {
   let guard = guards.get(client);
   if (!guard) {
@@ -102,7 +112,7 @@ export function patchInbox(guard: Guard, inbox: Inbox, patch: InboxPatch, seq: n
 export function applyInboxPatch(client: QueryClient, patch: InboxPatch, seq: number): void {
   const inbox = client.getQueryData<Inbox>(queryKeys.inbox);
   if (!inbox) return;
-  client.setQueryData<Inbox>(queryKeys.inbox, patchInbox(guardOf(client), inbox, patch, seq));
+  client.setQueryData<Inbox>(queryKeys.inbox, patchInbox(guardOf(client), inbox, patch, Math.max(seq, reloadSeq)));
 }
 
 /** Put runs the server just started into the cached list of active runs. */

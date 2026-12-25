@@ -1,12 +1,12 @@
 """Inbox sync and the thread-header cache (guide sections 5.5 and 12).
 
-Real mode keeps thread headers in ``threads_cache`` and labels in ``labels_cache``; the
-inbox is read from them with no Gmail call. Demo mode reads the in-memory fake each time
-and never touches the database.
+Real mode keeps thread headers and labels in a store (``app.gmail.headerstore``: this process's memory, or the
+database if the person chose that); the inbox is read from it with no Gmail call. Demo mode reads the in-memory
+fake each time and never touches either.
 
 How a sync works (no background work: each call does at most ``budget_seconds`` of work):
 
-1. A call claims the *lease* in ``sync_state`` with one atomic UPDATE. If another call holds
+1. A call claims the *lease* in the store, in one step. If another call holds
    it, this one changes nothing and returns the progress it can see. Two syncs at once are safe.
 2. A **full** sync first reads the mailbox history ID (``target_history_id``), *then* lists the
    inbox, and saves the list as ``pending_thread_ids``. Chunks fetch headers for the pending
@@ -34,15 +34,8 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from app.domain.models import InboxSnapshot, SyncOutcome, ThreadHeader, header_from_thread
-from app.gmail.base import (
-    INBOX,
-    GmailClient,
-    GmailLabel,
-    GmailNotFound,
-    GmailThread,
-    HistoryExpired,
-    LabelType,
-)
+from app.gmail.base import INBOX, GmailClient, GmailNotFound, GmailThread, HistoryExpired
+from app.gmail.headerstore import IDLE, HeaderStore, store_for
 
 Conn = AsyncConnection[Any]
 Mode = Literal["demo", "real"]
@@ -109,22 +102,6 @@ def make_gmail_client(config: Any, secrets: Any | None) -> GmailClient | None:
 # ---------------------------------------------------------------- cache access
 
 
-def _row_to_header(row: dict[str, Any]) -> ThreadHeader:
-    return ThreadHeader(
-        id=row["id"],
-        subject=row["subject"],
-        sender=row["sender"],
-        last_date=row["last_date"],
-        label_ids=frozenset(row["label_ids"]),
-        last_message_id=row["last_message_id"],
-        last_from_owner=row["last_from_owner"],
-        history_id=row["history_id"],
-        marker=row["marker"],
-        counterpart=row.get("counterpart"),
-        sender_kind=row.get("sender_kind"),
-    )
-
-
 async def read_snapshot(conn: Conn, gmail: GmailClient | None, *, mode: Mode, now: datetime) -> InboxSnapshot:
     """The inbox as the app shows it. Real: from the cache, no Gmail call. Demo: from the fake, in memory."""
     if mode == "demo":
@@ -139,19 +116,13 @@ async def read_snapshot(conn: Conn, gmail: GmailClient | None, *, mode: Mode, no
             synced_at=now,
             complete=True,
         )
-    cur = await conn.execute("select id, name, type from labels_cache order by name")
-    labels_rows = await cur.fetchall()
-    cur = await conn.execute("select * from threads_cache order by last_date desc, id")
-    thread_rows = await cur.fetchall()
-    cur = await conn.execute("select synced_at, complete from sync_state where id")
-    state = await cur.fetchone()
+    store = await store_for(conn)
+    labels = await store.labels()
+    kept = await store.headers()
+    state = await store.state()
     await conn.commit()
-    label_type: Callable[[str], LabelType] = lambda t: "user" if t == "user" else "system"  # noqa: E731
     return InboxSnapshot(
-        labels=tuple(GmailLabel(r["id"], r["name"], label_type(r["type"])) for r in labels_rows),
-        headers=tuple(_row_to_header(r) for r in thread_rows),
-        synced_at=state["synced_at"] if state else None,
-        complete=bool(state and state["complete"]),
+        labels=tuple(labels), headers=tuple(kept), synced_at=state["synced_at"], complete=bool(state["complete"])
     )
 
 
@@ -163,62 +134,14 @@ async def _read_header(gmail: GmailClient, thread_id: str, owner: str | None = N
         return None
 
 
-_UPSERT = """
-insert into threads_cache (id, subject, sender, last_date, last_message_id, last_from_owner, label_ids, history_id, marker,
-                           counterpart, sender_kind)
-values (%(id)s, %(subject)s, %(sender)s, %(last_date)s, %(last_message_id)s, %(last_from_owner)s,
-        %(label_ids)s::text[], %(history_id)s, %(marker)s, %(counterpart)s, %(sender_kind)s)
-on conflict (user_id, id) do update set
-  subject = excluded.subject, sender = excluded.sender, last_date = excluded.last_date,
-  last_from_owner = excluded.last_from_owner, label_ids = excluded.label_ids,
-  history_id = excluded.history_id, counterpart = excluded.counterpart, sender_kind = excluded.sender_kind,
-  marker = case
-    when %(known)s then excluded.marker
-    when threads_cache.last_message_id = excluded.last_message_id then threads_cache.marker end,
-  last_message_id = excluded.last_message_id
-where case
-    when excluded.history_id ~ '^[0-9]+$' and threads_cache.history_id ~ '^[0-9]+$'
-    then excluded.history_id::numeric >= threads_cache.history_id::numeric
-    else true end
-returning marker
-"""
-"""Upsert that never lets an older read (a slow write-through) overwrite a newer one. Keeps the organize marker
-while the newest message is unchanged."""
-
-
-async def _cache_thread(conn: Conn, thread: GmailThread, owner: str | None = None) -> ThreadHeader:
+async def _cache_thread(store: HeaderStore, thread: GmailThread, owner: str | None = None) -> ThreadHeader:
     """Store the thread's header if it is in the inbox, else drop it from the cache. Does not commit."""
-    known = bool(thread.last_message.snippet)
     header = header_from_thread(thread, marker=organized_marker(thread), owner_address=owner)
-    if INBOX in header.label_ids:
-        cur = await conn.execute(
-            _UPSERT,
-            {
-                "id": header.id,
-                "subject": header.subject,
-                "sender": header.sender,
-                "last_date": header.last_date,
-                "last_message_id": header.last_message_id,
-                "last_from_owner": header.last_from_owner,
-                "label_ids": sorted(header.label_ids),
-                "history_id": header.history_id,
-                "marker": header.marker,
-                "counterpart": header.counterpart,
-                "sender_kind": header.sender_kind,
-                "known": known,
-            },
-        )
-        row = await cur.fetchone()
-        if row is not None and row["marker"] != header.marker:  # no snippet: the cache kept (or cleared) it
-            header = replace(header, marker=row["marker"])
-    else:
-        await conn.execute("delete from threads_cache where id = %s", (header.id,))
-    return header
-
-
-async def _drop(conn: Conn, thread_ids: Sequence[str]) -> None:
-    if thread_ids:
-        await conn.execute("delete from threads_cache where id = any(%s::text[])", (list(thread_ids),))
+    if INBOX not in header.label_ids:
+        await store.drop([header.id])
+        return header
+    marker = await store.upsert(header, known=bool(thread.last_message.snippet))
+    return header if marker == header.marker else replace(header, marker=marker)  # no snippet: the old one counts
 
 
 async def write_through(
@@ -230,7 +153,7 @@ async def write_through(
     """
     if mode == "demo":
         return header_from_thread(thread, marker=organized_marker(thread), owner_address=owner_address)
-    header = await _cache_thread(conn, thread, owner_address)
+    header = await _cache_thread(await store_for(conn), thread, owner_address)
     await conn.commit()
     return header
 
@@ -253,20 +176,21 @@ async def refresh_threads(
                 return None
 
     threads = await asyncio.gather(*(read(t) for t in thread_ids))
+    store = None if mode == "demo" else await store_for(conn)
     result: list[ThreadHeader] = []
     for thread_id, thread in zip(thread_ids, threads, strict=True):
         if thread is None:
-            if mode == "real":
-                await _drop(conn, [thread_id])
+            if store is not None:
+                await store.drop([thread_id])
             continue
         header = (
             header_from_thread(thread, marker=organized_marker(thread), owner_address=owner)
-            if mode == "demo"
-            else await _cache_thread(conn, thread, owner)
+            if store is None
+            else await _cache_thread(store, thread, owner)
         )
         if INBOX in header.label_ids:
             result.append(header)
-    if mode == "real":
+    if store is not None:
         await conn.commit()
     return result
 
@@ -274,28 +198,10 @@ async def refresh_threads(
 # ---------------------------------------------------------------- sync
 
 
-async def _state(conn: Conn) -> dict[str, Any]:
-    cur = await conn.execute("select * from sync_state where id")
-    row = await cur.fetchone()
-    if row is None:  # the migration inserts the row; recreate it if it was removed
-        await conn.execute("insert into sync_state (id) values (true) on conflict do nothing")
-        cur = await conn.execute("select * from sync_state where id")
-        row = await cur.fetchone()
-    assert row is not None
-    return dict(row)
-
-
 def _outcome(state: dict[str, Any], cached: int | None = None) -> SyncOutcome:
     if state["complete"] and state["phase"] == "idle" and cached is not None:
         return SyncOutcome(True, cached, cached)
     return SyncOutcome(bool(state["complete"]) and state["phase"] == "idle", state["done"], state["total"])
-
-
-async def _cached_count(conn: Conn) -> int:
-    cur = await conn.execute("select count(*) as n from threads_cache")
-    row = await cur.fetchone()
-    assert row is not None
-    return int(row["n"])
 
 
 async def sync_inbox(
@@ -319,33 +225,45 @@ async def sync_inbox(
         n = len(await gmail.list_inbox_thread_ids(limit))
         return SyncOutcome(True, n, n)
     deadline = monotonic() + budget_seconds
-    cur = await conn.execute(
-        "update sync_state set lease_until = %s where id and (lease_until is null or lease_until <= %s) returning id",
-        (now + timedelta(seconds=budget_seconds + LEASE_EXTRA_SECONDS), now),
-    )
-    claimed = await cur.fetchone()
-    if claimed is None:  # someone else is syncing: report what they have done so far
-        state = await _state(conn)
+    store = await store_for(conn)
+    if not await store.claim(now, now + timedelta(seconds=budget_seconds + LEASE_EXTRA_SECONDS)):
+        state = await store.state()  # someone else is syncing: report what they have done so far
         await conn.commit()
         return _outcome(state)
     await conn.commit()
     try:
-        return await _run(conn, gmail, full=full, now=now, limit=limit, monotonic=monotonic, deadline=deadline)
+        return await _run(conn, store, gmail, full=full, now=now, limit=limit, monotonic=monotonic, deadline=deadline)
     finally:
-        await _release(conn)
+        await _release(conn, store)
 
 
-async def _release(conn: Conn) -> None:
+async def _release(conn: Conn, store: HeaderStore) -> None:
     try:
         await conn.rollback()  # anything half-done from a failed step
-        await conn.execute("update sync_state set lease_until = null where id")
+        await store.release()
         await conn.commit()
     except Exception:
         return
 
 
+async def _saved(conn: Conn, store: HeaderStore, **values: Any) -> dict[str, Any]:
+    """Save these and answer the state after it. Commits."""
+    if values:
+        await store.update(**values)
+    state = await store.state()
+    await conn.commit()
+    return state
+
+
+async def _done(conn: Conn, store: HeaderStore, state: dict[str, Any]) -> SyncOutcome:
+    count = len(await store.headers())
+    await conn.commit()
+    return _outcome(state, count)
+
+
 async def _run(
     conn: Conn,
+    store: HeaderStore,
     gmail: GmailClient,
     *,
     full: bool,
@@ -356,114 +274,93 @@ async def _run(
 ) -> SyncOutcome:
     address = await mailbox_address(gmail)
     mailbox_hash = hashlib.sha256(address.lower().encode()).hexdigest()
-    state = await _state(conn)
+    state = await _saved(conn, store)
     if state["mailbox_hash"] != mailbox_hash:
         if state["mailbox_hash"] is not None:  # another mailbox: nothing cached applies
-            await conn.execute("delete from threads_cache")
-            await conn.execute("delete from labels_cache")
-            await conn.execute(
-                "update sync_state set history_id = null, full_synced_at = null, synced_at = null, complete = false,"
-                " phase = 'idle', total = 0, done = 0, pending_thread_ids = '{}', target_history_id = null,"
-                " started_at = null where id"
-            )
-        await conn.execute("update sync_state set mailbox_hash = %s where id", (mailbox_hash,))
-        state = await _state(conn)
-    await conn.commit()
+            await store.keep_only([])
+            await store.replace_labels([])
+            await store.update(**IDLE)
+        state = await _saved(conn, store, mailbox_hash=mailbox_hash)
 
     while True:
         phase = state["phase"]
         if phase == "idle":
             if full or state["history_id"] is None:
-                state = await _begin_full(conn, gmail, now=now, limit=limit)
+                state = await _begin_full(conn, store, gmail, now=now, limit=limit)
             else:
-                state = await _begin_incremental(conn, gmail, state, now=now, limit=limit)
+                state = await _begin_incremental(conn, store, gmail, state, now=now, limit=limit)
                 if state["phase"] == "idle":
-                    return _outcome(state, await _cached_count(conn))
+                    return await _done(conn, store, state)
             continue
         if state["pending_thread_ids"]:
-            state = await _process(conn, gmail, state, monotonic=monotonic, deadline=deadline)
+            state = await _process(conn, store, gmail, state, monotonic=monotonic, deadline=deadline)
             if state["pending_thread_ids"]:
                 return _outcome(state)  # out of time: the client calls again
+        finished: dict[str, Any] = {
+            "phase": "idle",
+            "history_id": state["target_history_id"],
+            "target_history_id": None,
+            "pending_thread_ids": [],
+        }
         if phase == "full":
             # Listing done. Catch up from the history ID recorded *before* listing began.
-            await conn.execute(
-                "update sync_state set phase = 'idle', history_id = target_history_id, target_history_id = null,"
-                " pending_thread_ids = '{}', complete = false, full_synced_at = %s where id",
-                (now,),
-            )
-            await conn.commit()
-            state = await _state(conn)
-            await conn.commit()
+            state = await _saved(conn, store, **finished, complete=False, full_synced_at=now)
             full = False
             continue
         # incremental finished: the cache is up to date as of target_history_id
-        await conn.execute(
-            "update sync_state set phase = 'idle', history_id = target_history_id, target_history_id = null,"
-            " pending_thread_ids = '{}', complete = true, synced_at = %s, total = 0, done = 0 where id",
-            (now,),
-        )
-        await conn.commit()
-        state = await _state(conn)
-        await conn.commit()
-        return _outcome(state, await _cached_count(conn))
+        state = await _saved(conn, store, **finished, complete=True, synced_at=now, total=0, done=0)
+        return await _done(conn, store, state)
 
 
-async def _begin_full(conn: Conn, gmail: GmailClient, *, now: datetime, limit: int) -> dict[str, Any]:
+async def _begin_full(
+    conn: Conn, store: HeaderStore, gmail: GmailClient, *, now: datetime, limit: int
+) -> dict[str, Any]:
     """Record the starting history ID, then list the inbox. Stale cache rows not in the list are removed."""
     target = (await gmail.profile()).history_id  # before listing, so later changes are caught up
-    await _replace_labels(conn, gmail)
+    await _replace_labels(conn, store, gmail)
     ids = await gmail.list_inbox_thread_ids(limit)
-    await conn.execute("delete from threads_cache where not (id = any(%s::text[]))", (ids,))
-    await conn.execute(
-        "update sync_state set phase = 'full', complete = false, total = %s, done = 0,"
-        " pending_thread_ids = %s::text[], target_history_id = %s, started_at = %s, full_synced_at = null where id",
-        (len(ids), ids, target, now),
-    )
-    state = await _state(conn)
-    await conn.commit()
-    return state
+    await store.keep_only(ids)
+    return await _saved(
+        conn, store, phase="full", complete=False, total=len(ids), done=0, pending_thread_ids=list(ids),
+        target_history_id=target, started_at=now, full_synced_at=None,
+    )  # fmt: skip
 
 
 async def _begin_incremental(
-    conn: Conn, gmail: GmailClient, state: dict[str, Any], *, now: datetime, limit: int
+    conn: Conn, store: HeaderStore, gmail: GmailClient, state: dict[str, Any], *, now: datetime, limit: int
 ) -> dict[str, Any]:
     """Read history since the stored ID. Expired history means a full sync."""
     try:
         delta = await gmail.history_since(state["history_id"])
     except HistoryExpired:
-        return await _begin_full(conn, gmail, now=now, limit=limit)
-    await _replace_labels(conn, gmail)
-    await _drop(conn, delta.deleted_thread_ids)
-    await conn.execute(
-        "update sync_state set phase = 'incremental', total = %s, done = 0, pending_thread_ids = %s::text[],"
-        " target_history_id = %s, started_at = %s where id",
-        (len(delta.changed_thread_ids), list(delta.changed_thread_ids), delta.history_id, now),
-    )
-    state = await _state(conn)
-    await conn.commit()
-    if not state["pending_thread_ids"]:  # nothing changed: finish straight away
-        await conn.execute(
-            "update sync_state set phase = 'idle', history_id = target_history_id, target_history_id = null,"
-            " complete = true, synced_at = %s, total = 0, done = 0 where id",
-            (now,),
-        )
-        state = await _state(conn)
-        await conn.commit()
-    return state
+        return await _begin_full(conn, store, gmail, now=now, limit=limit)
+    await _replace_labels(conn, store, gmail)
+    await store.drop(delta.deleted_thread_ids)
+    changed = list(delta.changed_thread_ids)
+    if not changed:  # nothing changed: finish straight away
+        return await _saved(
+            conn, store, phase="idle", history_id=delta.history_id, target_history_id=None, pending_thread_ids=[],
+            started_at=now, complete=True, synced_at=now, total=0, done=0,
+        )  # fmt: skip
+    return await _saved(
+        conn, store, phase="incremental", total=len(changed), done=0, pending_thread_ids=changed,
+        target_history_id=delta.history_id, started_at=now,
+    )  # fmt: skip
 
 
-async def _replace_labels(conn: Conn, gmail: GmailClient) -> None:
-    labels = await gmail.list_labels()
-    await conn.execute("delete from labels_cache")
-    for label in labels:
-        await conn.execute(
-            "insert into labels_cache (id, name, type) values (%s, %s, %s)", (label.id, label.name, label.type)
-        )
+async def _replace_labels(conn: Conn, store: HeaderStore, gmail: GmailClient) -> None:
+    await store.replace_labels(await gmail.list_labels())
     await conn.commit()
 
 
 async def _process(
-    conn: Conn, gmail: GmailClient, state: dict[str, Any], *, monotonic: Callable[[], float], deadline: float
+    conn: Conn,
+    store: HeaderStore,
+    gmail: GmailClient,
+    state: dict[str, Any],
+    *,
+    monotonic: Callable[[], float],
+    deadline: float,
 ) -> dict[str, Any]:
     """Fetch pending threads in batches until the budget is used. Commits after each batch."""
     pending: list[str] = list(state["pending_thread_ids"])
@@ -476,19 +373,16 @@ async def _process(
         retry: list[str] = []
         for thread_id, result in zip(batch, results, strict=True):
             if isinstance(result, GmailNotFound):  # vanished meanwhile: skip it
-                await _drop(conn, [thread_id])
+                await store.drop([thread_id])
                 done += 1
             elif isinstance(result, BaseException):
                 retry.append(thread_id)
                 failure = failure or result
             else:
-                await _cache_thread(conn, result, owner)
+                await _cache_thread(store, result, owner)
                 done += 1
         pending = [*retry, *pending]
-        await conn.execute("update sync_state set pending_thread_ids = %s::text[], done = %s where id", (pending, done))
-        await conn.commit()
+        state = await _saved(conn, store, pending_thread_ids=list(pending), done=done)
     if failure is not None:
         raise failure
-    state = await _state(conn)
-    await conn.commit()
     return state

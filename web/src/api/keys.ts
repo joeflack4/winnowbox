@@ -3,6 +3,8 @@ export const queryKeys = {
   session: ["session"] as const,
   status: ["status"] as const,
   inbox: ["inbox"] as const,
+  /** Signed text from the last sync, that a server which has just started continues from. */
+  checkpoint: ["checkpoint"] as const,
   labels: ["labels"] as const,
   actions: ["actions"] as const,
   /** The active-run poll. */

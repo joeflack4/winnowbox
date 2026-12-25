@@ -37,6 +37,7 @@ from app.gmail.base import (
     GmailRateLimited,
 )
 from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
+from app.gmail.headerstore import MemoryStore, store_for
 from app.gmail.tenants import SampleMailboxes
 from app.runner.base import SkillRunner
 
@@ -109,6 +110,24 @@ def require_gmail(request: Request, config: Cfg) -> GmailClient:
 
 
 Gm = Annotated[GmailClient, Depends(require_gmail)]
+
+
+def mail_not_loaded() -> ApiError:
+    return ApiError(409, "mail_not_loaded", "Your inbox is still being loaded. Try again in a moment.")
+
+
+async def _require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
+    """Dependency for changes whose answer shows the inbox: refused before anything is done while the server has no
+    picture of it (it has just started and keeps no lasting copy). The browser syncs and sends the change again."""
+    if config.gmail_mode == "real":
+        store = await store_for(conn)
+        await conn.commit()
+        if isinstance(store, MemoryStore) and store.empty:
+            raise mail_not_loaded()
+    return gmail
+
+
+LoadedGm = Annotated[GmailClient, Depends(_require_loaded, scope="function")]
 
 
 def gmail_api_error(request: Request, exc: GmailError) -> ApiError:

@@ -40,7 +40,7 @@ const previewOf = (data: ClassificationInput, version: number) => `Rules v${vers
  */
 export function installPageMocks(): PageMocks {
   const state: PageMocks = {
-    settings: { label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5 },
+    settings: { label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5, keep_mail_on_server: false },
     classification: {
       version: 3,
       skill_synced_version: 3,

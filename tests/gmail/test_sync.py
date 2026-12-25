@@ -550,7 +550,8 @@ async def test_migration_0002_keeps_rows_and_queues_a_full_sync(fresh_db: str, t
         )
         await conn.execute("update sync_state set history_id = '99', complete = true")
         await conn.commit()
-        assert (await migrate(conn))[0] == "0002_thread_counterpart.sql"
+        shutil.copy(MIGRATIONS_DIR / "0002_thread_counterpart.sql", only_first)
+        assert await migrate(conn, directory=only_first) == ["0002_thread_counterpart.sql"]
         cur = await conn.execute(
             "select id, sender, last_from_owner, sender_kind, counterpart from threads_cache order by id"
         )

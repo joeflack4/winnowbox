@@ -15,6 +15,11 @@ export function setSyncer(next: (() => Promise<void>) | null): void {
   syncer = next;
 }
 
+/** Sync now, or wait for the sync that is running. */
+export async function syncNow(): Promise<void> {
+  await syncer?.();
+}
+
 /** A sync just finished. */
 export function synced(): void {
   lastSync = Date.now();

@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import Request, Response
 
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, Gm, IdemKey, answer, idempotent, release, session_router, stored
+from app.api.common import Cfg, Conn, IdemKey, LoadedGm, answer, idempotent, release, session_router, stored
 from app.api.runflow import classify_all as _classify_all
 from app.api.runflow import run_action
 from app.api.views import action_view
@@ -92,7 +92,7 @@ async def run(
     body: s.RunActionRequest,
     conn: Conn,
     config: Cfg,
-    gmail: Gm,
+    gmail: LoadedGm,
     key: IdemKey = None,
 ) -> Response:
     """Start a skill action on threads, after the server re-checks section, action and inbox."""
@@ -110,7 +110,7 @@ async def run(
 @router.post(
     "/classify-all", operation_id="classifyAll", tags=["actions"], status_code=202, response_model=s.RunsStarted
 )
-async def classify_all(request: Request, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None) -> Response:
+async def classify_all(request: Request, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None) -> Response:
     """Classify every Uncategorized inbox thread (the app archives ``done`` threads itself first)."""
 
     async def handler() -> StoredResponse:

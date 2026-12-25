@@ -143,3 +143,31 @@ test("an open email shows a message that a sync finds, though its saved copy cou
   await page.getByRole("button", { name: "Sync" }).click();
   await expect(page.getByText("Friday instead?")).toBeVisible();
 });
+
+test("a server that has just started: the change waits, the sync continues from the browser's checkpoint, once", async ({ page, allowConsole }) => {
+  allowConsole(/status of 409/);
+  const cold = { status: 409, json: { error: { code: "mail_not_loaded", message: "Your inbox is still being loaded." } } };
+  await page.route(/\/api\/sync$/, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), checkpoint: "signed-text" } });
+  });
+  await openInbox(page);
+  await page.unroute(/\/api\/sync$/);
+
+  const sent: unknown[] = [];
+  let started = false;
+  await page.route(/\/api\/(sync|threads\/archive)$/, async (route) => {
+    const body = route.request().postDataJSON() as { checkpoint?: string };
+    if (route.request().url().endsWith("/sync")) {
+      sent.push(body.checkpoint ?? null);
+      if (body.checkpoint === undefined) return route.fulfill(cold);
+      started = true;
+      const answer = await route.fetch({ postData: { full: false } });
+      return route.fulfill({ response: answer });
+    }
+    return started ? route.continue() : route.fulfill(cold);
+  });
+  await row(page, LUNCH).getByRole("button", { name: /^Archive/ }).click();
+  await expect(row(page, LUNCH)).toHaveCount(0);
+  expect(sent).toEqual([null, "signed-text"]);
+});

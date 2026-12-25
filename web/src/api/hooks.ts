@@ -1,8 +1,9 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { eraseSavedMail, lastSession, mailEpoch, restoreThread, sessionConfirmed } from "@/cache/device-cache";
+import { syncNow } from "@/cache/freshness";
 import { useCacheSettings } from "@/cache/settings";
-import { api, setCsrfToken } from "./client";
+import { ApiError, api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
 import { resetDrafts } from "@/features/thread/drafts";
@@ -72,7 +73,18 @@ export function inboxQuery(client: QueryClient) {
     queryKey: queryKeys.inbox,
     queryFn: async () => {
       const seq = nextSeq();
-      return mergeFetchedInbox(client, await api.get<Inbox>("/api/inbox"), seq);
+      try {
+        return mergeFetchedInbox(client, await api.get<Inbox>("/api/inbox"), seq);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === "mail_not_loaded")) throw error;
+        // The server has just started and keeps no copy. On opening the app the saved inbox does until a sync that
+        // the person's choices start; otherwise sync now, which puts the inbox in place.
+        const restored = client.getQueryState<Inbox>(queryKeys.inbox);
+        if (!restored?.data || restored.dataUpdatedAt !== 0) await syncNow();
+        const inbox = client.getQueryData<Inbox>(queryKeys.inbox);
+        if (!inbox) throw error;
+        return inbox;
+      }
     },
     staleTime: 15_000,
   });

@@ -14,6 +14,7 @@ from app.core.migrate import migrate
 from app.gmail.base import GmailClient
 from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import FIXTURE_NOW
+from app.gmail.headerstore import choose_store
 from app.gmail.real import RealGmail
 from tests.gmail.gmail_server import GmailServer, install
 from tests.pgfixtures import owner_connect, system_connect
@@ -95,6 +96,8 @@ async def db(fresh_db: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
     async with await system_connect(fresh_db) as system:
         await migrate(system)
     conn = await owner_connect(fresh_db)
+    await choose_store(conn, on_server=True, now=NOW)  # the tests of the memory store turn it off
+    await conn.commit()
     try:
         yield conn
     finally:

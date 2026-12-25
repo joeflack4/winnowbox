@@ -36,6 +36,8 @@ from app.core.stores import (
 )
 from app.domain.classify import render_rules_text
 from app.domain.models import ClassificationRules, JobArgs, Run
+from app.gmail.base import GmailClient
+from app.gmail.headerstore import store_for
 from app.runner.base import (
     JobRules,
     JobSpec,
@@ -130,19 +132,18 @@ async def claim_next(
     return None if claimed is None else (claimed["id"], nonce)
 
 
-async def rebuild_spec(conn: AsyncConnection[Any], run: Run, *, nonce: str, config: Config) -> JobSpec:
+async def rebuild_spec(
+    conn: AsyncConnection[Any], run: Run, *, nonce: str, config: Config, gmail: GmailClient | None = None
+) -> JobSpec:
     """The job spec of a run that waited. Specs are never stored, so thread text is left out (the session
     reads each thread by ID through its Gmail connector) and subjects come from the header cache."""
-    cur = await conn.execute(
-        "select id, subject, last_from_owner from threads_cache where id = any(%s)", (list(run.thread_ids),)
-    )
-    cached: dict[str, Any] = {r["id"]: r for r in await cur.fetchall()}
+    cached = {h.id: h for h in await (await store_for(conn)).headers()}
     stored = dict(zip(run.thread_ids, run.thread_subjects, strict=False))
     threads = [
         JobThread(
             id=t,
-            subject=cached[t]["subject"] if t in cached else stored.get(t) or "",
-            last_message_from_owner=bool(cached[t]["last_from_owner"]) if t in cached else False,
+            subject=cached[t].subject if t in cached else stored.get(t) or "",
+            last_message_from_owner=cached[t].last_from_owner if t in cached else False,
         )
         for t in run.thread_ids
     ]
@@ -152,7 +153,9 @@ async def rebuild_spec(conn: AsyncConnection[Any], run: Run, *, nonce: str, conf
     rules: JobRules | None = None
     if run.kind == "propose_skill_update" or expected_result_kind(run.kind, handler, run.skill) == "classify":
         saved = await get_classification_rules(conn)
-        rules = JobRules(version=saved.version, text=render_rules_text(saved, await cached_classify_labels(conn)))
+        rules = JobRules(
+            version=saved.version, text=render_rules_text(saved, await cached_classify_labels(conn, gmail))
+        )
     raw: dict[str, Any] = dict(run.args)
     job_args = (
         JobArgs(
@@ -179,11 +182,16 @@ def _on_multiple(handler: str | None, args: JobArgs | None) -> str | None:
 
 
 async def _spec_for(
-    conn: AsyncConnection[Any], run_id: str, nonce: str, context: FireContext, config: Config
+    conn: AsyncConnection[Any],
+    run_id: str,
+    nonce: str,
+    context: FireContext,
+    config: Config,
+    gmail: GmailClient | None,
 ) -> JobSpec:
     run = await fetch_run(conn, run_id)
     assert run is not None
-    spec = await rebuild_spec(conn, run, nonce=nonce, config=config)
+    spec = await rebuild_spec(conn, run, nonce=nonce, config=config, gmail=gmail)
     if run_id not in context.own:
         return spec
     threads = tuple(context.inputs.get(t.id, t) for t in spec.threads)
@@ -200,6 +208,7 @@ async def drain(
     config: Config,
     now: datetime,
     context: FireContext | None = None,
+    gmail: GmailClient | None = None,
 ) -> None:
     """Fire queued runs while there is room. Commits.
 
@@ -213,7 +222,7 @@ async def drain(
         if claimed is None:
             return
         run_id, nonce = claimed
-        spec = await _spec_for(conn, run_id, nonce, context, config)
+        spec = await _spec_for(conn, run_id, nonce, context, config, gmail)
         await conn.commit()
         if not await _fire(conn, runner, spec, context, now) or monotonic() >= deadline:
             return
