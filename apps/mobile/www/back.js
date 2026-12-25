@@ -3,7 +3,10 @@
 (() => {
   const layer = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
   if (layer) {
-    const target = layer.contains(document.activeElement) ? document.activeElement : layer;
+    // A suggestions list is driven by its text box, which sits outside it.
+    const active = document.activeElement;
+    const owns = layer.id && active?.getAttribute("aria-controls") === layer.id;
+    const target = owns || layer.contains(active) ? active : layer;
     target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     return true;
   }

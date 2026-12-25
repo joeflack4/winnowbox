@@ -23,6 +23,11 @@ android {
         }
     }
     buildTypes {
+        // The APK people install must not be debuggable: that would let a computer on USB read the signed-in
+        // mailbox. Build with -Pinspect to use chrome://inspect while developing.
+        debug {
+            debuggable project.hasProperty('inspect')
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

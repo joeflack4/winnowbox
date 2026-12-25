@@ -14,7 +14,7 @@ To side-load it, either:
 - copy `app-debug.apk` to the phone, open it, and allow installs from that app when Android asks; or
 - with USB debugging on: `adb install -r app-debug.apk`.
 
-It is a debug build (no store account or signing key yet). Each CI run signs with a new debug key, so to update a
+It is a debug-signed build (no store account or signing key yet). Each CI run signs with a new debug key, so to update a
 phone, uninstall the old app first. Needs Android 8 or newer.
 
 ## Use it
@@ -36,6 +36,8 @@ cd apps/mobile
 npm ci
 npm run build:android
 ```
+
+To inspect the app's pages with `chrome://inspect`, build with `(cd android && ./gradlew assembleDebug -Pinspect)`.
 
 The APK is `android/app/build/outputs/apk/debug/app-debug.apk`. The address rules have unit tests:
 `(cd android && ./gradlew testDebugUnitTest)`.

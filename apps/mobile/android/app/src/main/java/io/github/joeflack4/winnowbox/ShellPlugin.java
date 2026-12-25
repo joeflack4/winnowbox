@@ -3,6 +3,7 @@ package io.github.joeflack4.winnowbox;
 import android.content.Intent;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
+import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -43,6 +44,11 @@ public class ShellPlugin extends Plugin {
     }
 
     private void show(String origin, PluginCall call) {
+        // The owner left the screen while the check ran: change nothing.
+        if (!getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
+            call.reject("Cancelled.");
+            return;
+        }
         String before = Saved.address(getContext());
         if (before != null && !before.equals(origin)) {
             // A different server: nothing from the old one comes along.
