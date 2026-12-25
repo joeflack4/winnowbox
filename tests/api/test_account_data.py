@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -14,12 +17,15 @@ from app.billing.service import Billing
 from app.billing.stripe import StandInApi
 from app.core import clock
 from app.core.account_data import EXPORTED, LEFT_OUT, delete_account, remove_unused_accounts
-from app.core.auth import LOGIN_PER_ADDRESS_LIMIT
+from app.core.auth import CONFIRM_PER_ACCOUNT_LIMIT, LOGIN_PER_ADDRESS_LIMIT
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
 from tests.api.test_isolation import sign_up
 from tests.conftest import ORIGIN, OWNER_EMAIL, PASSWORD, Wb, WbFactory
 from tests.pgfixtures import system_connect
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import remove_unused_accounts as script  # type: ignore[import-not-found]
 
 BEAS_PASSWORD = "bea's own password"
 ENV = {"SIGNUPS_OPEN": "1", "PAYMENTS_MODE": "standin"}
@@ -140,6 +146,91 @@ async def test_it_asks_for_the_password_again_and_limits_the_tries(make_wb: WbFa
     assert await query(owner, "select 1 from users where id = %s", bea_id)
 
 
+async def test_a_stolen_session_cannot_guess_the_password_from_many_addresses(make_wb: WbFactory) -> None:
+    owner = await make_wb(env=ENV)
+    bea = await sign_up(owner)
+
+    def from_address(n: int) -> dict[str, str]:
+        return {"X-Forwarded-For": f"203.0.113.{n}"}
+
+    for n in range(CONFIRM_PER_ACCOUNT_LIMIT):
+        if n % 2:
+            r = await bea.post("/api/account/delete", {"password": "guess"}, headers=from_address(n))
+        else:
+            r = await bea.post(
+                "/api/account/password",
+                {"current_password": "guess", "new_password": "something new"},
+                headers=from_address(n),
+            )
+        assert r.status_code == 403, r.text
+    r = await bea.post("/api/account/delete", {"password": BEAS_PASSWORD}, headers=from_address(99))
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
+    r = await bea.post(
+        "/api/account/password",
+        {"current_password": BEAS_PASSWORD, "new_password": "something new"},
+        headers=from_address(100),
+    )
+    assert r.status_code == 429
+
+
+async def test_deleting_does_not_make_room_under_the_daily_sign_up_limit(
+    make_wb: WbFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await make_wb(env=ENV)
+    monkeypatch.setattr("app.core.auth.SIGNUP_OVERALL_LIMIT", 2)
+    bea = await sign_up(owner)
+    assert (await delete(bea, {"password": BEAS_PASSWORD})).status_code == 204
+    await sign_up(owner, "cal@example.com")
+    r = await owner.client.post(
+        "/api/signup",
+        json={"email": "dee@example.com", "password": "dee's own password", "features": ["inbox"]},
+        headers={"Origin": ORIGIN},
+    )
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("PATCH", "/api/account", {"features": ["inbox", "fresh_start"]}),
+        ("PATCH", "/api/settings", {"row_buttons": 4}),
+    ],
+)
+async def test_any_change_even_on_the_first_day_counts_as_use(
+    make_wb: WbFactory, change: tuple[str, str, dict[str, Any]]
+) -> None:
+    owner = await make_wb(env=ENV)
+    bea = await sign_up(owner)
+    await sign_up(owner, "idle@example.com")
+    assert (await bea.send(*change)).status_code == 200
+    await query(owner, "delete from idempotency_keys")
+    listed = await remove_unused_accounts(owner.app.state.pool, now=clock.now() + timedelta(days=400), months=6)
+    assert [r["email"] for r in listed] == ["idle@example.com"]
+
+
+def test_the_script_removes_only_after_the_exact_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deleted: list[Any] = []
+    row = {"id": OWNER_ID, "email": "idle@example.com", "created_at": clock.now()}
+
+    async def fake(db: Database, *, delete: bool = False, **kw: Any) -> list[dict[str, Any]]:
+        if delete:
+            deleted.append(kw["only"])
+        return [row]
+
+    monkeypatch.setattr(script, "remove_unused_accounts", fake)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://someone:hidden-word@db.example.com/x")
+    monkeypatch.setattr("sys.stdin", io.StringIO("1\n"))  # not a terminal
+    for argv in (["--delete"], ["--delete", "--yes-delete-2"]):
+        assert script.main(argv) == 1
+    assert not deleted
+    assert script.main(["--delete", "--yes-delete-1"]) == 0
+    assert deleted == [[OWNER_ID]]
+    out = capsys.readouterr().out
+    assert "db.example.com" in out and "hidden-word" not in out and "someone" not in out
+
+
 async def test_the_owner_can_never_be_deleted(make_wb: WbFactory) -> None:
     owner = await make_wb(env=ENV)
     before = await everything(owner, OWNER_ID)
@@ -148,7 +239,9 @@ async def test_the_owner_can_never_be_deleted(make_wb: WbFactory) -> None:
         assert (r.status_code, r.json()["error"]["code"]) == (403, "account_protected")
     stored = (await query(owner, "select password_hash from users where id = %s", OWNER_ID))[0]["password_hash"]
     with pytest.raises(ApiError):
-        await delete_account(owner.app.state.pool, owner.app.state.config, OWNER_ID, checked_hash=stored)
+        await delete_account(
+            owner.app.state.pool, owner.app.state.config, OWNER_ID, checked_hash=stored, now=clock.now()
+        )
     assert await everything(owner, OWNER_ID) == before
 
 

@@ -223,7 +223,7 @@ People can delete their own account in Settings. Removing accounts that were nev
 .venv/bin/python scripts/remove_unused_accounts.py --months 6
 ```
 
-To remove them, run it again with `--delete`. This can't be undone, so take a database backup first. To have it happen regularly you would have to set up a schedule yourself; there is none. Before you do, say in the privacy policy (`docs/PRIVACY.md`) how long unused accounts are kept.
+To remove them, run it again with `--delete`. It shows the list and the database host, and asks you to type the number of accounts. This can't be undone, so take a database backup first. To have it happen regularly you would have to set up a schedule yourself; there is none. Before you do, say in the privacy policy (`docs/PRIVACY.md`) how long unused accounts are kept.
 
 ### Sign in with Google (optional)
 

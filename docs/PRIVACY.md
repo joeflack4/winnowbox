@@ -40,6 +40,7 @@ We don't send email, so your address isn't confirmed.
 | --- | --- |
 | Wrong sign-ins: keyed hashes of the email address tried and of the internet address it came from | About a day at most |
 | Sign-ups and sign-ins with Google: a keyed hash of the internet address | About a day at most |
+| When an account is deleted within a day of being made: that time, with no name, so that the daily sign-up limit holds | About a day |
 | A count of how much AI reading everyone did each day. It names nobody | Kept |
 | If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
 

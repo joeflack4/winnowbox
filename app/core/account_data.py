@@ -10,11 +10,12 @@ does, when somebody runs it (docs/SETUP.md, "Accounts nobody used").
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from app.core.auth import email_key, session_cache
+from app.core.auth import DELETED_SIGNUP, SIGNUP_OVERALL_WINDOW, confirm_key, email_key, session_cache
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
@@ -44,7 +45,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "runs": ("id", "action_id", "kind", "status", "thread_ids", "thread_subjects", "args", "session_url", "result",
              "error_code", "fired_at", "created_at", "updated_at", "finished_at"),
     "run_threads": ("run_id", "thread_id", "action_id", "active"),
-    "idempotency_keys": ("key", "route", "status", "response_code", "response", "created_at"),
+    "idempotency_keys": ("key", "route", "status", "response_code", "created_at"),
     "sync_state": ("id", "history_id", "full_synced_at", "synced_at", "complete", "phase", "total", "done",
                    "pending_thread_ids", "target_history_id", "started_at", "lease_until"),
     "labels_cache": ("id", "name", "type"),
@@ -68,7 +69,7 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "sessions": ("token_hash",),
     "known_devices": ("device_hash",),
     "runs": ("nonce_hash",),
-    "idempotency_keys": ("request_hash",),
+    "idempotency_keys": ("request_hash", "response"),  # an answer can hold a checkout or portal address
     "sync_state": ("mailbox_hash",),
     "fresh_start_runs": ("lease_token", "lease_until"),
     "payment_customers": ("open_checkout_id",),
@@ -94,7 +95,9 @@ async def export_account(db: Database, user_id: UUID) -> dict[str, list[dict[str
     return out
 
 
-async def delete_account(db: Database, config: Config, user_id: UUID, *, checked_hash: str | None) -> None:
+async def delete_account(
+    db: Database, config: Config, user_id: UUID, *, checked_hash: str | None, now: datetime
+) -> None:
     """Delete an account and, by the database's cascades, every row that belongs to it, sessions included.
 
     Never the owner's: refused here and again in the statement. ``checked_hash`` is what ``confirm_identity``
@@ -104,14 +107,22 @@ async def delete_account(db: Database, config: Config, user_id: UUID, *, checked
     async with db.system() as conn:
         cur = await conn.execute(
             "delete from users where id = %s and not is_owner and password_hash is not distinct from %s "
-            "returning email",
+            "returning email, created_at",
             (user_id, checked_hash),
         )
         row = await cur.fetchone()
         if row is None:
             raise ApiError(403, "invalid_credentials", "The account changed meanwhile. Try again.")
         # Not tied to the account by a key: the wrong sign-ins counted for its address.
-        await conn.execute("delete from login_failures where email_hash = %s", (email_key(config, row["email"]),))
+        await conn.execute(
+            "delete from login_failures where email_hash = any(%s)",
+            ([email_key(config, row["email"]), confirm_key(config, row["email"])],),
+        )
+        if row["created_at"] > now - SIGNUP_OVERALL_WINDOW:  # deleting doesn't make room for another sign-up today
+            await conn.execute(
+                "insert into signup_attempts (addr_hash, attempted_at) values (%s, %s)",
+                (DELETED_SIGNUP, row["created_at"]),
+            )
     session_cache(db).drop_user(user_id)
 
 
@@ -121,7 +132,10 @@ async def delete_account(db: Database, config: Config, user_id: UUID, *, checked
 UNUSED_MONTHS_LEAST = 3
 
 #: No sign-in since ``before`` and no trace of anything done. When in doubt an account is kept.
-_UNUSED = """
+#: ``seeded`` is when the account's first settings were written (with its built-in actions, in one transaction):
+#: anything written later, even the same day, was a change or a later version of the app at a sign-in.
+_SEEDED = "(select min(a.created_at) from actions a where a.user_id = u.id and a.seed_key is not null)"
+_UNUSED = f"""
   not u.is_owner and u.id <> %(owner)s and u.created_at < %(before)s
   and not exists (select 1 from sessions x where x.user_id = u.id and x.expires_at > %(now)s)
   and not exists (select 1 from known_devices x where x.user_id = u.id and x.seen_at >= %(before)s)
@@ -131,26 +145,35 @@ _UNUSED = """
   and not exists (select 1 from sample_mailboxes x where x.user_id = u.id)
   and not exists (select 1 from payment_customers x where x.user_id = u.id)
   and not exists (select 1 from idempotency_keys x where x.user_id = u.id)
+  and not exists (select 1 from pipeline_steps x where x.user_id = u.id)
   and not exists (select 1 from actions x where x.user_id = u.id
                   and (x.seed_key is null or x.deleted_at is not null or x.updated_at > x.created_at))
-  and not exists (select 1 from classification_rules x where x.user_id = u.id and x.version > 1)
-  and not exists (select 1 from settings x where x.user_id = u.id and x.updated_at > u.created_at + interval '1 day')
+  and not exists (select 1 from classification_rules x where x.user_id = u.id
+                  and (x.version > 1 or x.skill_synced_version > 0 or x.updated_at > {_SEEDED}))
+  and not exists (select 1 from skills x where x.user_id = u.id and (x.source <> 'seed' or x.seen_at > {_SEEDED}))
+  and not exists (select 1 from settings x where x.user_id = u.id
+                  and (x.key = 'features_changed' or x.updated_at > {_SEEDED}))
 """
 
 
 async def remove_unused_accounts(
-    db: Database, *, now: datetime, months: int, delete: bool = False
+    db: Database, *, now: datetime, months: int, delete: bool = False, only: Sequence[UUID] | None = None
 ) -> list[dict[str, Any]]:
-    """The accounts nobody used for ``months``, oldest first. Only with ``delete`` are they removed."""
+    """The accounts nobody used for ``months``, oldest first. Only with ``delete`` are they removed, and with
+    ``only`` none but those (the ones somebody has just looked at)."""
     if months < UNUSED_MONTHS_LEAST:
         raise ValueError(f"months must be at least {UNUSED_MONTHS_LEAST}")
-    args = {"owner": OWNER_ID, "now": now, "before": now - timedelta(days=30 * months)}
+    args: dict[str, Any] = {"owner": OWNER_ID, "now": now, "before": now - timedelta(days=30 * months)}
+    where = _UNUSED
+    if only is not None:
+        where += " and u.id = any(%(only)s)"
+        args["only"] = list(only)
     async with db.system() as conn:
         if delete:
-            sql = f"delete from users u where {_UNUSED} returning u.id, u.email, u.created_at"
+            sql = f"delete from users u where {where} returning u.id, u.email, u.created_at"
         else:
             await conn.execute("set transaction read only")
-            sql = f"select u.id, u.email, u.created_at from users u where {_UNUSED}"
+            sql = f"select u.id, u.email, u.created_at from users u where {where}"
         cur = await conn.execute(sql, args)
         rows = list(await cur.fetchall())
     return sorted(rows, key=lambda r: (r["created_at"], r["id"]))

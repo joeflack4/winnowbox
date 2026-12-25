@@ -138,7 +138,7 @@ async def post_delete(
     )
     billing: Billing = request.app.state.billing
     async with billing.closing(user):
-        await delete_account(db, config, user.id, checked_hash=checked)
+        await delete_account(db, config, user.id, checked_hash=checked, now=clock.now())
     request.app.state.samples.drop(user.id)
     logger.info("an account was deleted")  # never whose
     response = Response(status_code=204)
