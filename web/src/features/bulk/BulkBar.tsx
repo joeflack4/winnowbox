@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, CircleAlert, CheckCheck, FolderInput, Tag, Trash2, X } from "lucide-react";
+import { Archive, ChevronDown, CircleAlert, CheckCheck, Eye, EyeOff, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useRef, useState } from "react";
 import type { Label, ThreadResult } from "@/api/models";
@@ -19,6 +19,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { runStartedToast } from "@/features/inbox/commands";
+import { isIgnored, useIgnore } from "@/features/inbox/ignore";
 import { LabelPicker, LabelPopoverContent } from "@/features/inbox/LabelPicker";
 import { MoveItems } from "@/features/inbox/RowActions";
 import type { BulkBarProps } from "@/features/inbox/slots";
@@ -49,6 +50,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const archive = useArchive();
   const trash = useTrash();
   const runAction = useRunAction();
+  const { ignore, stopIgnoring } = useIgnore(labels);
 
   const guard = useRef(false);
   const [working, setWorking] = useState(false);
@@ -61,6 +63,8 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const ids = useMemo(() => [...new Set(items.map((item) => item.threadId))], [items]);
   const count = ids.length;
   const showConfirm = allInAiSections(items, sectionByKey);
+  const ignoredIds = ids.filter((id) => isIgnored(threads[id]?.label_ids ?? [], labels));
+  const toIgnore = ids.filter((id) => !ignoredIds.includes(id));
   const skillActions = useMemo(() => bulkActionItems(items, sectionByKey, actions), [items, sectionByKey, actions]);
 
   const subjectOf = (id: string) => threads[id]?.subject.trim() || "(no subject)";
@@ -105,6 +109,10 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
     );
   const doConfirm = () => perform(() => confirm.mutateAsync({ items: confirmItems(items, sectionByKey) }), "Confirmed");
   const doArchive = () => perform(() => archive.mutateAsync({ thread_ids: ids }), "Archived");
+  const doIgnore = () =>
+    perform(() => ignore(toIgnore), "Ignored", (n) => `Ignored ${plural(n, "email")}`);
+  const doStopIgnoring = () =>
+    perform(() => stopIgnoring(ignoredIds), "Stopped ignoring", (n) => `Stopped ignoring ${plural(n, "email")}`);
   const doTrash = () => perform(() => trash.mutateAsync({ thread_ids: ids }), "Moved to trash");
 
   const doRun = async (actionId: string, label: string) => {
@@ -206,6 +214,19 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
           <Archive aria-hidden className="size-3.5" />
           Archive
         </Button>
+
+        {toIgnore.length > 0 ? (
+          <Button size="sm" disabled={working} onClick={() => void doIgnore()}>
+            <EyeOff aria-hidden className="size-3.5" />
+            Ignore
+          </Button>
+        ) : null}
+        {ignoredIds.length > 0 ? (
+          <Button size="sm" disabled={working} onClick={() => void doStopIgnoring()}>
+            <Eye aria-hidden className="size-3.5" />
+            Stop ignoring
+          </Button>
+        ) : null}
 
         {skillActions.length > 0 ? (
           <Menu>
