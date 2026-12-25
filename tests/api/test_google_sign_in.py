@@ -27,6 +27,7 @@ from app.core.config import config_for
 from app.core.db import OWNER_ID
 from app.core.google_signin import AUTH_URL, KEYS_URL, TOKEN_URL
 from tests.conftest import ORIGIN, OWNER_EMAIL, PASSWORD, Wb, WbFactory
+from tests.pgfixtures import system_connect
 
 CLIENT_ID = "1234567890-abcdefg.apps.googleusercontent.com"
 CLIENT_SECRET = "client-secret-for-tests"
@@ -142,7 +143,7 @@ async def sign_in(client: httpx.AsyncClient, google: Google, **headers: str) -> 
 
 
 async def one(wb: Wb, sql: str, *params: Any) -> Any:
-    async with wb.app.state.pool.system() as conn:
+    async with await system_connect(wb.dsn) as conn:
         row = await (await conn.execute(sql, params)).fetchone()
     assert row is not None
     return next(iter(row.values()))
@@ -355,7 +356,7 @@ async def test_closed_sign_ups_make_no_account_but_existing_ones_sign_in(make_wb
     wb = await make_wb(login=False, env=ENV)
     assert refused(await sign_in(wb.client, google))
     assert await one(wb, "select count(*) from users") == 1
-    async with wb.app.state.pool.system() as conn:
+    async with await system_connect(wb.dsn) as conn:
         await conn.execute("insert into users (email, google_sub) values (%s, %s)", (EMAIL, SUB))
     r = await sign_in(browser(wb), google, **{"X-Forwarded-For": "203.0.113.30"})
     assert (r.status_code, r.headers["location"]) == (303, "/")

@@ -15,6 +15,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
+import psycopg
 from fastapi import FastAPI
 from psycopg import AsyncConnection
 
@@ -25,12 +26,12 @@ from app.core.auth import KNOWN_DEVICE_FOR, prepare_owner
 from app.core.config import Config, config_for, load_config
 from app.core.db import OWNER_ID, Database
 from app.core.idempotency import purge_old_keys
-from app.core.isolation import verify_isolation
-from app.core.migrate import migrate
+from app.core.isolation import verify_isolation, verify_logins
+from app.core.migrate import migrate, pending
 from app.core.seed import seed
 from app.gmail.tenants import SampleMailboxes
 
-__all__ = ["purge_expired", "shutdown", "startup"]
+__all__ = ["purge_expired", "purge_sign_in", "shutdown", "startup"]
 
 logger = logging.getLogger("winnowbox.lifecycle")
 
@@ -47,12 +48,20 @@ def _factory(module: str, name: str) -> Any | None:
 
 async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     """Delete idempotency keys older than 48 hours, finished runs older than 90 days and old
-    sign-in records, for everybody (a system connection)."""
+    sign-in records, for everybody (a system connection).
+
+    With separate logins, the first part is done by the database function ``winnowbox_purge`` instead
+    (scripts/db_logins.sql): keep the two in step."""
     await purge_old_keys(conn, now=now)
     await conn.execute("delete from runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,))
     await conn.execute(
         "delete from fresh_start_runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,)
     )
+    await purge_sign_in(conn, now=now)
+
+
+async def purge_sign_in(conn: AsyncConnection[Any], *, now: datetime) -> None:
+    """The sign-in part of ``purge_expired``, which the auth login may do. Commits."""
     await conn.execute("delete from login_failures where failed_at < %s", (now - LOGIN_FAILURE_RETENTION,))
     await conn.execute("delete from sessions where expires_at < %s", (now,))
     await conn.execute("delete from signup_attempts where attempted_at < %s", (now - LOGIN_FAILURE_RETENTION,))
@@ -71,13 +80,44 @@ def _make_billing(config: Config, db: Database) -> Billing:
     return Billing(db, config.payments_mode, api, secret, config.origin)
 
 
+def _database(config: Config) -> Database:
+    if config.request_database_url is None:
+        return Database(config.database_url)
+    return Database(
+        config.request_database_url,
+        auth_dsn=config.auth_database_url,
+        owner_dsn=config.database_url or None,  # only ever set together with test hooks
+    )
+
+
+async def _check_split(db: Database, config: Config) -> None:
+    """Start-up with separate logins: no migrating here (the deploy step did it), only checks and the purge."""
+    async with db.request_login() as conn:
+        try:
+            missing = await pending(conn)
+        except psycopg.errors.InsufficientPrivilege:
+            raise RuntimeError("the database logins aren't set up: run scripts/db_logins.sql") from None
+        if missing:
+            raise RuntimeError(
+                f"the database needs migrating ({', '.join(missing)}): run python -m app.core.migrate as the owner"
+            )
+    await verify_logins(db, billing=config.payments_mode != "off")
+    async with db.request_login() as conn:
+        await conn.execute("select winnowbox_purge()")
+    async with db.auth() as conn:
+        await purge_sign_in(conn, now=clock.now())
+
+
 async def startup(app: FastAPI) -> None:
     """Load config, migrate, seed, build the adapters and put them on ``app.state``."""
     config: Config = load_config()
-    db = Database(config.database_url)
-    async with db.system() as conn:
-        await migrate(conn)
-        await purge_expired(conn, now=clock.now())
+    db = _database(config)
+    if db.split:
+        await _check_split(db, config)
+    else:
+        async with db.system() as conn:
+            await migrate(conn)
+            await purge_expired(conn, now=clock.now())
     await verify_isolation(db)
     await prepare_owner(db, config)
     async with db.connection(OWNER_ID) as conn:

@@ -12,13 +12,19 @@ Two kinds of connection:
   transaction it switches to the role ``winnowbox_app`` and names the person, both only for that transaction
   (the pooled endpoint keeps nothing longer, and the next client must not inherit it). Row-level security then
   hides everyone else's rows, also from a query that forgets its ``where``. This is what routes get.
-- ``Database.system()`` sees everything. Only for start-up, sign-in and sign-up.
+- ``Database.auth()`` is for sign-in, sign-up and one's own account; ``Database.billing()`` for payment records.
+- ``Database.system()`` is the database owner and sees everything: start-up and test hooks only.
+
+One login or three (docs/runbooks/separate-db-logins.md). With only ``DATABASE_URL``, all of these are the owner's
+login. With a request address and an auth address, ``connection`` uses a login that can only switch to
+``winnowbox_app``, ``auth`` one that only reaches the sign-in tables, and the running app has no owner login:
+``system()`` raises. Migrations then run in the deploy step (``python -m app.core.migrate``).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 from uuid import UUID
@@ -30,7 +36,7 @@ from psycopg.rows import dict_row
 
 from app.core.errors import ApiError
 
-__all__ = ["APP_ROLE", "OWNER_ID", "Database", "UserConnection", "get_conn"]
+__all__ = ["APP_ROLE", "BILLING_ROLE", "OWNER_ID", "Database", "UserConnection", "get_conn"]
 
 #: Most connections one process holds open at once.
 MAX_CONNECTIONS = 10
@@ -38,6 +44,8 @@ SYSTEM_CONNECTIONS = 5
 CONNECT_TIMEOUT_SECONDS = 15
 #: The role that row-level security applies to (migration 0006).
 APP_ROLE = "winnowbox_app"
+#: With separate logins, what the auth login switches to for payment records (scripts/db_logins.sql).
+BILLING_ROLE = "winnowbox_billing"
 #: The owner's row in ``users`` (migration 0006).
 OWNER_ID = UUID("00000000-0000-4000-8000-000000000001")
 
@@ -100,8 +108,20 @@ class UserConnection(AsyncConnection[Any]):
 class Database:
     """Hands out connections to one Postgres database. Stored as ``app.state.pool``."""
 
-    def __init__(self, dsn: str, *, max_connections: int = MAX_CONNECTIONS) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        auth_dsn: str | None = None,
+        owner_dsn: str | None = None,
+        max_connections: int = MAX_CONNECTIONS,
+    ) -> None:
+        """``dsn`` alone: one login, the owner's, for everything. With ``auth_dsn``: ``dsn`` is the request login,
+        and ``owner_dsn`` is normally ``None`` (only tests with test hooks give it)."""
+        self.split = auth_dsn is not None
         self._dsn = dsn
+        self._auth_dsn = auth_dsn or dsn
+        self._owner_dsn = owner_dsn if self.split else dsn
         self._slots = asyncio.Semaphore(max_connections)
         # Separate, so a request that holds its own connection and needs a system one can't wait for itself.
         self._system_slots = asyncio.Semaphore(SYSTEM_CONNECTIONS)
@@ -109,18 +129,20 @@ class Database:
     def __repr__(self) -> str:
         return "Database(<dsn hidden>)"
 
-    async def _connect(self) -> AsyncConnection[dict[str, Any]]:
+    async def _connect(self, dsn: str) -> AsyncConnection[dict[str, Any]]:
         return await AsyncConnection.connect(
-            self._dsn,
+            dsn,
             row_factory=dict_row,
             prepare_threshold=None,
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
 
     @asynccontextmanager
-    async def _use(self, user_id: UUID | None) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
-        async with self._system_slots if user_id is None else self._slots:
-            conn = await self._connect() if user_id is None else await UserConnection.open_for(self._dsn, user_id)
+    async def _use(
+        self, slots: asyncio.Semaphore, open_one: Callable[[], Awaitable[AsyncConnection[dict[str, Any]]]]
+    ) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        async with slots:
+            conn = await open_one()
             try:
                 yield conn
                 await conn.commit()
@@ -135,14 +157,38 @@ class Database:
         """One person's connection. It commits when the block ends well, rolls back on an error, then closes."""
         if not isinstance(user_id, UUID):
             raise TypeError("connection() needs a user id")
-        async with self._use(user_id) as conn:
+        async with self._use(self._slots, lambda: UserConnection.open_for(self._dsn, user_id)) as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def auth(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        """For sign-in, sign-up and one's own account: ``users``, ``sessions`` and the sign-in tables, for everyone.
+        Never give it to a route's ordinary code. Commits, rolls back and closes like ``connection``."""
+        async with self._use(self._system_slots, lambda: self._connect(self._auth_dsn)) as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def billing(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        """For ``app/billing`` only: payment records and leases. ONE transaction: don't commit inside the block."""
+        async with self.auth() as conn:
+            if self.split:
+                await conn.execute(f"set local role {BILLING_ROLE}")
             yield conn
 
     @asynccontextmanager
     async def system(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
-        """A connection that sees every person's rows: start-up, sign-in and sign-up only. Never give it to a route's
-        ordinary code. Commits, rolls back and closes like ``connection``."""
-        async with self._use(None) as conn:
+        """The owner's login, which sees every person's rows: start-up with one login, and test hooks. With separate
+        logins the running app doesn't have it, and this raises."""
+        owner = self._owner_dsn
+        if owner is None:
+            raise RuntimeError("the running app has no owner login")
+        async with self._use(self._system_slots, lambda: self._connect(owner)) as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def request_login(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+        """The request login with no role and no person: for start-up's checks only."""
+        async with self._use(self._system_slots, lambda: self._connect(self._dsn)) as conn:
             yield conn
 
     async def close(self) -> None:

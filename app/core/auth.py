@@ -324,7 +324,7 @@ async def _read_session(db: Database, token: str, now: datetime) -> SessionData 
     cache = session_cache(db)
     user = cache.get(hashed, now)
     if user is None:
-        async with db.system() as conn:
+        async with db.auth() as conn:
             cur = await conn.execute(
                 f"select {', '.join('u.' + c for c in _USER_COLUMNS.split(', '))}, s.expires_at "  # noqa: S608
                 "from sessions s join users u on u.id = s.user_id where s.token_hash = %s and s.expires_at > %s",
@@ -341,7 +341,7 @@ async def _read_session(db: Database, token: str, now: datetime) -> SessionData 
 async def end_session(db: Database, token: str | None, user_id: UUID) -> None:
     """Sign out: the session can't be used again, even by someone who copied the cookie."""
     if token:
-        async with db.system() as conn:
+        async with db.auth() as conn:
             await conn.execute(
                 "delete from sessions where token_hash = %s and user_id = %s", (_token_hash(token), user_id)
             )
@@ -503,7 +503,7 @@ async def _count_login_try(
     Returns the try's id (deleted again when the password was right) and the account's row."""
     since = now - LOGIN_WINDOW
     refused: ApiError | None = None
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await _lock(conn, [f"login-addr:{addr}", f"login-email:{email_hash}"])
         await conn.execute("delete from login_failures where failed_at <= %s", (since,))
         cur = await conn.execute(
@@ -548,7 +548,7 @@ async def _count_login_try(
 async def _count_signup_try(db: Database, *, addr: str, now: datetime) -> None:
     """At most a few tries from one address in an hour, and a number of new accounts in a day for everyone."""
     refused: ApiError | None = None
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await _lock(conn, ["signup"])
         await conn.execute("delete from signup_attempts where attempted_at <= %s", (now - SIGNUP_OVERALL_WINDOW,))
         cur = await conn.execute(
@@ -587,12 +587,12 @@ async def sign_in(
     try:
         right: bool = await _gate.run(verify_password, password, stored or _NO_ACCOUNT_HASH)
     except ApiError:  # busy: the password wasn't looked at, so it doesn't count
-        async with db.system() as conn:
+        async with db.auth() as conn:
             await conn.execute("delete from login_failures where id = %s", (try_id,))
         raise
     if not (right and account and stored):
         raise ApiError(401, "invalid_credentials", "Wrong email or password")
-    async with db.system() as conn:
+    async with db.auth() as conn:
         # The password may have changed while it was being checked: then this sign-in is no longer good.
         cur = await conn.execute(
             "select 1 from users where id = %s and password_hash = %s for share", (account["id"], stored)
@@ -623,7 +623,7 @@ async def sign_up(
     addr = _keyed(config, "addr", address)
     await _count_signup_try(db, addr=addr, now=now)
     hashed: str = await _gate.run(hash_password, password)
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute(
             "insert into users (email, password_hash, features, created_at) values (%s, %s, %s, %s) "
             "on conflict (email) do nothing returning id",
@@ -652,7 +652,7 @@ async def count_address_try(db: Database, config: Config, *, address: str, now: 
     addr = address_key(config, address)
     refused: ApiError | None = None
     try_id = 0
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await _lock(conn, [f"login-addr:{addr}"])
         await conn.execute("delete from login_failures where failed_at <= %s", (now - LOGIN_WINDOW,))
         cur = await conn.execute(
@@ -676,7 +676,7 @@ async def count_address_try(db: Database, config: Config, *, address: str, now: 
 
 async def forget_try(db: Database, try_id: int) -> None:
     """Take back a try counted by ``count_address_try``: the sign-in was good."""
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await conn.execute("delete from login_failures where id = %s", (try_id,))
 
 
@@ -698,7 +698,7 @@ async def sign_in_with_google(
 
     Raises ``signups_closed`` (403), ``rate_limited`` (429) or ``email_taken`` (409)."""
     is_new = False
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute("select id, is_owner from users where google_sub = %s", (sub,))
         account = await cur.fetchone()
         if account is None:
@@ -718,7 +718,7 @@ async def sign_in_with_google(
             raise ApiError(403, "signups_closed", "Sign-ups are closed at the moment")
         await _count_signup_try(db, addr=address_key(config, address), now=now)
         is_new = True
-    async with db.system() as conn:
+    async with db.auth() as conn:
         if account is None:
             cur = await conn.execute(
                 "insert into users (email, google_sub, features, created_at) values (%s, %s, %s, %s) "
@@ -768,12 +768,12 @@ async def change_password(
         right = stored is not None and await _gate.run(verify_password, current, stored)
         hashed: str = await _gate.run(hash_password, new) if right else ""
     except ApiError:  # busy: the password wasn't looked at, so it doesn't count
-        async with db.system() as conn:
+        async with db.auth() as conn:
             await conn.execute("delete from login_failures where id = %s", (try_id,))
         raise
     if not right:
         raise ApiError(403, "invalid_credentials", "The current password isn't right")
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute(
             "update users set password_hash = %s, must_change_password = false "
             "where id = %s and password_hash = %s returning id",
@@ -790,7 +790,7 @@ async def change_password(
 
 async def set_features(db: Database, user: User, features: Sequence[str]) -> User:
     """Choose which parts of the app this person uses."""
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute(
             f"update users set features = %s where id = %s returning {_USER_COLUMNS}",  # noqa: S608
             (_ordered(features), user.id),
@@ -807,7 +807,7 @@ async def prepare_owner(db: Database, config: Config) -> None:
 
     Never replaces a password or an address that is there, so a change made in the app stays."""
     email = normalize_email(config.core.owner_email or "")
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await conn.execute(
             "update users set password_hash = coalesce(password_hash, %s) where id = %s",
             (config.core.password_hash, OWNER_ID),

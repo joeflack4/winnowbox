@@ -21,6 +21,8 @@ Name                   Meaning
 ``<NAME>_FILE``        For each of the four names above, a path to a file holding the same JSON
                        (a mounted secret). Used only when ``<NAME>`` itself is not set.
 ``DATABASE_URL``       Postgres address. Wins over ``database_url`` in the core secret (CI, tests).
+``DATABASE_REQUEST_URL``, ``DATABASE_AUTH_URL``  Separate logins instead (off unless set; also the core secret's
+                       ``request_database_url`` and ``auth_database_url``). docs/runbooks/separate-db-logins.md.
 ``PUBLIC_BASE_URL``    The app's public origin, for example ``https://app.example.com``. Builds the
                        callback URL, the allowed ``Origin`` and the cookie flavour. ``http`` is
                        accepted only for ``localhost``, ``127.0.0.1`` and ``[::1]``. Defaults to
@@ -106,6 +108,8 @@ class CoreSecrets:
     """The ``winnowbox-core`` secret. Any field may be ``None`` (login then always fails)."""
 
     database_url: str | None = None
+    request_database_url: str | None = None
+    auth_database_url: str | None = None
     password_hash: str | None = None
     session_key: str | None = None
     agent_token_hash: str | None = None
@@ -173,6 +177,8 @@ class Config(BaseSettings):
     runner_mode: Literal["demo", "disabled", "routine", "local"] = "demo"
     runner_delivery: Literal["callback", "connector"] = "callback"
     database_url: str = Field(repr=False)
+    request_database_url: str | None = Field(default=None, repr=False)
+    auth_database_url: str | None = Field(default=None, repr=False)
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL
     inbox_max_threads: int = Field(default=300, ge=1, le=5000)
     run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
@@ -309,6 +315,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     core_name = SECRET_ENV_NAMES["core"]
     core = CoreSecrets(
         database_url=_text(core_raw, core_name, "database_url"),
+        request_database_url=_text(core_raw, core_name, "request_database_url"),
+        auth_database_url=_text(core_raw, core_name, "auth_database_url"),
         password_hash=_text(core_raw, core_name, "password_hash"),
         session_key=_text(core_raw, core_name, "session_key"),
         agent_token_hash=_text(core_raw, core_name, "agent_token_hash"),
@@ -342,11 +350,19 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     stripe = _stripe_secrets(env, payments_mode)
     hf_raw = _read_secret_json(env, SECRET_ENV_NAMES["hf"]) or {}
 
-    database_url = env.get("DATABASE_URL") or core.database_url
-    if not database_url:
-        raise ConfigError("DATABASE_URL is not set and the core secret has no database_url")
-
     test_hooks = _parse_bool("TEST_HOOKS", env.get("TEST_HOOKS", ""))
+    database_url = env.get("DATABASE_URL") or core.database_url
+    request_url = env.get("DATABASE_REQUEST_URL") or core.request_database_url
+    auth_url = env.get("DATABASE_AUTH_URL") or core.auth_database_url
+    if request_url or auth_url:  # separate logins: the running app must not hold the owner's
+        if not (request_url and auth_url):
+            raise ConfigError("separate database logins need both request_database_url and auth_database_url")
+        if database_url:
+            raise ConfigError("remove DATABASE_URL and database_url when request and auth logins are set")
+        # Test hooks empty the accounts, which only the owner can. Never on Cloud Run.
+        database_url = env.get("DATABASE_OWNER_URL", "") if test_hooks and not env.get("K_SERVICE") else ""
+    elif not database_url:
+        raise ConfigError("DATABASE_URL is not set and the core secret has no database_url")
     gmail_mode = env.get("GMAIL_MODE", "demo") or "demo"
     runner_mode = env.get("RUNNER_MODE", "demo") or "demo"
 
@@ -359,6 +375,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "gmail_mode": gmail_mode,
         "runner_mode": runner_mode,
         "database_url": database_url,
+        "request_database_url": request_url,
+        "auth_database_url": auth_url,
         "public_base_url": public_url,
         "test_hooks": test_hooks,
         "signups_open": _parse_bool("SIGNUPS_OPEN", env.get("SIGNUPS_OPEN", "")),
@@ -410,6 +428,8 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "runner_mode": "demo",
             "runner_delivery": "callback",
             "database_url": "",
+            "request_database_url": None,
+            "auth_database_url": None,
             "core": CoreSecrets(),
             "gmail_secrets": None,
             "claude_secrets": None,

@@ -270,6 +270,8 @@ security delete-generic-password -s winnowbox-agent-token
 .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
 ```
 
+To give requests and sign-in database logins of their own, so that the running app never holds the database owner's, follow [runbooks/separate-db-logins.md](runbooks/separate-db-logins.md). It is off until you do.
+
 ## 12. Error alerts and the error log
 
 The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -170,6 +172,31 @@ def test_the_address_stays_fixed_when_cloud_run_reports_its_other_one(fakes: Fak
     assert "PUBLIC_BASE_URL=https://winnowbox-" in value_of(deploy, "--set-env-vars")
 
 
+@pytest.mark.parametrize("migrates", [True, False])
+def test_separate_logins_migrate_as_the_owner_before_deploying(fakes: Fakes, tmp_path: Path, migrates: bool) -> None:
+    owner = "postgresql://owner:pw@db.example.com/winnowbox"
+    assert deploy(fakes, DB_LOGINS="split").returncode != 0  # no owner address: stop before anything
+    log = tmp_path / "python.log"
+    fake = tmp_path / "bin" / "python3"  # stands in for making the venv that the migrations run in
+    fake.parent.mkdir()
+    fake.write_text(
+        "#!/bin/sh\n"
+        'mkdir -p "$3/bin"\n'
+        'printf "#!/bin/sh\\n" > "$3/bin/pip"\n'
+        f'printf \'#!/bin/sh\\necho "$*" >> {log}\\nexit {0 if migrates else 1}\\n\' > "$3/bin/python"\n'
+        'chmod +x "$3/bin/pip" "$3/bin/python"\n'
+    )
+    fake.chmod(0o755)
+    fakes.set_curl_codes({"/api/inbox": 401})
+    path = f"{fake.parent}{os.pathsep}{fakes.env['PATH']}"
+    done = deploy(fakes, DB_LOGINS="split", DATABASE_OWNER_URL=owner, PATH=path)
+    assert (done.returncode == 0) is migrates, done.stderr
+    assert log.read_text().split() == ["-m", "app.core.migrate"]
+    deploys = [a for a in fakes.calls("gcloud") if a[:2] == ["run", "deploy"]]
+    assert len(deploys) == (1 if migrates else 0)
+    assert owner not in str(fakes.calls("gcloud")) + done.stdout + done.stderr
+
+
 # ---- the terraform files (not applied here)
 
 TF = {path.name: path.read_text() for path in (ROOT / "terraform").glob("*.tf")}
@@ -311,6 +338,7 @@ def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> Non
         "GCP_RUNTIME_SA",
         "GCP_WIF_PROVIDER",
         "GCP_DEPLOYER_SA",
+        "DATABASE_OWNER_URL",  # only for the deploy step, and only with separate database logins
     }
     assert set(re.findall(r"vars\.(\w+)", yaml.safe_dump(job))) == {
         "DEPLOY",
@@ -321,6 +349,7 @@ def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> Non
         "LLM_MODE",
         "LLM_MODEL",
         "GOOGLE_SIGN_IN",
+        "DB_LOGINS",
     }
 
 

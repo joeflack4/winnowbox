@@ -82,7 +82,7 @@ class Billing:
     @asynccontextmanager
     async def _lease(self, key: str) -> AsyncIterator[UUID]:
         token = uuid4()
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "insert into leases (key, token, until) values (%s, %s, now() + make_interval(secs => %s)) "
                 "on conflict (key) do update set token = excluded.token, until = excluded.until "
@@ -95,11 +95,11 @@ class Billing:
         try:
             yield token
         finally:
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 await conn.execute("delete from leases where key = %s and token = %s", (key, token))
 
     async def _customer(self, user_id: UUID) -> dict[str, Any] | None:
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "select customer_id, open_checkout_id from payment_customers where user_id = %s and mode = %s",
                 (user_id, self.mode),
@@ -122,7 +122,7 @@ class Billing:
         customer = await self._customer(user.id)
         if customer is None:
             made = await api.post("customers", {"email": user.email, "metadata[user_id]": str(user.id)})
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 await conn.execute(
                     "insert into payment_customers (user_id, mode, customer_id) values (%s, %s, %s)",
                     (user.id, self.mode, made["id"]),
@@ -159,7 +159,7 @@ class Billing:
                 "cancel_url": f"{self._app_url}/plans",
             },
         )
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             await conn.execute(
                 "update payment_customers set open_checkout_id = %s where user_id = %s and mode = %s",
                 (session["id"], user.id, self.mode),
@@ -202,7 +202,7 @@ class Billing:
         customer = thing.get("customer")
         if not isinstance(customer, str) or not isinstance(subscription, str) or not subscription.startswith("sub_"):
             return
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "select user_id from payment_customers where customer_id = %s and mode = %s", (customer, self.mode)
             )
@@ -216,7 +216,7 @@ class Billing:
                 now = subscription_row(await api.get(f"subscriptions/{subscription}", {}))
             except StripeError as exc:
                 raise ApiError(502, "payments_unavailable", "Try again") from exc
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 cur = await conn.execute("select 1 from leases where key = %s and token = %s for update", (key, token))
                 if await cur.fetchone() is None:
                     raise ApiError(502, "payments_unavailable", "Try again")

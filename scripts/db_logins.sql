@@ -1,0 +1,93 @@
+-- Separate database logins (docs/runbooks/separate-db-logins.md). Run BY HAND, as the database owner, after the
+-- migrations are applied. It changes nothing in how the app behaves until the app is given the new addresses.
+-- Safe to run again (it sets the passwords again). Undo: scripts/db_logins_undo.sql.
+--
+--   winnowbox_request  what requests connect as. No rights of its own: it can only switch to winnowbox_app (where
+--                      row-level security applies), read schema_migrations and call winnowbox_purge().
+--   winnowbox_auth     sign-in, sign-up and one's own account: only the sign-in tables.
+--   winnowbox_billing  payment records. Not a login. Only with -v billing=1 may winnowbox_auth switch to it
+--                      (needed once PAYMENTS_MODE is not off).
+--
+-- The passwords come from the environment, so that they are never written in a file or a command line:
+--   WINNOWBOX_REQUEST_PASSWORD='<a long random password>' WINNOWBOX_AUTH_PASSWORD='<another one>' \
+--     psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/db_logins.sql
+--
+-- A later migration that adds a table for sign-in or payments must grant it here too. Tables with a person's data
+-- need nothing: protect_user_table() grants winnowbox_app, which the request login switches to.
+
+\getenv request_password WINNOWBOX_REQUEST_PASSWORD
+\getenv auth_password WINNOWBOX_AUTH_PASSWORD
+\if :{?request_password}
+\else
+  do $$ begin raise exception 'set WINNOWBOX_REQUEST_PASSWORD'; end $$;
+\endif
+\if :{?auth_password}
+\else
+  do $$ begin raise exception 'set WINNOWBOX_AUTH_PASSWORD'; end $$;
+\endif
+
+-- noinherit: what a login may switch to gives it nothing until it switches.
+do $$
+declare r text;
+begin
+  foreach r in array array['winnowbox_request', 'winnowbox_auth', 'winnowbox_billing'] loop
+    if not exists (select 1 from pg_roles where rolname = r) then
+      execute format('create role %I nologin noinherit', r);
+    end if;
+  end loop;
+end $$;
+alter role winnowbox_request login password :'request_password';
+alter role winnowbox_auth login password :'auth_password';
+
+grant usage on schema public to winnowbox_request, winnowbox_auth, winnowbox_billing;
+revoke create on schema public from public;  -- the default since Postgres 15
+
+-- ---------------------------------------------------------------- the request login
+
+grant winnowbox_app to winnowbox_request;
+grant select on schema_migrations to winnowbox_request;
+
+-- Start-up's clearing of old rows, for everybody (app/core/lifecycle.py: purge_expired). SECURITY DEFINER: it runs
+-- as the owner. It takes no arguments and uses the database's clock, so a caller can't choose what it deletes.
+create or replace function winnowbox_purge() returns void
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+begin
+  delete from public.idempotency_keys where created_at < now() - interval '48 hours';
+  delete from public.runs where finished_at is not null and finished_at < now() - interval '90 days';
+  delete from public.fresh_start_runs where finished_at is not null and finished_at < now() - interval '90 days';
+end $$;
+revoke all on function winnowbox_purge() from public;
+grant execute on function winnowbox_purge() to winnowbox_request;
+
+-- The other SECURITY DEFINER functions stay as their migrations left them; said again so that this file is the
+-- whole list. The app's role may call the two counters (0007); nobody but the owner may call the policy maker (0006).
+revoke all on function fresh_start_take_units(date, integer, integer) from public;
+revoke all on function fresh_start_return_units(date, integer) from public;
+revoke all on function protect_user_table(regclass) from public;
+grant execute on function fresh_start_take_units(date, integer, integer) to winnowbox_app;
+grant execute on function fresh_start_return_units(date, integer) to winnowbox_app;
+
+-- ---------------------------------------------------------------- the auth login
+
+-- No column of users that would make an owner can be written, and no account can be deleted.
+grant select on users to winnowbox_auth;
+grant insert (email, password_hash, features, created_at, google_sub) on users to winnowbox_auth;
+grant update (email, password_hash, must_change_password, features, google_sub, google_link_email, google_link_until)
+  on users to winnowbox_auth;
+grant select, insert, delete on sessions, login_failures, signup_attempts, google_sign_in_states to winnowbox_auth;
+grant select, insert, update, delete on known_devices to winnowbox_auth;
+
+-- ---------------------------------------------------------------- payment records
+
+\if :{?billing}
+grant winnowbox_billing to winnowbox_auth;
+\else
+revoke winnowbox_billing from winnowbox_auth;
+\endif
+grant select, insert, update, delete on leases to winnowbox_billing;
+grant select, insert on payment_events to winnowbox_billing;
+grant select, insert, update on payment_customers, subscriptions to winnowbox_billing;
+drop policy if exists billing_only on payment_customers;
+drop policy if exists billing_only on subscriptions;
+create policy billing_only on payment_customers to winnowbox_billing using (true) with check (true);
+create policy billing_only on subscriptions to winnowbox_billing using (true) with check (true);

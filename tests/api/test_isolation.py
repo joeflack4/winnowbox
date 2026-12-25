@@ -201,7 +201,7 @@ async def test_the_connection_itself_keeps_people_apart(live: Wb) -> None:
 async def test_start_up_refuses_a_table_without_protection(live: Wb) -> None:
     db = live.app.state.pool
     await verify_isolation(db)
-    async with db.system() as conn:
+    async with await system_connect(live.dsn) as conn:
         await conn.execute("create table forgotten (user_id uuid, note text)")
         await conn.execute("grant select on forgotten to winnowbox_app")
     with pytest.raises(IsolationError, match="forgotten"):
@@ -210,7 +210,7 @@ async def test_start_up_refuses_a_table_without_protection(live: Wb) -> None:
 
 async def test_a_temporary_password_opens_nothing_but_the_password_change(make_wb: WbFactory) -> None:
     wb = await make_wb(login=False)
-    async with wb.app.state.pool.system() as conn:
+    async with await system_connect(wb.dsn) as conn:
         await conn.execute(
             "update users set must_change_password = true, password_hash = %s", (hash_password(PASSWORD, n=2**4),)
         )

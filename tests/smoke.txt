@@ -138,3 +138,4 @@ tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_a
 tests/api/test_isolation.py
 tests/unit/core/test_migration_0006.py
 tests/scripts/test_owner_account.py
+tests/api/test_db_logins.py
