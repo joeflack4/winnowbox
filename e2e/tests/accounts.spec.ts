@@ -37,6 +37,45 @@ test.describe("accounts", () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
+  test("a person exports their data and deletes their account; the owner has no delete button", async ({ page, allowConsole }) => {
+    allowConsole(httpError(403, "/api/account/delete"));
+    allowConsole(httpError(401, "/api/login"));
+    await page.goto("/signup");
+    await page.getByLabel("Email").fill("leaving@example.com");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("checkbox", { name: "Fresh Start" }).check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" }).click();
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Export my data" }).click();
+    expect((await download).suggestedFilename()).toBe("winnowbox-data.json");
+
+    await page.getByRole("button", { name: "Delete my account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete your account?" });
+    await expect(dialog).toContainText("It cannot be undone.");
+    const scan = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(scan.violations.map((v) => v.id)).toEqual([]);
+    await dialog.getByLabel("Your password", { exact: true }).fill("not-the-password");
+    await dialog.getByRole("button", { name: "Delete for good" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("That password isn't right.");
+    await dialog.getByLabel("Your password", { exact: true }).fill(PASSWORD);
+    await dialog.getByRole("button", { name: "Delete for good" }).click();
+
+    await expect(page).toHaveURL(/\/login\?deleted=1$/);
+    await expect(page.getByRole("status")).toHaveText("Your account was deleted.");
+    await page.getByLabel("Email").fill("leaving@example.com");
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That email or password isn't right.");
+
+    await page.getByLabel("Email").fill(EMAIL);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" }).click();
+    await expect(page.getByRole("link", { name: "Export my data" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Delete my account" })).toHaveCount(0);
+  });
+
   test("a temporary password leads to a new password page, and a wrong current password does not sign out", async ({ page, allowConsole }) => {
     allowConsole(httpError(403, "/api/account/password"));
     // The server only hands out temporary passwords from a script, so the session says so here.

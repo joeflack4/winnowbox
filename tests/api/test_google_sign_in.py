@@ -197,6 +197,7 @@ async def test_a_new_person_gets_an_account_and_signs_in_again(make_wb: WbFactor
         "features": ["inbox", "fresh_start"],
         "must_change_password": False,
         "mailbox": "sample",
+        "has_password": False,
     }
     assert (await wb.client.get("/api/actions")).json()  # seeded, as a password sign-up is
     assert await one(wb, "select count(*) from users where google_sub = %s and password_hash is null", SUB) == 1

@@ -1528,6 +1528,8 @@ components:
         - password_change_required
         - signups_closed
         - email_taken
+        - account_protected
+        - plan_active
         - payments_closed
         - payments_unavailable
         - csrf_failed
@@ -1616,8 +1618,8 @@ components:
       type: object
       additionalProperties: false
       properties:
-        password: {type: [string, 'null'], minLength: 1, maxLength: 256}
-        confirm_email: {type: [string, 'null'], minLength: 1, maxLength: 254}
+        password: {type: string, nullable: true, minLength: 1, maxLength: 256}
+        confirm_email: {type: string, nullable: true, minLength: 1, maxLength: 254}
     AccountExport:
       type: object
       required: [exported_at, has_password, tables]

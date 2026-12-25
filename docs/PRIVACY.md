@@ -26,13 +26,13 @@ We don't send email, so your address isn't confirmed.
 | --- | --- |
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
-| History of actions and runs: which emails, their subjects, and the result | 90 days after a run finishes |
-| Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when nine newer runs exist |
+| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them) | 90 days after a run finishes |
+| Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice | About 48 hours |
 | If paid plans are on: the payment provider's number for you, your plan, its state and dates. Never card details | Until you delete your account |
 
-**For the owner's own Gmail**, the database also holds the subject, sender name, date and labels of inbox emails, and label names, so that the page loads quickly. The text of emails is read from Gmail when it's needed and isn't stored.
+**For the owner's own Gmail**, the database also holds the subject, sender name, the other person in the conversation, date and labels of inbox emails, and label names, so that the page loads quickly. An email's entry is removed at the next sync after it leaves the inbox. The key that gives access to the mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
 
 **To stop abuse**
 
@@ -93,7 +93,7 @@ When AI is not switched on, sample mailboxes use a simple built-in sorter, and n
 
 If you have a paid plan, end it first. The owner's account can't be deleted this way.
 
-**The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can end this access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections).
+**The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can end this access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections). Ending it does not delete what was already stored: today that means deleting the database. [A step that disconnects Gmail and deletes what was stored.]
 
 Winnowbox's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements.
 

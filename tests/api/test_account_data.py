@@ -51,7 +51,8 @@ async def everything(wb: Wb, user_id: UUID) -> dict[str, list[str]]:
 
 
 async def user_id_of(wb: Wb, email: str) -> UUID:
-    return (await query(wb, "select id from users where email = %s", email))[0]["id"]
+    found: UUID = (await query(wb, "select id from users where email = %s", email))[0]["id"]
+    return found
 
 
 async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
@@ -60,7 +61,9 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
     assert (await person.post("/api/threads/archive", {"thread_ids": ["s001"]})).status_code == 200
     made = await person.post("/api/labels", {"name": f"{mark}-label"})
     assert made.status_code == 201, made.text
-    started = await person.post("/api/fresh-start/runs", {"limit": 5, "scope": "inbox", "depth": "headers", "presets": ["work"]})
+    started = await person.post(
+        "/api/fresh-start/runs", {"limit": 5, "scope": "inbox", "depth": "headers", "presets": ["work"]}
+    )
     assert started.status_code < 300, started.text
     for _ in range(5):
         step = await person.post(f"/api/fresh-start/runs/{started.json()['id']}/step")
@@ -69,10 +72,10 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
     assert (await person.post("/api/classify-all")).status_code < 300
     # What the sample mailbox never fills, put there directly.
     async with await system_connect(person.dsn) as conn:
+        await conn.execute("insert into sync_state (user_id, id) values (%s, true) on conflict do nothing", (user_id,))
         await conn.execute(
-            "insert into sync_state (user_id, id) values (%s, true) on conflict do nothing", (user_id,)
+            "insert into labels_cache (user_id, id, name, type) values (%s, 'L', %s, 'user')", (user_id, mark)
         )
-        await conn.execute("insert into labels_cache (user_id, id, name, type) values (%s, 'L', %s, 'user')", (user_id, mark))
         await conn.execute(
             "insert into threads_cache (user_id, id, subject, sender, last_date, last_message_id, last_from_owner, "
             "label_ids, history_id) values (%s, 't', %s, 's', now(), 'm', false, '{}', '1')",
@@ -233,7 +236,7 @@ async def test_unused_accounts_are_only_listed_unless_asked_and_used_ones_stay(m
     await query(owner, "delete from idempotency_keys")  # gone after two days
 
     assert await remove_unused_accounts(db, now=clock.now(), months=6, delete=True) == []  # too new
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="at least"):
         await remove_unused_accounts(db, now=now, months=1)
     everyone = await query(owner, "select * from users order by email")
     listed = await remove_unused_accounts(db, now=now, months=6)
