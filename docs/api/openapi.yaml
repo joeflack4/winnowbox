@@ -792,7 +792,8 @@ paths:
         each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
         else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
         and action that already has an active run returns that run instead of starting another.
-        Answers 202 with the runs; 429 `fire_limit` when the hourly fire limit is reached;
+        Answers 202 with the runs. Only as many as the "runs at once" and hourly limits allow are fired; the
+        rest are `queued` and fired later, so a large request is never refused for the limits;
         502 `runner_unavailable` when the runner is disabled or the fire request fails.
         Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
         refused here with 422 `action_not_allowed_here`.
@@ -1243,9 +1244,11 @@ paths:
       operationId: decideFreshStart
       summary: Approve or reject suggestions. Approving adds the label in the mailbox.
       description: |
-        Approving adds one label to each email and creates the label once if it is new. It never archives
-        and never removes a label. An email that got a label meanwhile is left alone and reported `failed`.
-        `label` replaces the suggested label, and is needed to approve an `unclear` email.
+        Approving adds one label to each email and creates the label once if it is new. With `archive` it also
+        takes the email out of the inbox. It never removes another label, trashes or deletes. An email that got a
+        label meanwhile is left alone and reported `failed`. `label` replaces the suggested label, and is needed
+        to approve an `unclear` email. Requests with the same `approval_id` are one approval, undone together.
+        Rejecting or changing a suggestion changes the same sender's waiting ones (`reproposed`).
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/FreshStartRunId'}
@@ -1262,6 +1265,86 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DecideResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}/sender:
+    post:
+      tags: [fresh start]
+      operationId: decideFreshStartSender
+      summary: One label for everything waiting from the sender of one suggestion.
+      description: |
+        Approves, with `label`, the emails of this run from that sender that wait for a decision (suggested,
+        unclear or failed), 100 a request. Emails that seem to give instructions are never included.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SenderDecideRequest'}
+      responses:
+        '200':
+          description: One result per email that was tried, how many are left, and how many flagged ones were left out.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DecideResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/fresh-start/runs/{id}/approvals:
+    get:
+      tags: [fresh start]
+      operationId: listFreshStartApprovals
+      summary: The approvals of a run that can still be undone, newest first.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+      responses:
+        '200':
+          description: The approvals.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/fresh-start/runs/{id}/approvals/{approval_id}/undo:
+    post:
+      tags: [fresh start]
+      operationId: undoFreshStartApproval
+      summary: Take back what one approval changed.
+      description: |
+        Removes the label the approval added and puts the emails it archived back in the inbox. Nothing else is
+        changed and no label is deleted. The suggestions wait for a decision again. 100 emails a request.
+        Possible for the last 10 runs: older runs and their records are removed when a new run starts.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {name: approval_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: One result per email that was tried, and how many are left.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UndoResult'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -2272,14 +2355,15 @@ components:
 
     Settings:
       type: object
-      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour]
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs]
       properties:
         label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
         non_group_prefixes: {type: array, items: {type: string}}
         non_group_names: {type: array, items: {type: string}}
         ai_prefix: {type: string}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5.'}
-        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; requests over the limit are refused with 429. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
+        runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
+        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
     SettingsPatch:
       type: object
       additionalProperties: false
@@ -2289,6 +2373,7 @@ components:
         non_group_names: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 100}}
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Whole number from 1 to 10.'}
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'Whole number from 1 to 10000.'}
+        runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'Whole number from 1 to 100.'}
     Category:
       type: object
       required: [label, description, keywords, examples]
@@ -2487,6 +2572,11 @@ components:
         scope: {$ref: '#/components/schemas/FreshStartScope'}
         depth: {$ref: '#/components/schemas/FreshStartDepth'}
         presets: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 60}}
+        newsletters_by_header:
+          type: boolean
+          description: |
+            Suggest the run's newsletter label for email with a List-Unsubscribe header, without asking the AI.
+            Such emails count against no limit.
     FreshStartRun:
       type: object
       required: [id, status, scope, depth, requested, total, processed, pass1_done, pass2_total, pass2_done, proposed, unclear, approved, rejected, pause_reason, created_at, finished_at]
@@ -2510,7 +2600,7 @@ components:
         finished_at: {type: string, format: date-time, nullable: true}
     Proposal:
       type: object
-      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status, suspicious]
+      required: [id, thread_id, sender, subject, date, label, is_new_label, confidence, read, status, suspicious, sender_key, by_header, learned]
       properties:
         id: {type: string, format: uuid}
         thread_id: {type: string}
@@ -2523,6 +2613,17 @@ components:
         read: {$ref: '#/components/schemas/FreshStartDepth'}
         status: {$ref: '#/components/schemas/ProposalStatus'}
         suspicious: {type: boolean, description: 'The email seems to give instructions to the sorter.'}
+        sender_key: {type: string, description: "The sender's bare address: what a sender decision goes by."}
+        by_header: {type: boolean, description: 'Suggested because of its unsubscribe header, without the AI.'}
+        learned: {type: boolean, description: 'Changed because of what the person turned down for this sender.'}
+    ProposalBands:
+      type: object
+      required: [high, medium, low, high_flagged]
+      properties:
+        high: {type: integer}
+        medium: {type: integer}
+        low: {type: integer}
+        high_flagged: {type: integer, description: 'How many of `high` seem to give instructions to the sorter.'}
     ProposalGroup:
       type: object
       required: [label, is_new_label, count, high_confidence, flagged]
@@ -2539,11 +2640,12 @@ components:
         text: {type: string}
     ProposalPage:
       type: object
-      required: [items, next_cursor, groups]
+      required: [items, next_cursor, groups, bands]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Proposal'}}
         next_cursor: {type: string, nullable: true}
         groups: {type: array, items: {$ref: '#/components/schemas/ProposalGroup'}}
+        bands: {$ref: '#/components/schemas/ProposalBands'}
     DecideItem:
       type: object
       required: [proposal_id]
@@ -2561,6 +2663,17 @@ components:
       properties:
         decision: {type: string, enum: [approve, reject]}
         items: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DecideItem'}}
+        archive: {type: boolean, description: 'Also take the approved emails out of the inbox. Off unless asked.'}
+        approval_id: {type: string, format: uuid, nullable: true}
+    SenderDecideRequest:
+      type: object
+      required: [proposal_id, label]
+      additionalProperties: false
+      properties:
+        proposal_id: {type: string, format: uuid}
+        label: {type: string, minLength: 1, maxLength: 100}
+        archive: {type: boolean}
+        approval_id: {type: string, format: uuid, nullable: true}
     DecideItemResult:
       type: object
       required: [proposal_id, status]
@@ -2568,12 +2681,36 @@ components:
         proposal_id: {type: string, format: uuid}
         status: {$ref: '#/components/schemas/ProposalStatus'}
         error: {type: string}
+        note: {type: string, description: 'Done, but not all that was asked: left in the inbox, for example.'}
     DecideResult:
       type: object
-      required: [results, created_labels]
+      required: [results, created_labels, reproposed, remaining, left_out]
       properties:
         results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
         created_labels: {type: array, items: {type: string}}
+        reproposed: {type: integer, description: 'Other waiting suggestions that changed because of these decisions.'}
+        remaining: {type: integer, description: "Sender decisions: how many of that sender's emails are still to do."}
+        left_out: {type: integer, description: 'Sender decisions: flagged emails that were not touched.'}
+    Approval:
+      type: object
+      required: [id, created_at, emails, archived, labels]
+      properties:
+        id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        emails: {type: integer}
+        archived: {type: integer}
+        labels: {type: array, items: {type: string}}
+    ApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Approval'}}
+    UndoResult:
+      type: object
+      required: [results, remaining]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
+        remaining: {type: integer}
     AiProvider:
       type: object
       required: [key, name, how, enabled, note]

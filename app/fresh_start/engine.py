@@ -28,6 +28,7 @@ from app.domain.text import message_text
 from app.fresh_start import store
 from app.fresh_start.detect import MAX_CHECKED, call_groups, gives_instructions
 from app.fresh_start.labels import RunLabel
+from app.fresh_start.learn import Lesson
 from app.fresh_start.llm import (
     LlmBusy,
     LlmDown,
@@ -119,7 +120,7 @@ async def _work(w: Worker, run: store.Row, token: UUID) -> str | None:
     while monotonic() < deadline:
         c = await store.counts(w.db, run_id, w.limits)
         if c.listed and c.read < BATCH_SIZE[1] and c.demo_left > c.read:
-            await _read_headers(w, run_id, min(HEADERS_AT_ONCE, c.demo_left - c.read), deadline)
+            await _read_headers(w, run, min(HEADERS_AT_ONCE, c.demo_left - c.read), deadline)
             continue
         if c.read and c.demo_left:
             pass_no: store.Pass = 1
@@ -162,8 +163,10 @@ async def _collect(w: Worker, run: store.Row, token: UUID) -> None:
     await store.save_listed(w.db, run["id"], token, list(dict.fromkeys(ids)))
 
 
-async def _read_headers(w: Worker, run_id: UUID, limit: int, deadline: float) -> None:
-    """Read senders and subjects until ``deadline``. What was read is saved, also when Gmail then fails."""
+async def _read_headers(w: Worker, run: store.Row, limit: int, deadline: float) -> None:
+    """Read senders and subjects until ``deadline``. What was read is saved, also when Gmail then fails. Before
+    pass 1, an email with an unsubscribe header gets the run's newsletter label: no model is asked about it."""
+    run_id: UUID = run["id"]
     todo = await store.next_listed(w.db, run_id, limit)
     found: list[Header] = []
     queue = iter(todo)
@@ -179,7 +182,7 @@ async def _read_headers(w: Worker, run_id: UUID, limit: int, deadline: float) ->
         failure = next((r for r in results if isinstance(r, BaseException)), None)
     except TimeoutError:
         failure = None if found else GmailUnavailable("reading took too long")
-    await store.save_headers(w.db, found)
+    await store.save_headers(w.db, found, run_id=run_id, header_label=run["header_label"])
     if failure is not None:
         raise failure
 
@@ -199,6 +202,7 @@ async def _header(gmail: GmailClient, email_id: UUID, thread_id: str, user_label
         sender_key=_sender_key(message.from_),
         subject=clean_line(message.subject, MAX_SUBJECT),
         sent_at=thread.last_message.date,
+        unsubscribe=message.unsubscribe,
         # Both as written (cleaning blurs what hidden characters spell) and as sent (cleaning can join up words
         # that other characters kept apart).
         suspicious=gives_instructions(
@@ -238,7 +242,10 @@ async def _batch(
         # One request, unless the text just read shows that an email gives orders: then it gets one of its own.
         groups = call_groups([(e.sender_key, f) for e, f in zip(batch.emails, flagged, strict=True)])
         for number, group in enumerate(groups, start=1):
-            system, user = build_prompt(labels, [emails[i] for i in group])
+            learned = await store.run_lessons(w.db, batch.run_id)
+            system, user = build_prompt(
+                labels, [_taught(emails[i], learned.get(batch.emails[i].sender_key), labels) for i in group]
+            )
             asking = True
             reply = await w.provider.complete(
                 system=system,
@@ -271,6 +278,15 @@ async def _batch(
         await store.return_batch(w.db, batch, keep_units=asking)
         raise
     return True
+
+
+def _taught(email: EmailInput, lesson: Lesson | None, labels: Sequence[RunLabel]) -> EmailInput:
+    """The person's earlier decisions about this sender, as label numbers."""
+    if lesson is None:
+        return email
+    numbers = {x.name.casefold(): n for n, x in enumerate(labels, start=1)}
+    no = sorted(numbers[x.casefold()] for x in lesson.turned_down if x.casefold() in numbers)
+    return replace(email, no=tuple(no), picked=numbers.get((lesson.picked or "").casefold()))
 
 
 async def _inputs(gmail: GmailClient, batch: Batch) -> tuple[list[EmailInput], list[bool]]:

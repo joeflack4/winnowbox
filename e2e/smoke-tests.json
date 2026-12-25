@@ -8,6 +8,7 @@
     "ticking adds at once, unticking removes at once, there is no Save",
     "Classify one email: the row works, then moves to the AI section of the label chosen",
     "Fresh Start: set up, then approve a new label and one of your own",
+    "approve the sure ones and archive them, then undo the whole approval",
     "signing up for Fresh Start only shows Fresh Start and Settings",
     "ignore two emails, Classify all leaves them, stop ignoring one",
     "switching an account off blocks its sign-in, and switching it on lets it back"

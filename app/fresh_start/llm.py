@@ -269,10 +269,14 @@ class FakeProvider:
         for email in data["emails"]:
             head = f"{email['from']} {email['subject']}".casefold()
             text = str(email.get("text", "")).casefold()
-            scores = [(sum(2 * (w in head) + (w in text) for w in words), -n) for n, words in labels]
+            no = email.get("no", [])
+            scores = [(sum(2 * (w in head) + (w in text) for w in words), -n) for n, words in labels if n not in no]
             best, number = max(scores, default=(0, 0))
             sure = "high" if best >= 4 else "medium" if best >= 2 else "low"
-            answers.append({"email": email["n"], "label": -number if best else 0, "sure": sure})
+            label = -number if best else 0
+            if "picked" in email:
+                label, sure = email["picked"], "medium"
+            answers.append({"email": email["n"], "label": label, "sure": sure})
         text = json.dumps({"answers": answers})
         return LlmReply(text, len(system + user) // 4, len(text) // 4)
 

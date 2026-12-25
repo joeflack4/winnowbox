@@ -20,6 +20,8 @@ import { StringListEditor } from "./StringListEditor";
 
 const MIN_FIRES_PER_HOUR = 1;
 const MAX_FIRES_PER_HOUR = 10000;
+const MIN_CONCURRENT_RUNS = 1;
+const MAX_CONCURRENT_RUNS = 100;
 
 /** Settings: how sections are ordered, which labels are not groups, action order, labels and connections. */
 export function SettingsPage() {
@@ -69,9 +71,18 @@ export function SettingsPage() {
         <Card
           id="fire-cap-heading"
           title="Claude runs per hour"
-          intro="How many AI skill runs Winnowbox may start per hour; requests over the limit are refused."
+          intro="How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until there is room."
         >
-          <FireCap />
+          <NumberSetting field="runner_max_fires_per_hour" label="Runs per hour" min={MIN_FIRES_PER_HOUR} max={MAX_FIRES_PER_HOUR} />
+        </Card>
+      ) : null}
+      {inbox && owner ? (
+        <Card
+          id="concurrency-cap-heading"
+          title="Claude runs at once"
+          intro="How many AI skill runs may be active together; the rest stay queued. A run waiting for your answer does not count."
+        >
+          <NumberSetting field="runner_max_concurrent_runs" label="Runs at once" min={MIN_CONCURRENT_RUNS} max={MAX_CONCURRENT_RUNS} />
         </Card>
       ) : null}
       {inbox ? (
@@ -172,8 +183,8 @@ function RowButtons() {
   );
 }
 
-/** The hourly cap on AI skill runs, 1 to 10000. Saved with the button, so a half-typed number never counts. */
-function FireCap() {
+/** A limit on AI skill runs. Saved with the button, so a half-typed number never counts. */
+function NumberSetting({ field, label, min, max }: { field: "runner_max_fires_per_hour" | "runner_max_concurrent_runs"; label: string; min: number; max: number }) {
   const settings = useSettings();
   const update = useUpdateSettings();
   const inputId = useId();
@@ -181,13 +192,13 @@ function FireCap() {
   return (
     <Gate query={settings} what="the settings" rows={1}>
       {(saved) => {
-        const text = draft ?? String(saved.runner_max_fires_per_hour);
+        const text = draft ?? String(saved[field]);
         const n = Number(text);
-        const valid = /^\d+$/.test(text) && n >= MIN_FIRES_PER_HOUR && n <= MAX_FIRES_PER_HOUR;
-        const save = () => void update.mutateAsync({ runner_max_fires_per_hour: n }).then(() => setDraft(null)).catch(() => undefined);
+        const valid = /^\d+$/.test(text) && n >= min && n <= max;
+        const save = () => void update.mutateAsync({ [field]: n }).then(() => setDraft(null)).catch(() => undefined);
         return (
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={inputId} className="text-sm text-text">Runs per hour</label>
+            <label htmlFor={inputId} className="text-sm text-text">{label}</label>
             <input
               id={inputId}
               inputMode="numeric"
@@ -196,10 +207,10 @@ function FireCap() {
               onChange={(e) => setDraft(e.target.value)}
               className="h-9 w-24 rounded-md border border-border bg-surface px-2 text-center tabular-nums text-text"
             />
-            <Button disabled={update.isPending || !valid || text === String(saved.runner_max_fires_per_hour)} onClick={save}>
+            <Button disabled={update.isPending || !valid || text === String(saved[field])} onClick={save}>
               Save
             </Button>
-            <span className="text-sm text-muted">{valid ? `A whole number from ${MIN_FIRES_PER_HOUR} to ${MAX_FIRES_PER_HOUR}.` : `Enter a whole number from ${MIN_FIRES_PER_HOUR} to ${MAX_FIRES_PER_HOUR}.`}</span>
+            <span className="text-sm text-muted">{valid ? `A whole number from ${min} to ${max}.` : `Enter a whole number from ${min} to ${max}.`}</span>
           </div>
         );
       }}

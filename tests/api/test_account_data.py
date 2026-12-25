@@ -74,6 +74,10 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
     for _ in range(5):
         step = await person.post(f"/api/fresh-start/runs/{started.json()['id']}/step")
         assert step.status_code < 300, step.text
+    run = f"/api/fresh-start/runs/{started.json()['id']}"
+    item = next(p for p in (await person.get(f"{run}/proposals")).json()["items"] if not p["suspicious"])
+    approve = {"decision": "approve", "items": [{"proposal_id": item["id"], "label": "Work"}]}
+    assert (await person.post(f"{run}/decide", approve)).status_code == 200
     assert (await person.post("/api/billing/checkout", {"plan": "plus"})).status_code == 200
     assert (await person.post("/api/classify-all")).status_code < 300
     # What the sample mailbox never fills, put there directly.

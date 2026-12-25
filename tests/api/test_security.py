@@ -63,6 +63,8 @@ BODIES: dict[str, Any] = {
     "stepFreshStart": None,
     "cancelFreshStart": None,
     "decideFreshStart": {"decision": "reject", "items": [{"proposal_id": "00000000-0000-4000-8000-000000000009"}]},
+    "decideFreshStartSender": {"proposal_id": "00000000-0000-4000-8000-000000000009", "label": "Work"},
+    "undoFreshStartApproval": None,
 }
 NO_KEY = {"logout", "changePassword", "deleteAccount"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -93,7 +95,7 @@ def api_routes(wb: Wb) -> Iterator[tuple[Found, str, str]]:
     for route in served_routes(wb.app):
         if route.path.startswith("/api/"):
             for method in sorted((route.methods or frozenset()) - {"HEAD", "OPTIONS"}):
-                yield route, method, route.path.replace("{id}", DUMMY)
+                yield route, method, route.path.replace("{id}", DUMMY).replace("{approval_id}", DUMMY)
 
 
 def calls(dependant: Dependant) -> set[Any]:
@@ -151,7 +153,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 68
+    assert seen == 71
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -164,7 +166,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 52
+    assert checked == 55
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -195,7 +197,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 33
+    assert checked == 35
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

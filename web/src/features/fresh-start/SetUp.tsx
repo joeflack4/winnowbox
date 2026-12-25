@@ -61,6 +61,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const [scope, setScope] = useState<Scope>("inbox");
   const [depth, setDepth] = useState<Depth>("headers");
   const [on, setOn] = useState<ReadonlySet<string>>(() => new Set(overview.presets.filter((p) => p.default_on).map((p) => p.key)));
+  const [byHeader, setByHeader] = useState(true);
   const otherId = useId();
   const limit = size === "other" ? Number(other) : size;
   const max = overview.max_per_run;
@@ -85,7 +86,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const presets = overview.presets.filter((p) => on.has(p.key) && !p.existing_label).map((p) => p.key);
-    void start.mutateAsync({ limit, scope, depth, presets }).catch(() => undefined);
+    void start.mutateAsync({ limit, scope, depth, presets, newsletters_by_header: byHeader }).catch(() => undefined);
   };
 
   const toggle = (key: string) =>
@@ -179,6 +180,16 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
           </ul>
         </fieldset>
 
+        <div>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-text">
+            <input type="checkbox" checked={byHeader} onChange={(e) => setByHeader(e.target.checked)} className="mt-0.5 accent-[var(--color-accent)]" />
+            Find newsletters by their unsubscribe link, without the AI
+          </label>
+          <p className="mt-1.5 text-xs text-muted">
+            Needs the newsletters label on. These don&rsquo;t count against the demo. Shops&rsquo; mailing lists have the link too, so look before you approve.
+          </p>
+        </div>
+
         <div className="space-y-1.5 rounded-xl border border-border bg-surface-2 p-3 text-sm text-muted">
           <WhatIsSent provider={overview.provider} depth={depth} />
           <p className="text-text tabular-nums">
@@ -202,7 +213,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
             </Button>
           ) : null}
         </div>
-        {onBack ? <p className="text-xs text-muted">Starting a new run leaves behind the suggestions of the last one that you haven&rsquo;t approved.</p> : null}
+        {onBack ? <p className="text-xs text-muted">Starting a new run leaves behind the suggestions of the last one that you haven&rsquo;t approved, and its Undo buttons.</p> : null}
       </form>
     </Card>
   );

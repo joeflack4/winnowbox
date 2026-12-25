@@ -571,6 +571,7 @@ class Settings(Model):
     ai_prefix: str
     row_buttons: int
     runner_max_fires_per_hour: int
+    runner_max_concurrent_runs: int
 
 
 _Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
@@ -582,6 +583,7 @@ class SettingsPatch(StrictModel):
     non_group_names: Annotated[list[_Name100], Field(max_length=500)] | None = None
     row_buttons: Annotated[int, Field(ge=1, le=10, strict=True)] | None = None
     runner_max_fires_per_hour: Annotated[int, Field(ge=1, le=10000, strict=True)] | None = None
+    runner_max_concurrent_runs: Annotated[int, Field(ge=1, le=100, strict=True)] | None = None
 
 
 class Category(StrictModel):
@@ -716,6 +718,7 @@ class FreshStartRunRequest(StrictModel):
     scope: FreshStartScope
     depth: FreshStartDepth
     presets: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=60)]], Field(max_length=50)]
+    newsletters_by_header: Annotated[bool, Field(strict=True)] = False
 
 
 class FreshStartRun(Model):
@@ -762,6 +765,16 @@ class Proposal(Model):
     read: FreshStartDepth
     status: ProposalStatus
     suspicious: bool
+    sender_key: str
+    by_header: bool
+    learned: bool
+
+
+class ProposalBands(Model):
+    high: int
+    medium: int
+    low: int
+    high_flagged: int
 
 
 class ProposalGroup(Model):
@@ -780,6 +793,7 @@ class ProposalPage(Model):
     items: list[Proposal]
     next_cursor: str | None
     groups: list[ProposalGroup]
+    bands: ProposalBands
 
 
 class DecideItem(StrictModel):
@@ -791,17 +805,47 @@ class DecideItem(StrictModel):
 class DecideRequest(StrictModel):
     decision: Literal["approve", "reject"]
     items: Annotated[list[DecideItem], Field(min_length=1, max_length=100)]
+    archive: Annotated[bool, Field(strict=True)] = False
+    approval_id: UUID | None = None
+
+
+class SenderDecideRequest(StrictModel):
+    proposal_id: UUID
+    label: _Name100
+    archive: Annotated[bool, Field(strict=True)] = False
+    approval_id: UUID | None = None
 
 
 class DecideItemResult(Model):
     proposal_id: UUID
     status: ProposalStatus
     error: str | None = None
+    note: str | None = None
 
 
 class DecideResult(Model):
     results: list[DecideItemResult]
     created_labels: list[str]
+    reproposed: int
+    remaining: int
+    left_out: int
+
+
+class Approval(Model):
+    id: UUID
+    created_at: datetime
+    emails: int
+    archived: int
+    labels: list[str]
+
+
+class ApprovalList(Model):
+    items: list[Approval]
+
+
+class UndoResult(Model):
+    results: list[DecideItemResult]
+    remaining: int
 
 
 class AiProvider(Model):

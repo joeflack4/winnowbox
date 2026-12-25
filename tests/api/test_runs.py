@@ -408,7 +408,7 @@ async def test_timeout_becomes_unknown_and_never_completed(make_wb: WbFactory) -
     assert got["status"] == "unknown" and got["session_url"]
 
 
-async def test_fire_limit_answers_429_with_retry_after(make_wb: WbFactory) -> None:
+async def test_over_the_hourly_limit_a_run_is_accepted_and_queued(make_wb: WbFactory) -> None:
     wb = await make_wb(
         runner_mode="routine",
         env={
@@ -421,7 +421,7 @@ async def test_fire_limit_answers_429_with_retry_after(make_wb: WbFactory) -> No
     ).status_code == 200  # the saved cap, not the env
     assert (await run_action(wb, "classify-emails", [T["uncategorized_plain"]], "uncategorized")).status_code == 202
     r = await run_action(wb, "classify-emails", [T["no_subject"] if False else T["quoted_history"]], "uncategorized")
-    assert error_code(r) == (429, "fire_limit") and int(r.headers["retry-after"]) > 0
+    assert r.status_code == 202 and r.json()["runs"][0]["status"] == "queued"
     assert len(rec.jobs) == 1
 
 

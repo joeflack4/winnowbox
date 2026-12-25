@@ -1,4 +1,4 @@
-"""The served OpenAPI (``create_app().openapi()``) matches ``docs/api/openapi.yaml``: 68 routes."""
+"""The served OpenAPI (``create_app().openapi()``) matches ``docs/api/openapi.yaml``: 71 routes."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def spec() -> dict[str, Any]:
 
 def test_same_paths_methods_and_operation_ids(served: dict[str, Any], spec: dict[str, Any]) -> None:
     want, got = operations(spec), operations(served)
-    assert len(want) == 68
+    assert len(want) == 71
     assert set(got) == set(want)
     for key, op in want.items():
         assert got[key]["operationId"] == op["operationId"], key

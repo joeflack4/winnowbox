@@ -11,7 +11,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Query, Request, Response
 from psycopg import AsyncConnection
@@ -42,7 +42,7 @@ from app.fresh_start.ai_providers import AI_PROVIDERS
 from app.fresh_start.engine import MAX_PER_RUN, Worker, read_excerpt, step
 from app.fresh_start.labels import PRESETS, match_presets, run_labels, unknown_presets
 from app.fresh_start.llm import FakeProvider, LlmProvider, make_provider
-from app.fresh_start.review import Decisions, UnknownProposal, approve, reject
+from app.fresh_start.review import Decisions, UnknownProposal, approve, reject, undo
 from app.fresh_start.store import Conn, Db, Limits, RunActive
 from app.gmail.base import GmailClient, GmailError, GmailLabel, GmailNotFound
 from app.gmail.sync import mailbox_address, write_through
@@ -244,9 +244,20 @@ async def start(request: Request, body: s.FreshStartRunRequest, gmail: Gm, key: 
         offered = run_labels(labels, settings, body.presets, said)
         if not offered:
             raise ApiError(422, "validation_error", "Switch on at least one label")
+        header_label = None
+        if body.newsletters_by_header:  # their own newsletter label, or the preset when it is switched on
+            own = match_presets(classify_label_names(labels, settings)).get("newsletters")
+            name = own or next(p.name for p in PRESETS if p.key == "newsletters")
+            header_label = next((x.name for x in offered if x.name == name), None)
         try:
             run_id = await store.create_run(
-                db, requested=body.limit, scope=body.scope, depth=body.depth, labels=offered, now=clock.now()
+                db,
+                requested=body.limit,
+                scope=body.scope,
+                depth=body.depth,
+                labels=offered,
+                now=clock.now(),
+                header_label=header_label,
             )
         except RunActive:
             raise ApiError(409, "run_active", "Finish or stop the run you have first") from None
@@ -326,6 +337,7 @@ async def proposals(
     except store.BadCursor:
         raise ApiError(422, "validation_error", "Unknown cursor") from None
     groups = await store.proposal_groups(db, id)
+    bands = await store.proposal_bands(db, id)
     names = await _label_names(gmail_of(request))
 
     def is_new(name: str | None) -> bool:
@@ -344,13 +356,17 @@ async def proposals(
                     is_new_label=is_new(r["label"]),
                     confidence=r["confidence"],
                     read="bodies" if r["pass2_done"] else "headers",
-                    status="proposed" if r["status"] == "applying" else r["status"],
+                    status={"applying": "proposed", "undoing": "applied"}.get(r["status"], r["status"]),
                     suspicious=r["suspicious"],
+                    sender_key=r["sender_key"],
+                    by_header=r["by_header"],
+                    learned=r["learned"],
                 )
                 for r in rows
             ],
             next_cursor=next_cursor,
             groups=[s.ProposalGroup.model_validate(g | {"is_new_label": is_new(g["label"])}) for g in groups],
+            bands=s.ProposalBands.model_validate(bands),
         )
     )
 
@@ -376,6 +392,39 @@ async def proposal_text(id: UUID, proposal_id: UUID, request: Request, gmail: Gm
     return answer(s.ProposalText(text=text), headers={"Cache-Control": "no-store"})
 
 
+async def _approve(
+    request: Request,
+    config: Config,
+    gmail: GmailClient,
+    run_id: UUID,
+    items: Sequence[tuple[UUID, str | None]],
+    *,
+    checked: set[UUID],
+    archive: bool,
+    approval_id: UUID,
+) -> Decisions:
+    """Every approval goes through here: ``checked`` is the only way a flagged email gets in."""
+    db = _db(request)
+    if not await store.start_approval(db, run_id, approval_id):
+        raise ApiError(422, "validation_error", "That approval belongs to another run")
+    async with db() as conn:
+        settings = await get_grouping_settings(conn)
+    with gmail_guard(request):
+        done = await approve(
+            db,
+            gmail,
+            run_id,
+            items,
+            settings,
+            lambda exc: failure_text(request, exc),
+            checked=checked,
+            approval_id=approval_id,
+            archive=archive,
+        )
+    await _refresh_inbox(db, gmail, config, done)
+    return done
+
+
 @router.post(
     "/fresh-start/runs/{id}/decide",
     operation_id="decideFreshStart",
@@ -385,7 +434,7 @@ async def proposal_text(id: UUID, proposal_id: UUID, request: Request, gmail: Gm
 async def decide(
     id: UUID, request: Request, body: s.DecideRequest, config: Cfg, gmail: Gm, key: IdemKey = None
 ) -> Response:
-    """Approve (adds the label in the mailbox) or reject."""
+    """Approve (adds the label in the mailbox, and archives when asked) or reject."""
     db = _db(request)
 
     async def handler() -> StoredResponse:
@@ -397,19 +446,16 @@ async def decide(
             if body.decision == "reject":
                 done = await reject(db, id, ids)
             else:
-                async with db() as conn:
-                    settings = await get_grouping_settings(conn)
-                with gmail_guard(request):
-                    done = await approve(
-                        db,
-                        gmail,
-                        id,
-                        [(x.proposal_id, x.label) for x in body.items],
-                        settings,
-                        lambda exc: failure_text(request, exc),
-                        checked={x.proposal_id for x in body.items if x.checked},
-                    )
-                await _refresh_inbox(db, gmail, config, done)
+                done = await _approve(
+                    request,
+                    config,
+                    gmail,
+                    id,
+                    [(x.proposal_id, x.label) for x in body.items],
+                    checked={x.proposal_id for x in body.items if x.checked},
+                    archive=body.archive,
+                    approval_id=body.approval_id or uuid4(),
+                )
         except UnknownProposal:
             raise ApiError(404, "not_found", "No such suggestion in this run") from None
         return stored(_decided(ids, done))
@@ -417,12 +463,94 @@ async def decide(
     return await _once(request, key, handler)
 
 
-def _decided(ids: Sequence[UUID], done: Decisions) -> dict[str, Any]:
+@router.post(
+    "/fresh-start/runs/{id}/sender",
+    operation_id="decideFreshStartSender",
+    tags=["fresh start"],
+    response_model=s.DecideResult,
+)
+async def decide_sender(
+    id: UUID, request: Request, body: s.SenderDecideRequest, config: Cfg, gmail: Gm, key: IdemKey = None
+) -> Response:
+    """One label for everything waiting from the sender of one suggestion. Flagged emails are always left out."""
+    db = _db(request)
+
+    async def handler() -> StoredResponse:
+        await _run_or_404(db, id)
+        found = await store.sender_emails(db, id, body.proposal_id, limit=100)
+        if found is None:
+            raise ApiError(404, "not_found", "No such suggestion in this run")
+        ids, remaining, left_out = found
+        done = Decisions()
+        if ids:
+            done = await _approve(
+                request,
+                config,
+                gmail,
+                id,
+                [(i, body.label) for i in ids],
+                checked=set(),  # never: a flagged email is checked one at a time
+                archive=body.archive,
+                approval_id=body.approval_id or uuid4(),
+            )
+        return stored(_decided(ids, done) | {"remaining": remaining, "left_out": left_out})
+
+    return await _once(request, key, handler)
+
+
+@router.get(
+    "/fresh-start/runs/{id}/approvals",
+    operation_id="listFreshStartApprovals",
+    tags=["fresh start"],
+    response_model=s.ApprovalList,
+)
+async def approvals(id: UUID, request: Request) -> Response:
+    db = _db(request)
+    await _run_or_404(db, id)
+    return answer(s.ApprovalList(items=[s.Approval.model_validate(r) for r in await store.list_approvals(db, id)]))
+
+
+@router.post(
+    "/fresh-start/runs/{id}/approvals/{approval_id}/undo",
+    operation_id="undoFreshStartApproval",
+    tags=["fresh start"],
+    response_model=s.UndoResult,
+)
+async def undo_approval(
+    id: UUID, approval_id: UUID, request: Request, config: Cfg, gmail: Gm, key: IdemKey = None
+) -> Response:
+    """Take back what one approval changed, up to 100 emails a request."""
+    db = _db(request)
+
+    async def handler() -> StoredResponse:
+        await _run_or_404(db, id)
+        if not await store.has_approval(db, id, approval_id):
+            raise ApiError(404, "not_found", "No such approval in this run")
+        with gmail_guard(request):
+            done, remaining = await undo(db, gmail, id, approval_id, lambda exc: failure_text(request, exc))
+        await _refresh_inbox(db, gmail, config, done)
+        return stored({"results": _results(list(done.results), done), "remaining": remaining})
+
+    return await _once(request, key, handler)
+
+
+def _results(ids: Sequence[UUID], done: Decisions) -> list[dict[str, Any]]:
     results = []
     for i in ids:
         d = done.results[i]
-        results.append({"proposal_id": str(i), "status": d.status} | ({"error": d.error} if d.error else {}))
-    return {"results": results, "created_labels": done.created}
+        said = {k: v for k, v in (("error", d.error), ("note", d.note)) if v}
+        results.append({"proposal_id": str(i), "status": d.status} | said)
+    return results
+
+
+def _decided(ids: Sequence[UUID], done: Decisions) -> dict[str, Any]:
+    return {
+        "results": _results(ids, done),
+        "created_labels": done.created,
+        "reproposed": done.reproposed,
+        "remaining": 0,
+        "left_out": 0,
+    }
 
 
 async def _refresh_inbox(db: Db, gmail: GmailClient, config: Config, done: Decisions) -> None:
