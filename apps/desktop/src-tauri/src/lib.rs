@@ -107,7 +107,7 @@ fn show_main(app: &AppHandle, address: Url) -> tauri::Result<()> {
     }
     let navigation = app.clone();
     let popup = app.clone();
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(address))
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(address))
         .title("Winnowbox")
         .inner_size(1200.0, 800.0)
         .min_inner_size(380.0, 480.0)
@@ -119,8 +119,11 @@ fn show_main(app: &AppHandle, address: Url) -> tauri::Result<()> {
         .on_new_window(move |url, _| {
             open_outside(&popup, &url);
             NewWindowResponse::Deny
-        })
-        .build()?;
+        });
+    // Outside the Mac a menu bar is part of a window: only this one gets it, not the address screen.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.menu(menu::build(app)?);
+    let window = builder.build()?;
     #[cfg(windows)]
     keys::forward(&window)?;
     show(&window);
@@ -132,7 +135,7 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         show(&window);
         return Ok(());
     }
-    let window = WebviewWindowBuilder::new(app, SETUP, WebviewUrl::App("index.html".into()))
+    WebviewWindowBuilder::new(app, SETUP, WebviewUrl::App("index.html".into()))
         .title("Winnowbox Address")
         .inner_size(460.0, 300.0)
         .resizable(false)
@@ -140,10 +143,6 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         .general_autofill_enabled(false)
         .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
         .build()?;
-    // Outside the Mac the menu bar is part of each window, and this small one has no use for it.
-    if cfg!(not(target_os = "macos")) {
-        window.remove_menu()?;
-    }
     Ok(())
 }
 
@@ -228,6 +227,8 @@ pub fn run() {
     // This plugin has to be the first one.
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| reopen(app)));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -241,7 +242,6 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![saved_address, save_address])
-        .menu(menu::build)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .setup(|app| {
             let handle = app.handle();

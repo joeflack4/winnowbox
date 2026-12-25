@@ -98,6 +98,8 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $server = Start-Process python -ArgumentList "apps/desktop/smoke/serve_windows.py" -PassThru -NoNewWindow
           foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8000/api/health | Out-Null; break } catch { Start-Sleep 1 } }
+          # So that the video shows the app, not the runner's console.
+          (New-Object -ComObject Shell.Application).MinimizeAll()
           $video = $null
           if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
             $start = [System.Diagnostics.ProcessStartInfo]::new("ffmpeg", "-y -loglevel error -f gdigrab -framerate 10 -i desktop -pix_fmt yuv420p -vf crop=trunc(iw/2)*2:trunc(ih/2)*2 `"$out\windows-app.mp4`"")
