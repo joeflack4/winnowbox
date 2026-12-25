@@ -139,9 +139,19 @@ try {
   await sleep(2000);
   step("opens and archives an email");
 
-  // A real key press: menu shortcuts and building a window from a menu event both work.
+  // A real click and key press, as a person would: the shortcut has to work while the page has the keyboard.
+  await page.evaluate(() => {
+    window.keysSeen = [];
+    addEventListener("keydown", (event) => window.keysSeen.push(event.key), true);
+  });
+  console.log(ps("click"));
+  ps("keys", "x");
+  await until("a typed key to reach the page", () => page.evaluate(() => window.keysSeen.includes("x")), 10);
   ps("keys", "^,");
-  const again = await setupPage(browser);
+  const again = await setupPage(browser).catch(async (error) => {
+    console.log("keys the page saw:", await page.evaluate(() => window.keysSeen), "windows:", ps("titles"));
+    throw error;
+  });
   await until("the saved address to be filled in", async () => (await again.locator("#address").inputValue()) === address);
   await sleep(2000);
   step("Ctrl+, opens the address screen");
