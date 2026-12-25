@@ -60,6 +60,16 @@ async def test_a_big_batch_is_accepted_capped_and_drained_as_runs_finish(
     assert [s.run_id for s in runner.specs].count(ids[1]) == 1  # never fired again
 
 
+async def test_runs_waiting_for_an_answer_hold_no_slot(conn: Conn, make_config: Callable[..., Config]) -> None:
+    config = make_config(RUNNER_MODE="routine", RUNNER_MAX_CONCURRENT_RUNS="2")
+    for thread_id in ("a", "b"):  # as many questions as the cap, none answered
+        await make_run(conn, "organize-hierarchy", [thread_id], status="needs_input")
+    queued = await make_run(conn, "organize-hierarchy", ["c"], status="queued")
+    runner = StubRunner("routine")
+    await drain(conn, runner, config=config, now=NOW)
+    assert await statuses(conn, [queued]) == ["running"] and [s.run_id for s in runner.specs] == [queued]
+
+
 async def test_queued_runs_wait_for_room_in_the_hour(conn: Conn, make_config: Callable[..., Config]) -> None:
     config = make_config(RUNNER_MODE="routine", RUNNER_MAX_FIRES_PER_HOUR="2")
     runner = StubRunner("routine")

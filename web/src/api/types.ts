@@ -1696,7 +1696,7 @@ export type components = {
             row_buttons: number;
             /** @description How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value). */
             runner_max_fires_per_hour: number;
-            /** @description How many AI skill runs may be in flight (firing, running, waiting for an answer or applying) at once; the rest stay queued. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value). */
+            /** @description How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value). */
             runner_max_concurrent_runs: number;
         };
         SettingsPatch: {
