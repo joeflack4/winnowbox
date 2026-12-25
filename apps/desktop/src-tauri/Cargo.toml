@@ -22,6 +22,8 @@ url = "2"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"
+# The same version as Tauri's, to talk to its web view.
+webview2-com = "0.39"
 
 [profile.release]
 strip = true

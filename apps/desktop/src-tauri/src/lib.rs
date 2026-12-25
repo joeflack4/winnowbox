@@ -4,6 +4,8 @@
 //! web app from the saved address and may call nothing.
 
 mod address;
+#[cfg(windows)]
+mod keys;
 mod menu;
 
 use std::{path::PathBuf, sync::Mutex, time::Duration};
@@ -119,6 +121,8 @@ fn show_main(app: &AppHandle, address: Url) -> tauri::Result<()> {
             NewWindowResponse::Deny
         })
         .build()?;
+    #[cfg(windows)]
+    keys::forward(&window)?;
     show(&window);
     Ok(())
 }
