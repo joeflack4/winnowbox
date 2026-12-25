@@ -16,6 +16,7 @@ from app.gmail.base import (
     INBOX,
     SENT,
     TRASH,
+    GmailAttachment,
     GmailLabel,
     GmailMessage,
     GmailThread,
@@ -87,6 +88,7 @@ def _msg(
     reply_to: str | None = None,
     html: str | None = None,
     prev_ids: tuple[str, ...] = (),
+    attachments: tuple[GmailAttachment, ...] = (),
 ) -> GmailMessage:
     rfc = f"<{tid}-{n}@mail.example.com>"
     refs = " ".join(prev_ids)
@@ -105,6 +107,7 @@ def _msg(
         references=refs,
         plain=text,
         html=html,
+        attachments=attachments,
     )
 
 
@@ -120,6 +123,7 @@ def _thread(
     cc: tuple[str, ...] = (),
     reply_to: str | None = None,
     html_only: bool = False,
+    attachments: tuple[GmailAttachment, ...] = (),
 ) -> GmailThread:
     """``messages`` are ``(from_address, text, from_owner)`` oldest first; the last is ``hours_ago`` old."""
     tid = f"t{index:02d}"
@@ -151,6 +155,7 @@ def _thread(
                 if html_only
                 else None,
                 prev_ids=tuple(ids),
+                attachments=attachments if n == count else (),
             )
         )
         ids.append(built[-1].rfc_message_id)
@@ -325,6 +330,7 @@ def fixture_threads() -> list[GmailThread]:
                     False,
                 )
             ],
+            attachments=(GmailAttachment("contract.pdf", "application/pdf", 184_320),),
         )
     )
     add(

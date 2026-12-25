@@ -32,6 +32,22 @@ function findAnchor(menu: OpenLabelMenu): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-label-anchor$="${CSS.escape(`/${menu.threadId}`)}"]`);
 }
 
+/** How long to wait for a row whose change is still being saved: its buttons are off and can't take focus. */
+const FOCUS_WAIT_MS = 10_000;
+
+/** Focus the row's button, or the page's main area when the row is gone. */
+function returnFocus(menu: OpenLabelMenu, until = Date.now() + FOCUS_WAIT_MS): void {
+  const anchor = findAnchor(menu);
+  if (anchor instanceof HTMLButtonElement && anchor.disabled && Date.now() < until) {
+    setTimeout(() => {
+      // The person may have moved on meanwhile: then their focus stays where it is.
+      if (document.activeElement === null || document.activeElement === document.body) returnFocus(menu, until);
+    }, 50);
+    return;
+  }
+  (anchor ?? document.getElementById("main"))?.focus();
+}
+
 /**
  * The Label menu of a row, owned by the inbox page rather than by the row. A row can move to another section or
  * disappear while the owner ticks labels (ticking a group label moves it), and a menu that belonged to the row
@@ -81,7 +97,7 @@ export function LabelMenuHost({
         label="Label menu"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          (findAnchor(menu) ?? document.getElementById("main"))?.focus();
+          returnFocus(menu);
         }}
         onInteractOutside={(event) => {
           // A click on a row's Label button toggles the menu itself; do not close it twice.

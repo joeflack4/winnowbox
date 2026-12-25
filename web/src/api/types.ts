@@ -1478,6 +1478,13 @@ export type components = {
             company?: string | null;
             url?: string | null;
         };
+        /** @description What an attached file is called. Its content is never read. */
+        Attachment: {
+            name: string;
+            mime_type: string;
+            /** @description Bytes, as Gmail reports them. */
+            size: number;
+        };
         ThreadMessage: {
             id: string;
             from: string;
@@ -1490,6 +1497,7 @@ export type components = {
             /** @description Plain text with quoted history and signature separated out. */
             text: string;
             quoted_text: string;
+            attachments: components["schemas"]["Attachment"][];
         };
         ReplyDefaults: {
             to: string[];

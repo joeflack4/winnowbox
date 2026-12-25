@@ -81,6 +81,7 @@ async def get_thread(id: str, conn: Conn, gmail: Gm) -> Response:
                 from_owner=m.sent_by_owner,
                 text=body.text,
                 quoted_text=body.quoted_text,
+                attachments=[s.Attachment(name=a.name, mime_type=a.mime_type, size=a.size) for a in m.attachments],
             )
         )
     postings = newest_known_postings(thread)

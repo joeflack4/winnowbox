@@ -55,7 +55,10 @@ Accounts that are never used are not removed today. [Whether to remove them, and
 
 **Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
 
-**In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away. There are no advertising or tracking cookies and no analytics.
+**In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away.
+
+So that it opens quickly, it also saves mail in your browser, on your device. By default that is what the inbox shows: subjects, senders, dates and labels, with your label, action and settings lists and your account's email address. If you choose so in Settings, it also saves the text of emails and the names of attachments (not the files), up to the size you set. These copies are not sent anywhere. They are not encrypted by Winnowbox, so somebody who can use your browser profile could read them. They are erased when you sign out, when your session has ended and you open the app again, when somebody else signs in, with "Erase saved mail", or when you choose to save nothing. In Settings you also choose when the app syncs with Gmail; those choices stay in your browser too.
+There are no advertising or tracking cookies and no analytics.
 
 ## Who receives what
 

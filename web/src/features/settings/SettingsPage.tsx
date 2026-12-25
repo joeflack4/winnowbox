@@ -10,6 +10,7 @@ import { AiAccountsCard } from "@/features/account/AiAccountsCard";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { MAX_ROW_BUTTONS, MIN_ROW_BUTTONS } from "@/features/inbox/rowlayout";
 import { ActionOrder } from "./ActionOrder";
+import { CacheCards } from "./CacheCards";
 import { useUpdateSettings } from "./hooks";
 import { LabelManager } from "./LabelManager";
 import { Card, Gate, PageHeader } from "./parts";
@@ -42,6 +43,7 @@ export function SettingsPage() {
         }
       />
       <AccountCard />
+      {inbox ? <CacheCards /> : null}
       {inbox ? (
         <Card
           id="section-order-heading"

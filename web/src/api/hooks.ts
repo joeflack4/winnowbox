@@ -1,5 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { eraseSavedMail, lastSession, restoreThread } from "@/cache/device-cache";
+import { useCacheSettings } from "@/cache/settings";
 import { api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
@@ -23,16 +25,16 @@ import type {
  * The signed-in session. A 401 here means "go to login". Also stores the CSRF token. When the answer is for
  * another person than before (they signed in elsewhere in this browser), everything cached is thrown away.
  */
-export function useSession() {
-  const client = useQueryClient();
-  return useQuery({
+export function sessionQuery(client: QueryClient) {
+  return queryOptions({
     queryKey: queryKeys.session,
     queryFn: async () => {
       const session = await api.get<SessionInfo>("/api/session");
       setCsrfToken(session.csrf_token);
-      const before = client.getQueryData<SessionInfo>(queryKeys.session);
+      const before = client.getQueryData<SessionInfo>(queryKeys.session) ?? lastSession();
       if (before && before.user.email !== session.user.email) {
         resetDrafts();
+        await eraseSavedMail();
         void client.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       }
       return session;
@@ -40,6 +42,11 @@ export function useSession() {
     staleTime: 5 * 60_000,
     retry: false,
   });
+}
+
+/** Until the server answers, this is the person it last confirmed in this browser (when mail is saved here). */
+export function useSession() {
+  return useQuery({ ...sessionQuery(useQueryClient()), placeholderData: lastSession });
 }
 
 /** Gmail and Claude connection state, for banners and for disabling skill actions. */
@@ -57,9 +64,8 @@ export function isRunnerReady(status: Status | undefined): boolean {
 }
 
 /** The cached inbox. Answers merge through the guard in `inbox-cache`, never straight in. */
-export function useInbox() {
-  const client = useQueryClient();
-  return useQuery({
+export function inboxQuery(client: QueryClient) {
+  return queryOptions({
     queryKey: queryKeys.inbox,
     queryFn: async () => {
       const seq = nextSeq();
@@ -67,6 +73,10 @@ export function useInbox() {
     },
     staleTime: 15_000,
   });
+}
+
+export function useInbox() {
+  return useQuery(inboxQuery(useQueryClient()));
 }
 
 /** Every action, drafts and forced ones included, in the server's order. */
@@ -78,14 +88,33 @@ export function useLabels() {
   return useQuery({ queryKey: queryKeys.labels, queryFn: () => api.get<Label[]>("/api/labels"), staleTime: 30_000 });
 }
 
-/** A thread's messages. Bodies are read from Gmail on demand; the page does not keep them long. */
+/**
+ * A thread's messages, read from Gmail on demand; the page does not keep them long. When the text is saved on
+ * this device, the saved copy shows at once and Gmail is asked again as often as the person chose, and always
+ * when the inbox shows a newer message than the copy has.
+ */
 export function useThreadDetail(threadId: string | null) {
+  const client = useQueryClient();
+  const { keep, recheckMinutes } = useCacheSettings();
+  const saves = keep === "contents";
+  const [looked, setLooked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!saves || threadId === null) return;
+    let current = true;
+    void restoreThread(client, threadId).finally(() => current && setLooked(threadId));
+    return () => {
+      current = false;
+    };
+  }, [client, saves, threadId]);
   return useQuery({
     queryKey: queryKeys.thread(threadId ?? ""),
     queryFn: () => api.get<ThreadDetail>(`/api/threads/${encodeURIComponent(threadId ?? "")}`),
-    enabled: threadId !== null,
+    enabled: threadId !== null && (!saves || looked === threadId),
     gcTime: 30_000,
-    staleTime: 0,
+    staleTime: (query) => {
+      const row = client.getQueryData<Inbox>(queryKeys.inbox)?.threads[threadId ?? ""];
+      return saves && row && row.last_date === query.state.data?.last_date ? recheckMinutes * 60_000 : 0;
+    },
   });
 }
 

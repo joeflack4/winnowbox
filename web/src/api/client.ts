@@ -37,6 +37,7 @@ export interface ApiResult<T> {
 
 let csrfToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
+let sessionWaiter: (() => Promise<unknown>) | null = null;
 let retryDelaysMs: number[] = [250, 750];
 
 /** Remember the session's CSRF token; it goes on every state-changing request. */
@@ -52,6 +53,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+/**
+ * How to wait for the session. The page can be drawn from saved mail before the server has answered, so a
+ * change made in that moment waits for the CSRF token instead of being refused.
+ */
+export function setSessionWaiter(waiter: (() => Promise<unknown>) | null): void {
+  sessionWaiter = waiter;
+}
+
 /** Tests shorten the pause between network retries. */
 export function setNetworkRetryDelays(delays: number[]): void {
   retryDelaysMs = delays;
@@ -63,6 +72,9 @@ export function newIdempotencyKey(): string {
   const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
+
+/** Changes that are made signed out: they have no token to wait for. */
+const SIGNED_OUT_PATHS = /^\/api\/(login|logout|signup|auth)\b/;
 
 const NO_401_HANDLER = new Set(["/api/session", "/api/login"]);
 
@@ -90,6 +102,9 @@ async function parseError(response: Response): Promise<ApiError> {
  * error never is. A 401 calls the unauthorized handler.
  */
 export async function request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
+  if (method !== "GET" && !csrfToken && sessionWaiter && !SIGNED_OUT_PATHS.test(path)) {
+    await sessionWaiter().catch(() => undefined); // still without one: the server says what is wrong
+  }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") {

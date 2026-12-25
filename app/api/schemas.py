@@ -339,6 +339,12 @@ class AgentPosting(Model):
     url: Annotated[str, StringConstraints(max_length=4096)] | None = None
 
 
+class Attachment(Model):
+    name: str
+    mime_type: str
+    size: Annotated[int, Field(ge=0)]
+
+
 class ThreadMessage(Model):
     id: str
     from_: str = Field(alias="from")
@@ -348,6 +354,7 @@ class ThreadMessage(Model):
     from_owner: bool
     text: str
     quoted_text: str
+    attachments: list[Attachment]
 
 
 class ReplyDefaults(Model):

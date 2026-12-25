@@ -105,6 +105,15 @@ class GmailLabel:
 
 
 @dataclass(frozen=True, slots=True)
+class GmailAttachment:
+    """What an attached file is called, never its content."""
+
+    name: str
+    mime_type: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class GmailMessage:
     """One message.
 
@@ -137,6 +146,8 @@ class GmailMessage:
     unsubscribe: bool = False
     """It has a ``List-Unsubscribe`` header, as mailing lists do. Only that it is there: the address in it is
     never kept or opened."""
+    attachments: tuple[GmailAttachment, ...] = ()
+    """The attached files' names, types and sizes. Filled only for full reads."""
 
     @property
     def sent_by_owner(self) -> bool:
