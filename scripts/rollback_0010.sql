@@ -1,4 +1,5 @@
 -- Undo migrations/0010_owner_and_signups.sql, for going back to the version of the app before it.
+-- Undo 0011 (scripts/rollback_0011.sql) first.
 --
 -- WARNING: the older app knows nothing about switched-off accounts, so they can sign in again. The notice below
 -- says how many there are. The record of switches is deleted. Take a backup first.

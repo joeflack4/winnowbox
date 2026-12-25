@@ -36,8 +36,8 @@ async def list_accounts(db: Database) -> tuple[list[dict[str, Any]], int]:
         return list(await cur.fetchall()), row["n"] if row else 0
 
 
-async def set_enabled(db: Database, *, account_id: UUID, enabled: bool, by: UUID, now: datetime) -> dict[str, Any]:
-    """Switch an account on or off and return it. Asking for what it already is records nothing."""
+async def set_enabled(db: Database, *, account_id: UUID, enabled: bool, by: UUID, now: datetime) -> None:
+    """Switch an account on or off. Asking for what it already is records nothing."""
     async with db.system() as conn:
         # The lock makes a sign-in or password change of this account that is under way finish first, so that
         # the session it makes is removed below.
@@ -60,8 +60,4 @@ async def set_enabled(db: Database, *, account_id: UUID, enabled: bool, by: UUID
             )
         if not enabled:
             await conn.execute("delete from sessions where user_id = %s", (account_id,))
-        cur = await conn.execute(f"{_SELECT} where u.id = %s", (account_id,))
-        row = await cur.fetchone()
     session_cache(db).drop_user(account_id)
-    assert row is not None
-    return row

@@ -88,7 +88,9 @@ async def test_switching_off_ends_sessions_and_sign_in_and_switching_on_restores
     bea_id = (await account(wb, BEA))["id"]
 
     r = await switch(wb, bea_id, False)
-    assert r.status_code == 200 and r.json()["enabled"] is False, r.text
+    assert r.status_code == 200 and r.json() == {"id": bea_id, "enabled": False}, r.text
+    kept = await query(wb.dsn, "select response::text as r from idempotency_keys where route like '%%/owner/%%'")
+    assert len(kept) == 1 and BEA not in kept[0]["r"]
     for path in ("/api/session", "/api/inbox", "/api/fresh-start"):
         assert (await bea.get(path)).status_code == 401, path
     assert (await bea.post("/api/sync")).status_code == 401
@@ -221,7 +223,10 @@ async def test_without_the_turnstile_secret_nothing_changes(make_wb: WbFactory) 
         assert not cloudflare.called
 
 
-async def test_with_the_turnstile_secret_a_sign_up_needs_a_passed_check(make_wb: WbFactory) -> None:
+async def test_with_the_turnstile_secret_a_sign_up_needs_a_passed_check(
+    make_wb: WbFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.ERROR, "winnowbox.errors.report")
     wb = await make_wb(env=BOT_CHECK)
     public = await wb.get("/api/public-config")
     assert public.json()["turnstile_site_key"] == "site-key-for-tests" and SECRET_KEY not in public.text
@@ -237,13 +242,21 @@ async def test_with_the_turnstile_secret_a_sign_up_needs_a_passed_check(make_wb:
                 raise httpx.ConnectError("down")
             if form["response"] == "broken":
                 return httpx.Response(500, text="no")
-            return httpx.Response(200, json={"success": form["response"] == "good"})
+            if form["response"] == "bad-secret":
+                return httpx.Response(400, json={"success": False, "error-codes": ["invalid-input-secret"]})
+            action = "login" if form["response"] == "elsewhere" else "signup"
+            return httpx.Response(200, json={"success": form["response"] != "bad", "action": action})
 
         mock.post(VERIFY_URL).mock(side_effect=answer)
         for n, extra in enumerate(({}, {"turnstile_token": "bad"}, {"turnstile_token": "boom"},
-                                   {"turnstile_token": "broken"})):  # fmt: skip
+                                   {"turnstile_token": "broken"}, {"turnstile_token": "elsewhere"})):  # fmt: skip
             r = await try_sign_up(wb, f"bot{n}@example.com", **extra)
             assert r.status_code == 403 and r.json()["error"]["code"] == "bot_check_failed", r.text
             assert "set-cookie" not in r.headers
         assert await query(wb.dsn, "select 1 from users where not is_owner") == []
+        assert sent(caplog) == []
+        clock.set_now(clock.now() + timedelta(hours=2))  # past the limit on tries from one address
+        assert (await try_sign_up(wb, "bot9@example.com", turnstile_token="bad-secret")).status_code == 403
+        assert len(sent(caplog)) == 1 and "refused our secret key" in sent(caplog)[0]
+        assert SECRET_KEY not in caplog.text
         assert (await try_sign_up(wb, BEA, turnstile_token="good")).status_code == 204
