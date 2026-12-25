@@ -131,13 +131,52 @@ export type paths = {
         put?: never;
         /**
          * Make an account and sign in.
-         * @description Origin check only. 403 `signups_closed`, 409 `email_taken`. At most 5 tries an hour per address and 100 a day overall.
+         * @description Origin check only. 403 `signups_closed` or `bot_check_failed`, 409 `email_taken`. At most 5 tries an hour per
+         *     address and 100 a day overall. When `turnstile_site_key` in `GET /api/public-config` is set, `turnstile_token`
+         *     must be a token from that Cloudflare Turnstile widget; otherwise it is ignored.
          */
         post: operations["signup"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/owner/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The accounts and their use. The owner only; everyone else, signed in or not, gets 404. */
+        get: operations["listAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/owner/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch an account off or on. The owner only; everyone else gets 404.
+         * @description Off ends the account's sessions and blocks sign-in. Nothing is deleted. 422 for the owner's own account.
+         */
+        patch: operations["switchAccount"];
         trace?: never;
     };
     "/api/account": {
@@ -1095,7 +1134,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "email_taken" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1124,6 +1163,7 @@ export type components = {
             email: string;
             password: string;
             features: components["schemas"]["Feature"][];
+            turnstile_token?: string | null;
         };
         PasswordChange: {
             current_password: string;
@@ -1142,6 +1182,28 @@ export type components = {
         PublicConfig: {
             signups_open: boolean;
             google_sign_in: boolean;
+            turnstile_site_key: string | null;
+        };
+        OwnerAccount: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            is_owner: boolean;
+            features: components["schemas"]["Feature"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_sign_in_at: string | null;
+            fresh_start_used: number;
+            fresh_start_limit: number;
+            enabled: boolean;
+        };
+        OwnerAccounts: {
+            items: components["schemas"]["OwnerAccount"][];
+            total: number;
+        };
+        OwnerAccountPatch: {
+            enabled: boolean;
         };
         /** @enum {string} */
         GmailMode: "demo" | "real";
@@ -2144,6 +2206,62 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The owner first, then the newest (at most 1000), and how many there are. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerAccounts"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    switchAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerAccountPatch"];
+            };
+        };
+        responses: {
+            /** @description The account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerAccount"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     updateAccount: {

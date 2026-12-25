@@ -37,6 +37,7 @@ from app.api import (
     google,
     inbox,
     labels,
+    owner,
     runs,
     session,
     settings,
@@ -66,6 +67,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     agent.router,
     billing.router,
     freshstart.router,
+    owner.router,
 )
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -76,6 +78,11 @@ CSP = (
     "frame-ancestors 'none'"
 )
 # 'unsafe-inline' is allowed for styles only: Radix and React set style attributes. Scripts stay strict.
+
+#: With the bot check on, and only then: Cloudflare's script and the frame it opens (app/core/turnstile.py).
+TURNSTILE_CSP = CSP.replace("script-src 'self'", "script-src 'self' https://challenges.cloudflare.com") + (
+    "; frame-src https://challenges.cloudflare.com"
+)
 
 SECURITY_HEADERS: dict[bytes, bytes] = {
     b"content-security-policy": CSP.encode(),
@@ -97,12 +104,19 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        config = getattr(getattr(scope.get("app"), "state", None), "config", None)
+        bot_check = getattr(config, "turnstile_secrets", None) is not None
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 present = {k.lower() for k, _ in message["headers"]}
                 message["headers"] = [
                     *message["headers"],
-                    *((k, v) for k, v in SECURITY_HEADERS.items() if k not in present),
+                    *(
+                        (k, TURNSTILE_CSP.encode() if bot_check and k == b"content-security-policy" else v)
+                        for k, v in SECURITY_HEADERS.items()
+                        if k not in present
+                    ),
                 ]
             await send(message)
 

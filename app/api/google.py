@@ -44,6 +44,8 @@ logger = logging.getLogger("winnowbox.google")
 router = session_router()
 
 FAILED = "/login?error=google"
+#: Google said who this is, and that account is switched off: the sign-in page says so.
+SWITCHED_OFF = "/login?error=switched_off"
 NO_STORE = {"Cache-Control": "no-store"}
 ACCOUNT_EXISTS_PAGE = """<!doctype html>
 <html lang="en">
@@ -82,9 +84,9 @@ def _keys(request: Request) -> GoogleKeys:
     return keys
 
 
-def _failed(config: Config, reason: str) -> Response:
+def _failed(config: Config, reason: str, to: str = FAILED) -> Response:
     logger.warning("google sign-in failed: %s", reason)
-    response = RedirectResponse(FAILED, status_code=303, headers=NO_STORE)
+    response = RedirectResponse(to, status_code=303, headers=NO_STORE)
     _forget_state_cookie(response, config)
     return response
 
@@ -132,7 +134,7 @@ async def finish_google_sign_in(request: Request) -> Response:
     except GoogleSignInError as exc:
         return _failed(config, exc.reason)
     except ApiError as exc:
-        return _failed(config, exc.code)
+        return _failed(config, exc.code, SWITCHED_OFF if exc.code == "account_disabled" else FAILED)
     except Exception as exc:
         return _failed(config, type(exc).__name__)
     if isinstance(outcome, SignedIn):

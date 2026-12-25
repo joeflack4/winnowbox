@@ -136,5 +136,7 @@ tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_a
 
 # --- accounts: people kept apart, sign-in limits, the owner's data ---
 tests/api/test_isolation.py
+tests/api/test_owner.py
+tests/unit/core/test_migration_0010.py
 tests/unit/core/test_migration_0006.py
 tests/scripts/test_owner_account.py
