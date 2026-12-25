@@ -88,6 +88,7 @@ async def refresh_skills(request: Request, conn: Conn, config: Cfg, key: IdemKey
             rules=None,
             config=config,
             now=clock.now(),
+            gmail=gmail_of(request),
         )
         return stored(run_view(runs[0]), 202)
 

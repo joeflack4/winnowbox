@@ -63,6 +63,7 @@ async def live(make_wb: WbFactory) -> Wb:
             "WINNOWBOX_CLAUDE": json.dumps({"fire_url": f"https://example.com/{SECRET}", "fire_token": SECRET}),
         },
     )
+    assert (await wb.send("PATCH", "/api/settings", {"keep_mail_on_server": True})).status_code == 200
     assert (await wb.post("/api/sync")).status_code == 200
     async with await owner_connect(wb.dsn) as conn:
         await conn.execute("update threads_cache set subject = %s || ' ' || subject", (SECRET,))

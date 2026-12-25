@@ -302,6 +302,8 @@ export type paths = {
          * @description When Gmail is `not_connected` or `disconnected` this still answers 200 with an empty
          *     inbox (`synced_at` null, `complete` false, no labels, sections or threads). The
          *     client reads `GET /api/status` for the reason and never shows fake data.
+         *     Answers 409 `mail_not_loaded` when the server has just started and keeps no lasting copy: sync with the
+         *     `checkpoint` first. The routes that change emails or start runs on them answer the same, before any change.
          */
         get: operations["getInbox"];
         put?: never;
@@ -325,7 +327,8 @@ export type paths = {
          * Sync with Gmail in a bounded chunk (about 20 seconds of work at most).
          * @description Answers 200 with the inbox when the sync is complete, or 202 with the progress when more
          *     chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
-         *     Answers 502 `gmail_unavailable` when Gmail is not connected.
+         *     Answers 502 `gmail_unavailable` when Gmail is not connected, and 409 `mail_not_loaded` when it needs a
+         *     `checkpoint` (or `full`) to start from.
          */
         post: operations["syncInbox"];
         delete?: never;
@@ -1254,7 +1257,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1442,6 +1445,11 @@ export type components = {
                 [key: string]: components["schemas"]["ThreadSummary"];
             };
             active_runs: components["schemas"]["RunSummary"][];
+            /**
+             * @description Only from `POST /api/sync`, and only when the server keeps no lasting copy of the inbox. Signed text
+             *     for the browser to keep and send back when an answer says `mail_not_loaded`. The newest one counts.
+             */
+            checkpoint?: string | null;
         };
         /**
          * @description Apply in this order: replace `labels` and `sections` whole, upsert `threads`, drop
@@ -1458,6 +1466,11 @@ export type components = {
         SyncRequest: {
             /** @default false */
             full: boolean;
+            /**
+             * @description The newest `checkpoint` this browser got, or an empty text when it has none. Send it after
+             *     `mail_not_loaded`: the sync starts from it, or reads the whole inbox when it can't be used.
+             */
+            checkpoint?: string | null;
         };
         SyncProgress: {
             progress: {
@@ -1478,6 +1491,13 @@ export type components = {
             company?: string | null;
             url?: string | null;
         };
+        /** @description What an attached file is called. Its content is never read. */
+        Attachment: {
+            name: string;
+            mime_type: string;
+            /** @description Bytes, as Gmail reports them. */
+            size: number;
+        };
         ThreadMessage: {
             id: string;
             from: string;
@@ -1490,6 +1510,7 @@ export type components = {
             /** @description Plain text with quoted history and signature separated out. */
             text: string;
             quoted_text: string;
+            attachments: components["schemas"]["Attachment"][];
         };
         ReplyDefaults: {
             to: string[];
@@ -1760,6 +1781,8 @@ export type components = {
             runner_max_fires_per_hour: number;
             /** @description How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value). */
             runner_max_concurrent_runs: number;
+            /** @description Keep the subjects, senders, dates and labels of the inbox in the server's database. Off by default: then they are only in its memory. */
+            keep_mail_on_server: boolean;
         };
         SettingsPatch: {
             label_order?: string[];
@@ -1771,6 +1794,7 @@ export type components = {
             runner_max_fires_per_hour?: number;
             /** @description Whole number from 1 to 100. */
             runner_max_concurrent_runs?: number;
+            keep_mail_on_server?: boolean;
         };
         Category: {
             /** @description A base label name, no AI prefix. */

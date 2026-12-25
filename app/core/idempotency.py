@@ -6,12 +6,15 @@ first is running gets 409; after it, it gets the first answer; with another body
 
 Stored answers must contain no message text (lead's amendment): handlers return IDs and status.
 Only a hash of the request body is kept, never the body.
+The database gets the answer without the emails' header rows (``_without_mail``); a repeat within minutes, which is
+what the keys are for, gets the full answer from this process's memory.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -32,6 +35,27 @@ KEY_RETENTION = timedelta(hours=48)
 CHANGES_PER_HOUR = 600
 CHANGES_KEPT = 5000  # in 48 hours
 ANSWER_BYTES_KEPT = 10_000_000
+
+
+#: The newest full answers, by person and key. Used only when the database says that the key was used for this request.
+_recent: OrderedDict[tuple[UUID | None, UUID], Any] = OrderedDict()
+RECENT_KEPT = 200
+
+
+def _without_mail(body: Any) -> Any:
+    """An answer without subjects and senders: the rows of changed emails are left out, their ids stay. The browser
+    keeps the rows it has until its next sync."""
+    if not isinstance(body, dict):
+        return body
+    out = dict(body)
+    if isinstance(out.get("inbox_patch"), dict):
+        out["inbox_patch"] = {**out["inbox_patch"], "threads": {}}
+    for name in ("results", "archived"):
+        if isinstance(out.get(name), list):
+            out[name] = [{k: v for k, v in r.items() if k != "thread"} for r in out[name]]
+    if isinstance(out.get("thread"), dict):
+        out["thread"] = None
+    return out
 
 
 @dataclass(frozen=True)
@@ -74,6 +98,7 @@ async def run_idempotent(
     if key is None:
         raise ApiError(422, "idempotency_key_missing", "Idempotency-Key header is required")
     request_hash = _request_hash(route, request_body)
+    person: UUID | None = getattr(conn, "user_id", None)
     await _check_allowance(conn, now)
 
     cur = await conn.execute(
@@ -96,7 +121,7 @@ async def run_idempotent(
             raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was used for a different request")
         if row["status"] != "done":
             raise ApiError(409, "idempotency_in_flight", "A request with this key is still running")
-        return StoredResponse(status_code=row["response_code"], body=row["response"])
+        return StoredResponse(row["response_code"], _recent.get((person, key), row["response"]))
 
     try:
         response = await handler()
@@ -118,9 +143,13 @@ async def run_idempotent(
 
     await conn.execute(
         "update idempotency_keys set status = 'done', response_code = %s, response = %s where key = %s",
-        (response.status_code, None if response.body is None else Jsonb(response.body), key),
+        (response.status_code, None if response.body is None else Jsonb(_without_mail(response.body)), key),
     )
     await conn.commit()
+    _recent[person, key] = response.body
+    _recent.move_to_end((person, key))
+    if len(_recent) > RECENT_KEPT:
+        _recent.popitem(last=False)
     return response
 
 

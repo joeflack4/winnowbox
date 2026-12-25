@@ -77,6 +77,7 @@ async def test_not_connected_real_mode_is_empty_and_never_fake(make_wb: WbFactor
         "sections": [],
         "threads": {},
         "active_runs": [],
+        "checkpoint": None,
     }
     r = await wb.post("/api/sync")
     assert (r.status_code, r.json()["error"]["code"]) == (502, "gmail_unavailable")
@@ -89,8 +90,8 @@ async def test_not_connected_real_mode_is_empty_and_never_fake(make_wb: WbFactor
 async def test_real_mode_sync_then_inbox_from_the_cache(make_wb: WbFactory) -> None:
     wb = await make_wb(gmail_mode="real", real_fake_gmail=True)
     gmail = wb.app.state.gmail
-    before = await wb.inbox()  # never synced: no threads, but connected
-    assert before["synced_at"] is None and before["complete"] is False and before["threads"] == {}
+    before = await wb.get("/api/inbox")  # nothing loaded in this process: the browser has to sync
+    assert (before.status_code, before.json()["error"]["code"]) == (409, "mail_not_loaded")
     r = await wb.post("/api/sync", {"full": True})
     assert r.status_code == 200, r.text
     synced = r.json()

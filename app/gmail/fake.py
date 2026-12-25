@@ -209,7 +209,10 @@ class FakeGmail:
         messages = self._threads.get(thread_id)
         if not messages:
             raise GmailNotFound("thread not found")
-        shown = tuple(_with_snippet(m) if full else replace(_with_snippet(m), plain=None, html=None) for m in messages)
+        shown = tuple(
+            _with_snippet(m) if full else replace(_with_snippet(m), plain=None, html=None, attachments=())
+            for m in messages
+        )
         return GmailThread(id=thread_id, history_id=self._thread_history[thread_id], messages=shown)
 
     def _known_label(self, label_id: str) -> bool:

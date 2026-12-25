@@ -26,6 +26,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.stores import (
@@ -36,6 +37,9 @@ from app.core.stores import (
 )
 from app.domain.classify import render_rules_text
 from app.domain.models import ClassificationRules, JobArgs, Run
+from app.gmail.base import GmailClient, GmailError
+from app.gmail.headerstore import store_for
+from app.gmail.sync import refresh_threads
 from app.runner.base import (
     JobRules,
     JobSpec,
@@ -130,19 +134,36 @@ async def claim_next(
     return None if claimed is None else (claimed["id"], nonce)
 
 
+async def ready_to_rebuild(conn: AsyncConnection[Any], config: Config, gmail: GmailClient | None) -> bool:
+    """Before a waiting run is claimed: its spec needs the labels, and its emails' headers, which this process may not
+    have (it has just started and the database keeps no copy). Reads them from Gmail then. ``False`` when Gmail doesn't
+    answer: the run stays queued, and the next event tries again. Commits."""
+    store = await store_for(conn)
+    cur = await conn.execute("select thread_ids from runs where status = 'queued' order by created_at, id limit 1")
+    row: Any = await cur.fetchone()
+    await conn.commit()
+    if row is None or gmail is None or config.gmail_mode == "demo" or not getattr(store, "empty", False):
+        return True
+    try:
+        await store.replace_labels(await gmail.list_labels())
+        await refresh_threads(conn, gmail, row["thread_ids"], mode="real", now=clock.now())
+    except GmailError as exc:
+        logger.warning("a waiting run stays queued: %s", type(exc).__name__)
+        await conn.rollback()
+        return False
+    return True
+
+
 async def rebuild_spec(conn: AsyncConnection[Any], run: Run, *, nonce: str, config: Config) -> JobSpec:
     """The job spec of a run that waited. Specs are never stored, so thread text is left out (the session
     reads each thread by ID through its Gmail connector) and subjects come from the header cache."""
-    cur = await conn.execute(
-        "select id, subject, last_from_owner from threads_cache where id = any(%s)", (list(run.thread_ids),)
-    )
-    cached: dict[str, Any] = {r["id"]: r for r in await cur.fetchall()}
+    cached = {h.id: h for h in await (await store_for(conn)).headers()}
     stored = dict(zip(run.thread_ids, run.thread_subjects, strict=False))
     threads = [
         JobThread(
             id=t,
-            subject=cached[t]["subject"] if t in cached else stored.get(t) or "",
-            last_message_from_owner=bool(cached[t]["last_from_owner"]) if t in cached else False,
+            subject=cached[t].subject if t in cached else stored.get(t) or "",
+            last_message_from_owner=cached[t].last_from_owner if t in cached else False,
         )
         for t in run.thread_ids
     ]
@@ -179,7 +200,11 @@ def _on_multiple(handler: str | None, args: JobArgs | None) -> str | None:
 
 
 async def _spec_for(
-    conn: AsyncConnection[Any], run_id: str, nonce: str, context: FireContext, config: Config
+    conn: AsyncConnection[Any],
+    run_id: str,
+    nonce: str,
+    context: FireContext,
+    config: Config,
 ) -> JobSpec:
     run = await fetch_run(conn, run_id)
     assert run is not None
@@ -200,6 +225,7 @@ async def drain(
     config: Config,
     now: datetime,
     context: FireContext | None = None,
+    gmail: GmailClient | None = None,
 ) -> None:
     """Fire queued runs while there is room. Commits.
 
@@ -209,6 +235,8 @@ async def drain(
     context = context or FireContext()
     deadline = monotonic() + DRAIN_BUDGET_SECONDS
     while True:
+        if not await ready_to_rebuild(conn, config, gmail):
+            return
         claimed = await claim_next(conn, config=config, now=now, to_status="firing", fired=runner.name == "routine")
         if claimed is None:
             return

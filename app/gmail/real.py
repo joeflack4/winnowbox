@@ -31,6 +31,7 @@ import httpx
 from app.gmail._parse import decode_value, message_from_raw, parse_date, split_addresses
 from app.gmail.base import (
     SENT,
+    GmailAttachment,
     GmailAuthError,
     GmailError,
     GmailLabel,
@@ -291,6 +292,7 @@ class RealGmail:
             html=html,
             snippet=unescape(str(data.get("snippet") or "")),
             unsubscribe=bool(headers.get("list-unsubscribe", "").strip()),
+            attachments=_attachments(payload),
         )
 
     def _thread_from_json(self, data: dict[str, Any]) -> GmailThread:
@@ -479,3 +481,21 @@ def _bodies(payload: dict[str, Any]) -> tuple[str | None, str | None]:
 
     walk(payload)
     return ("\n".join(plain) if plain else None, "\n".join(html) if html else None)
+
+
+def _attachments(payload: dict[str, Any]) -> tuple[GmailAttachment, ...]:
+    """Name, type and size of each attached file. The files themselves are never read."""
+    found: list[GmailAttachment] = []
+
+    def walk(part: dict[str, Any]) -> None:
+        name = decode_value(str(part.get("filename") or ""))
+        if name:
+            size = (part.get("body") or {}).get("size")
+            found.append(
+                GmailAttachment(name, str(part.get("mimeType", "")).lower(), size if isinstance(size, int) else 0)
+            )
+        for child in part.get("parts") or []:
+            walk(child)
+
+    walk(payload)
+    return tuple(found)

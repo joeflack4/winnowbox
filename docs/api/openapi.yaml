@@ -331,6 +331,8 @@ paths:
         When Gmail is `not_connected` or `disconnected` this still answers 200 with an empty
         inbox (`synced_at` null, `complete` false, no labels, sections or threads). The
         client reads `GET /api/status` for the reason and never shows fake data.
+        Answers 409 `mail_not_loaded` when the server has just started and keeps no lasting copy: sync with the
+        `checkpoint` first. The routes that change emails or start runs on them answer the same, before any change.
       security: [{sessionCookie: []}]
       responses:
         '200':
@@ -348,7 +350,8 @@ paths:
       description: |
         Answers 200 with the inbox when the sync is complete, or 202 with the progress when more
         chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
-        Answers 502 `gmail_unavailable` when Gmail is not connected.
+        Answers 502 `gmail_unavailable` when Gmail is not connected, and 409 `mail_not_loaded` when it needs a
+        `checkpoint` (or `full`) to start from.
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -1701,6 +1704,7 @@ components:
         - run_not_active
         - run_active
         - result_invalid
+        - mail_not_loaded
         - gmail_unavailable
         - runner_unavailable
         - internal_error
@@ -1945,6 +1949,12 @@ components:
           type: object
           additionalProperties: {$ref: '#/components/schemas/ThreadSummary'}
         active_runs: {type: array, items: {$ref: '#/components/schemas/RunSummary'}}
+        checkpoint:
+          type: string
+          nullable: true
+          description: |-
+            Only from `POST /api/sync`, and only when the server keeps no lasting copy of the inbox. Signed text
+            for the browser to keep and send back when an answer says `mail_not_loaded`. The newest one counts.
     InboxPatch:
       type: object
       required: [labels, sections, threads, removed_thread_ids]
@@ -1963,6 +1973,13 @@ components:
       additionalProperties: false
       properties:
         full: {type: boolean, default: false}
+        checkpoint:
+          type: string
+          nullable: true
+          maxLength: 1900000
+          description: |-
+            The newest `checkpoint` this browser got, or an empty text when it has none. Send it after
+            `mail_not_loaded`: the sync starts from it, or reads the whole inbox when it can't be used.
     SyncProgress:
       type: object
       required: [progress]
@@ -1990,9 +2007,17 @@ components:
         title: {type: string, maxLength: 1000}
         company: {type: string, nullable: true, maxLength: 1000}
         url: {type: string, nullable: true, maxLength: 4096}
+    Attachment:
+      type: object
+      required: [name, mime_type, size]
+      description: What an attached file is called. Its content is never read.
+      properties:
+        name: {type: string}
+        mime_type: {type: string}
+        size: {type: integer, minimum: 0, description: 'Bytes, as Gmail reports them.'}
     ThreadMessage:
       type: object
-      required: [id, from, to, cc, date, from_owner, text, quoted_text]
+      required: [id, from, to, cc, date, from_owner, text, quoted_text, attachments]
       properties:
         id: {type: string}
         from: {type: string}
@@ -2002,6 +2027,7 @@ components:
         from_owner: {type: boolean, description: 'The message has Gmail''s SENT label.'}
         text: {type: string, description: 'Plain text with quoted history and signature separated out.'}
         quoted_text: {type: string}
+        attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
     ReplyDefaults:
       type: object
       required: [to, cc, subject]
@@ -2355,7 +2381,7 @@ components:
 
     Settings:
       type: object
-      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs]
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs, keep_mail_on_server]
       properties:
         label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
         non_group_prefixes: {type: array, items: {type: string}}
@@ -2364,6 +2390,7 @@ components:
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Buttons on each inbox row (Move to group, Label, Archive and the actions). The browser works out which actions fit; the rest are in the row menu. Default 5.'}
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
         runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
+        keep_mail_on_server: {type: boolean, description: 'Keep the subjects, senders, dates and labels of the inbox in the server''s database. Off by default: then they are only in its memory.'}
     SettingsPatch:
       type: object
       additionalProperties: false
@@ -2374,6 +2401,7 @@ components:
         row_buttons: {type: integer, minimum: 1, maximum: 10, description: 'Whole number from 1 to 10.'}
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'Whole number from 1 to 10000.'}
         runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'Whole number from 1 to 100.'}
+        keep_mail_on_server: {type: boolean}
     Category:
       type: object
       required: [label, description, keywords, examples]

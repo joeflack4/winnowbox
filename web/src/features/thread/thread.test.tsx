@@ -35,6 +35,7 @@ function message(n: number, over: Partial<ThreadMessage> = {}): ThreadMessage {
     from_owner: false,
     text: `Body of message ${n}`,
     quoted_text: "",
+    attachments: [],
     ...over,
   };
 }

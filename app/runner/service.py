@@ -31,7 +31,7 @@ from app.runner.base import (
     SkillRunner,
 )
 from app.runner.disabled import DisabledRunner
-from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, rebuild_spec
+from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, ready_to_rebuild, rebuild_spec
 from app.runner.fake import FAKE_RUNNER_DELAY_SECONDS, FakeRunner
 from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, new_run_id
 from app.runner.local import LocalRunner
@@ -110,7 +110,7 @@ async def advance_queue(
         cur = await conn.execute(RUN_SELECT + " where r.status in ('applying', 'firing', 'running')")
         for row in await cur.fetchall():
             await _refresh(conn, run_from_row(row), config=config, now=now, gmail=gmail)
-        await drain(conn, runner, config=config, now=now)
+        await drain(conn, runner, config=config, now=now, gmail=gmail)
         await conn.commit()
     except Exception as exc:
         logger.warning("the run queue did not advance: %s", type(exc).__name__)
@@ -186,6 +186,7 @@ async def start_runs(
     config: Config,
     now: datetime,
     label_names: Sequence[str] | None = None,
+    gmail: GmailClient | None = None,
 ) -> list[Run]:
     """One run per chunk of 50 threads, each queued, then fired while there is room (``dispatch.drain``).
     The rest stay ``queued``: no request is refused for being large.
@@ -247,7 +248,7 @@ async def start_runs(
         if new_id is not None:
             own.append(new_id)
     context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
-    await drain(conn, runner, config=config, now=now, context=context)
+    await drain(conn, runner, config=config, now=now, context=context, gmail=gmail)
     for run_id in own:
         queued = await fetch_run(conn, run_id)
         assert queued is not None
@@ -308,10 +309,14 @@ async def _queue_chunk(
 # ---------------------------------------------------------------- local runner queue
 
 
-async def next_queued_job(conn: AsyncConnection[Any], *, config: Config, now: datetime) -> JobSpec | None:
+async def next_queued_job(
+    conn: AsyncConnection[Any], *, config: Config, now: datetime, gmail: GmailClient | None = None
+) -> JobSpec | None:
     """The oldest ``queued`` run as a job spec, marked ``running`` (local runner only), while fewer than the
     "runs at once" limit are in flight. It gets a fresh nonce (see ``dispatch.rebuild_spec``)."""
     if config.runner_mode != "local":
+        return None
+    if not await ready_to_rebuild(conn, config, gmail):
         return None
     claimed = await claim_next(conn, config=config, now=now, to_status="running", fired=False)
     if claimed is None:

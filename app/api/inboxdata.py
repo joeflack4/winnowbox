@@ -17,7 +17,7 @@ from fastapi import Request
 from psycopg import AsyncConnection
 
 from app.api import schemas as s
-from app.api.common import gmail_of, gmail_state, mark_connected, mark_disconnected
+from app.api.common import gmail_of, gmail_state, mail_not_loaded, mark_connected, mark_disconnected
 from app.api.views import ORGANIZED, labels_view, run_summary, section_view, summary
 from app.core import clock
 from app.core.config import Config
@@ -26,6 +26,7 @@ from app.domain.grouping import build_sections
 from app.domain.models import ActionDef, GmailLabel, GroupingSettings, Section, ThreadHeader
 from app.domain.organize import organize_info
 from app.gmail.base import INBOX, GmailAuthError, GmailClient, GmailError
+from app.gmail.headerstore import MemoryStore, store_for
 from app.gmail.sync import read_snapshot
 from app.runner.service import list_runs
 
@@ -134,6 +135,11 @@ async def build_inbox(request: Request, conn: AsyncConnection[Any], config: Conf
     gmail = gmail_of(request)
     if gmail is None or gmail_state(request, config) == "disconnected":
         return empty_inbox()
+    if config.gmail_mode == "real":
+        store = await store_for(conn)
+        await conn.commit()
+        if isinstance(store, MemoryStore) and store.empty:
+            raise mail_not_loaded()
     now = clock.now()
     # Runs first: a demo run finishes when it is read, and its Gmail change must be in the snapshot.
     runs = await list_runs(conn, active_only=True, config=config, now=now, gmail=gmail)

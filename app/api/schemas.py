@@ -71,6 +71,7 @@ ErrorCode = Literal[
     "run_not_active",
     "run_active",
     "result_invalid",
+    "mail_not_loaded",
     "gmail_unavailable",
     "runner_unavailable",
     "internal_error",
@@ -301,6 +302,7 @@ class Inbox(Model):
     sections: list[Section]
     threads: dict[str, ThreadSummary]
     active_runs: list[RunSummary]
+    checkpoint: str | None = None
 
 
 class InboxPatch(Model):
@@ -312,6 +314,7 @@ class InboxPatch(Model):
 
 class SyncRequest(StrictModel):
     full: bool = False
+    checkpoint: Annotated[str, StringConstraints(max_length=1_900_000)] | None = None
 
 
 class Progress(Model):
@@ -339,6 +342,12 @@ class AgentPosting(Model):
     url: Annotated[str, StringConstraints(max_length=4096)] | None = None
 
 
+class Attachment(Model):
+    name: str
+    mime_type: str
+    size: Annotated[int, Field(ge=0)]
+
+
 class ThreadMessage(Model):
     id: str
     from_: str = Field(alias="from")
@@ -348,6 +357,7 @@ class ThreadMessage(Model):
     from_owner: bool
     text: str
     quoted_text: str
+    attachments: list[Attachment]
 
 
 class ReplyDefaults(Model):
@@ -572,6 +582,7 @@ class Settings(Model):
     row_buttons: int
     runner_max_fires_per_hour: int
     runner_max_concurrent_runs: int
+    keep_mail_on_server: bool
 
 
 _Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
@@ -584,6 +595,7 @@ class SettingsPatch(StrictModel):
     row_buttons: Annotated[int, Field(ge=1, le=10, strict=True)] | None = None
     runner_max_fires_per_hour: Annotated[int, Field(ge=1, le=10000, strict=True)] | None = None
     runner_max_concurrent_runs: Annotated[int, Field(ge=1, le=100, strict=True)] | None = None
+    keep_mail_on_server: Annotated[bool, Field(strict=True)] | None = None
 
 
 class Category(StrictModel):
