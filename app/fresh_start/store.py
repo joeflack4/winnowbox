@@ -641,7 +641,8 @@ async def record_change(
             "update fresh_start_emails set "
             "added_label_id = case when %(add)s::text is not null then %(add)s "
             "when added_label_id = any(%(ids)s::text[]) then added_label_id end, "
-            "archived = case when 'INBOX' = any(%(ids)s::text[]) then %(removing)s else archived end "
+            "archived = case when 'INBOX' = any(%(ids)s::text[]) then %(removing)s else archived end, "
+            "claimed_at = now() "  # the change is about to be made: nobody may take the email over meanwhile
             "where id = %(id)s and approval_id = %(approval)s and status = 'applying'",
             {"add": add, "ids": list(label_ids), "removing": removing, "id": email_id, "approval": approval_id},
         )
@@ -658,14 +659,18 @@ async def forget_change(db: Db, email_id: UUID, approval_id: UUID, *, label: boo
         )
 
 
-async def save_decisions(db: Db, outcomes: Sequence[tuple[UUID, str, str | None]]) -> None:
-    """``(email id, status, label)`` of emails this request claimed."""
+async def save_decisions(db: Db, approval_id: UUID, outcomes: Sequence[tuple[UUID, str, str | None]]) -> None:
+    """``(email id, status, label)`` of emails this request claimed. One that another approval has taken over
+    meanwhile is left to it."""
     async with db() as conn:
         await conn.cursor().executemany(
             "update fresh_start_emails set status = %(status)s, label = %(label)s, claimed_at = null, "
             "decided_at = case when %(status)s = 'applied' then clock_timestamp() end "
-            "where id = %(id)s and status = 'applying'",
-            [{"status": status, "label": label, "id": email_id} for email_id, status, label in outcomes],
+            "where id = %(id)s and status = 'applying' and approval_id = %(approval)s",
+            [
+                {"status": status, "label": label, "id": email_id, "approval": approval_id}
+                for email_id, status, label in outcomes
+            ],
         )
 
 

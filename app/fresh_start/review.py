@@ -37,6 +37,7 @@ from app.gmail.base import (
     GmailError,
     GmailNotFound,
     GmailThread,
+    GmailUnavailable,
     LabelExists,
 )
 from app.gmail.errors import ChangedButUnread
@@ -51,6 +52,9 @@ CHECK_FIRST = "This email seems to give instructions to the sorter. Check it and
 ALREADY_APPLIED = "The label was already added. Change it in the inbox."
 GONE = "That email is no longer in the mailbox."
 NOT_APPLIED = "Gmail did not apply the change"
+#: One change of one email, the adapter's own retries included. Far below ``store.CLAIM_SECONDS``, so that nobody
+#: takes an email over, or undoes it, while its change may still arrive.
+CHANGE_SECONDS = 30.0
 #: The most emails one request changes back; the browser asks again for the rest.
 UNDO_AT_ONCE = 100
 
@@ -222,7 +226,7 @@ async def approve(
         if thread is not None:
             out.threads.append(thread)
     if save:
-        await store.save_decisions(db, save)
+        await store.save_decisions(db, approval_id, save)
     if any(d.status == "applied" for d in out.results.values()):
         out.reproposed = await store.learn(db, run_id)
     out.created = labels.created
@@ -260,26 +264,39 @@ async def _add_label(
         return Decision("failed", TAKEN_OVER), None
     if not add and not remove:
         return done, None
+    failure: GmailError | None = None
+    now: GmailThread | None = None
     try:
-        changed = await gmail.modify_thread(thread_id, add, remove)
+        async with asyncio.timeout(CHANGE_SECONDS):
+            now = await gmail.modify_thread(thread_id, add, remove)
     except ChangedButUnread:
         return done, None
-    except GmailError:
+    except (GmailError, TimeoutError) as exc:
+        failure = exc if isinstance(exc, GmailError) else GmailUnavailable("the change took too long")
         # Whatever the last error says, an earlier try inside the adapter may have got through (a timeout, then
         # "too many requests"). Only the thread itself can tell.
         try:
-            now = await gmail.get_thread(thread_id, full=False)
-        except GmailError:
-            now = None  # nobody knows: what was written down stays
-        if now is not None:
-            if _shows(now, add, remove):
-                return done, now
-            await store.forget_change(db, email_id, approval_id, label=bool(add), archive=bool(remove))
-        raise
-    if not _shows(changed, add, remove):
-        await store.forget_change(db, email_id, approval_id, label=bool(add), archive=bool(remove))
-        return Decision("failed", NOT_APPLIED), None
-    return done, changed
+            async with asyncio.timeout(CHANGE_SECONDS):
+                now = await gmail.get_thread(thread_id, full=False)
+        except (GmailError, TimeoutError):
+            raise failure from None  # nobody knows: what was written down stays
+    assert now is not None
+    # Each part by itself: a message that arrived meanwhile brings its own INBOX, which says nothing about ours.
+    labelled = bool(add) and all(x in now.label_ids for x in add)
+    archived = bool(remove) and _left_the_inbox(thread, now)
+    # It is one call to Gmail, so the label being there means the whole change landed.
+    if labelled or (archived and not add):
+        return done, now
+    await store.forget_change(db, email_id, approval_id, label=bool(add), archive=bool(remove) and not archived)
+    if failure is not None:
+        raise failure
+    return Decision("failed", NOT_APPLIED), None
+
+
+def _left_the_inbox(before: GmailThread, now: GmailThread) -> bool:
+    """Every message that was in the inbox is out of it."""
+    were = {m.id for m in before.messages if INBOX in m.label_ids}
+    return not any(m.id in were and INBOX in m.label_ids for m in now.messages)
 
 
 def _shows(thread: GmailThread, add: Sequence[str], remove: Sequence[str]) -> bool:
@@ -305,11 +322,14 @@ async def undo(
             ids = thread.label_ids
             remove = [row["added_label_id"]] if row["added_label_id"] in ids else []
             # Not out of Trash or Spam: the person put it there since.
-            add = [INBOX] if row["archived"] and not ids & {INBOX, TRASH, SPAM} else []
+            # By message: one that arrived since is in the inbox, and the archived ones still are not.
+            out_of_inbox = any(INBOX not in m.label_ids for m in thread.messages)
+            add = [INBOX] if row["archived"] and out_of_inbox and not ids & {TRASH, SPAM} else []
             if not add and not remove:
                 return Decision(then), None, False
             try:
-                changed = await gmail.modify_thread(row["thread_id"], add, remove)
+                async with asyncio.timeout(CHANGE_SECONDS):
+                    changed = await gmail.modify_thread(row["thread_id"], add, remove)
             except ChangedButUnread:
                 return Decision(then), None, False
             if not _shows(changed, add, remove):
@@ -319,7 +339,7 @@ async def undo(
             return Decision("failed", GONE), None, True
         except GmailError as exc:
             return Decision(kept, failure_text(exc)), None, False
-        except Exception as exc:
+        except Exception as exc:  # a time-out included: it stays undoable
             logger.error("undo failed: %s", type(exc).__name__)
             return Decision(kept, WENT_WRONG), None, False
 

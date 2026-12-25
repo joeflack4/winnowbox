@@ -1021,6 +1021,7 @@ export type paths = {
          * Take back what one approval changed.
          * @description Removes the label the approval added and puts the emails it archived back in the inbox. Nothing else is
          *     changed and no label is deleted. The suggestions wait for a decision again. 100 emails a request.
+         *     Possible for the last 10 runs: older runs and their records are removed when a new run starts.
          */
         post: operations["undoFreshStartApproval"];
         delete?: never;

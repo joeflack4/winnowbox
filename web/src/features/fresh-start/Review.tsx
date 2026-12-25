@@ -440,7 +440,7 @@ function Approvals({ runId, context, ask }: { runId: string; context: RowContext
   const approvals = useApprovals(runId).data?.items ?? [];
   if (approvals.length === 0) return null;
   return (
-    <Group title="Approved" count={approvals.reduce((n, a) => n + a.emails, 0)} note="Undo takes back what that approval changed, and nothing else.">
+    <Group title="Approved" count={approvals.reduce((n, a) => n + a.emails, 0)} note="Undo takes back what that approval changed. It is here until you start another run.">
       <ul>
         {approvals.map((approval) => (
           <ApprovalRow key={approval.id} approval={approval} context={context} ask={ask} />

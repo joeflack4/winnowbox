@@ -3,21 +3,22 @@ from what the person turns down."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
-from app.fresh_start import store
+from app.fresh_start import review, store
 from app.fresh_start.learn import Decided, Lesson, lessons
 from app.fresh_start.llm import FakeProvider, LlmReply
 from app.gmail.base import GmailRateLimited
 from app.gmail.sample import SampleGmail
 from app.gmail.sample_mail import MAILING_LISTS
 from tests.conftest import Wb
-from tests.fresh_start.test_flow import Join, finish, join, mailbox, page, start, use_model, value
+from tests.fresh_start.test_flow import Join, finish, join, mailbox, page, start, use_model, user_id, value
 
 __all__ = ["join"]  # the fixture
 
@@ -391,3 +392,65 @@ async def test_a_conversation_with_a_newer_message_is_labelled_but_not_archived(
     assert result["status"] == "applied" and "left in your inbox" in result["note"]
     ids = (await gmail.get_thread(thread_id, full=False)).label_ids
     assert "INBOX" in ids and (await records(wb))[thread_id][2] is False
+
+
+@pytest.mark.parametrize("then", [None, GmailRateLimited])
+async def test_a_reply_that_arrives_during_the_change_does_not_erase_the_record(
+    join: Join, monkeypatch: pytest.MonkeyPatch, then: type[Exception] | None
+) -> None:
+    wb, run_id, items, gmail = await ready(join, 1)
+    thread_id = items[0]["thread_id"]
+    old = [m.id for m in (await gmail.get_thread(thread_id, full=False)).messages]
+    real = gmail.modify_thread
+
+    async def and_a_reply_arrives(tid: str, add: list[str], remove: list[str]) -> Any:
+        await real(tid, add, remove)
+        monkeypatch.setattr(gmail, "modify_thread", real)
+        async with gmail._change():
+            gmail.add_message(tid, from_owner=False, text="hello")
+        if then:
+            raise then
+        return await gmail.get_thread(tid, full=False)
+
+    monkeypatch.setattr(gmail, "modify_thread", and_a_reply_arrives)
+    approval = str(uuid4())
+    result = (await decide(wb, run_id, items, archive=True, approval_id=approval))["results"][0]
+    assert result["status"] == "applied"
+    status, label, archived = (await records(wb))[thread_id]
+    assert status == "applied" and label and archived
+    assert [r["status"] for r in await undo(wb, run_id, approval)] == ["proposed"]
+    now = await gmail.get_thread(thread_id, full=False)
+    assert all("INBOX" in m.label_ids and label not in m.label_ids for m in now.messages if m.id in old)
+
+
+async def test_a_slow_first_request_cannot_overwrite_the_one_that_took_over(join: Join) -> None:
+    wb, run_id, items, _ = await ready(join, 1)
+    uid = user_id(wb, "a@example.com")
+    db = lambda: wb.app.state.pool.connection(uid)  # noqa: E731
+    first, second, email_id = uuid4(), uuid4(), UUID(items[0]["id"])
+    wanted = {email_id: (str(items[0]["label"]), False)}
+    for approval in (first, second):
+        assert await store.start_approval(db, UUID(run_id), approval)
+        assert await store.claim(db, UUID(run_id), wanted, approval) == {email_id}
+        with psycopg.connect(wb.dsn) as conn:  # as if two minutes had passed
+            conn.execute("update fresh_start_emails set claimed_at = now() - interval '1 hour'")
+    await store.save_decisions(db, first, [(email_id, "failed", "Trips")])
+    assert (await records(wb))[items[0]["thread_id"]][0] == "applying"
+    # Writing down a change renews the claim, so nobody takes the email over while Gmail is asked.
+    assert await store.record_change(db, email_id, second, "Label_1", ["INBOX"], True)
+    assert not await store.claim(db, UUID(run_id), wanted, first)
+
+
+async def test_a_change_that_hangs_is_given_up_long_before_anyone_may_take_over(
+    join: Join, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert review.CHANGE_SECONDS * 2 < store.CLAIM_SECONDS
+    wb, run_id, items, gmail = await ready(join, 1)
+    monkeypatch.setattr(review, "CHANGE_SECONDS", 0.05)
+
+    async def hangs(tid: str, add: list[str], remove: list[str]) -> Any:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(gmail, "modify_thread", hangs)
+    assert (await decide(wb, run_id, items, archive=True))["results"][0]["status"] == "failed"
+    assert (await records(wb))[items[0]["thread_id"]] == ("failed", None, False)

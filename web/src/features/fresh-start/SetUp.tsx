@@ -213,7 +213,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
             </Button>
           ) : null}
         </div>
-        {onBack ? <p className="text-xs text-muted">Starting a new run leaves behind the suggestions of the last one that you haven&rsquo;t approved.</p> : null}
+        {onBack ? <p className="text-xs text-muted">Starting a new run leaves behind the suggestions of the last one that you haven&rsquo;t approved, and its Undo buttons.</p> : null}
       </form>
     </Card>
   );

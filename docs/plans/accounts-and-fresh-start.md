@@ -43,7 +43,8 @@ A Fresh Start run is a fixed list of steps with no choices for the model and no 
   nothing counted. Only that the header is there is noticed.
 - In review: one label for everything from a sender, approve the surest ones, and archive after labelling (off unless
   switched on).
-- One approval can be undone as a whole: what it added is written down before the mailbox is changed.
+- One approval can be undone as a whole: what it added is written down before the mailbox is changed. The records
+  are kept for the last 10 runs; older runs and their records are removed. The page offers Undo for the latest run.
 - A label the person turns down for a sender is not suggested again for that sender in that run.
 
 An email that seems to give the model orders is flagged, asked about apart from other senders' email, and approved only one at a time. **Before the model gets tools or may name new labels, stop and think again:** see [prompt injection](../security/prompt-injection.md), which also says how to test a model before switching it on.
