@@ -1,7 +1,9 @@
 """Approving suggestions, and undoing an approval: the only places where Fresh Start changes a mailbox.
 
 Approving adds one label and, only when the person chose it, takes the email out of the inbox (archive). It never
-trashes or deletes. Each change is written down before it is made, and undoing takes back exactly that.
+trashes or deletes. Each change is written down before it is made, and only for an email still claimed by this
+request; when Gmail fails, the thread is read again, and what did not happen is forgotten. Undoing takes back what
+is written down.
 
 An email is claimed first, so two requests can't both work on it, and it is marked ``applied`` only when Gmail's
 answer shows the label. An email that got a label meanwhile is left alone. If a request dies half way, its emails
@@ -14,8 +16,10 @@ person looked at that one. No approve-all, here or added later, can take it alon
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
 from app.api.gmailops import NOT_DONE, run_budgeted
@@ -33,7 +37,6 @@ from app.gmail.base import (
     GmailError,
     GmailNotFound,
     GmailThread,
-    GmailUnavailable,
     LabelExists,
 )
 from app.gmail.errors import ChangedButUnread
@@ -52,6 +55,13 @@ NOT_APPLIED = "Gmail did not apply the change"
 UNDO_AT_ONCE = 100
 
 
+TAKEN_OVER = "Not changed: this took too long. Try again."
+WENT_WRONG = "Something went wrong. Try again."
+NEW_MAIL = "Labelled, but left in your inbox: a newer message arrived in this conversation."
+
+logger = logging.getLogger("winnowbox.fresh_start")
+
+
 class UnknownProposal(Exception):
     """An id that is not a suggestion of this run."""
 
@@ -61,6 +71,8 @@ class Decision:
     status: str
     """A wire status (``ProposalStatus``)."""
     error: str | None = None
+    note: str | None = None
+    """Done, but not all that was asked."""
 
 
 @dataclass
@@ -183,29 +195,34 @@ async def approve(
     out.results |= {i: Decision("proposed", IN_PROGRESS) for i in wanted if i not in claimed}
 
     async def one(i: UUID) -> tuple[Decision, GmailThread | None]:
+        # Nothing may get out of here: the other emails go on, and each must be saved as what happened to it.
         try:
-            return await _add_label(db, gmail, i, rows[i]["thread_id"], wanted[i][0], labels, archive)
+            row = rows[i]
+            return await _add_label(db, gmail, (i, approval_id), row, wanted[i][0], labels, archive)
         except GmailError as exc:
             return Decision("failed", failure_text(exc)), None
+        except Exception as exc:
+            logger.error("approval failed: %s", type(exc).__name__)
+            return Decision("failed", WENT_WRONG), None
 
+    # A request that is cut off here saves nothing: its emails stay claimed, can be approved again after two
+    # minutes, and what was written down for them can be undone.
+    finished = await run_budgeted(todo, one)
     save: list[tuple[UUID, str, str | None]] = []
-    finished: list[tuple[Decision, GmailThread | None] | None] = [None] * len(todo)
-    try:
-        finished = await run_budgeted(todo, one)
-    finally:
-        for i, result in zip(todo, finished, strict=True):
-            if result is None:  # out of time: as it was before
-                before = _shown(rows[i]["status"])
-                out.results[i] = Decision(before, NOT_DONE)
-                save.append((i, before, rows[i]["label"]))
-                continue
-            decision, thread = result
-            out.results[i] = decision
-            save.append((i, decision.status, wanted[i][0]))
-            if thread is not None:
-                out.threads.append(thread)
-        if save:
-            await store.save_decisions(db, save)
+    for i, result in zip(todo, finished, strict=True):
+        if result is None:  # out of time: as it was before
+            out.results[i] = Decision(_shown(rows[i]["status"]), NOT_DONE)
+            # Left over from a request that died: "failed", so that what it may have changed can still be undone.
+            before = "failed" if rows[i]["status"] == "applying" else _shown(rows[i]["status"])
+            save.append((i, before, rows[i]["label"]))
+            continue
+        decision, thread = result
+        out.results[i] = decision
+        save.append((i, decision.status, wanted[i][0]))
+        if thread is not None:
+            out.threads.append(thread)
+    if save:
+        await store.save_decisions(db, save)
     if any(d.status == "applied" for d in out.results.values()):
         out.reproposed = await store.learn(db, run_id)
     out.created = labels.created
@@ -215,37 +232,58 @@ async def approve(
 async def _add_label(
     db: Db,
     gmail: GmailClient,
-    email_id: UUID,
-    thread_id: str,
+    claim: tuple[UUID, UUID],
+    row: store.Row,
     name: str,
     labels: _Labels,
     archive: bool,
 ) -> tuple[Decision, GmailThread | None]:
+    """``claim``: the email's id and the approval that holds it."""
+    email_id, approval_id = claim
+    thread_id: str = row["thread_id"]
     thread = await gmail.get_thread(thread_id, full=False)
     has = thread.label_ids & labels.user_ids
     if has and has != {labels.known_id(name)}:
+        await store.record_change(db, email_id, approval_id, None, thread.label_ids, False)
         return Decision("failed", ALREADY_LABELLED), None
     # Already there: added before, by a request that died or by hand.
     add = [] if has else [await labels.id_of(name)]
-    remove = [INBOX] if archive and INBOX in thread.label_ids else []
+    # Never out of the inbox with a message the run has not seen.
+    read_up_to: datetime = row["sent_at"]
+    newer = any(m.date > read_up_to for m in thread.messages)
+    in_inbox = INBOX in thread.label_ids
+    remove = [INBOX] if archive and in_inbox and not newer else []
+    done = Decision("applied", note=NEW_MAIL if archive and in_inbox and newer else None)
+    if not await store.record_change(
+        db, email_id, approval_id, add[0] if add else None, thread.label_ids, bool(remove)
+    ):
+        return Decision("failed", TAKEN_OVER), None
     if not add and not remove:
-        return Decision("applied"), None
-    await store.record_change(db, email_id, add[0] if add else None, bool(remove))
+        return done, None
     try:
         changed = await gmail.modify_thread(thread_id, add, remove)
     except ChangedButUnread:
-        return Decision("applied"), None
-    except GmailUnavailable:
-        raise  # the change may have been made, so what was written down stays
+        return done, None
     except GmailError:
-        if add:  # the label was not there, and was not added now: nothing of this run's is on the email
-            await store.forget_change(db, email_id)
+        # Whatever the last error says, an earlier try inside the adapter may have got through (a timeout, then
+        # "too many requests"). Only the thread itself can tell.
+        try:
+            now = await gmail.get_thread(thread_id, full=False)
+        except GmailError:
+            now = None  # nobody knows: what was written down stays
+        if now is not None:
+            if _shows(now, add, remove):
+                return done, now
+            await store.forget_change(db, email_id, approval_id, label=bool(add), archive=bool(remove))
         raise
-    if any(x not in changed.label_ids for x in add) or any(x in changed.label_ids for x in remove):
-        if add:
-            await store.forget_change(db, email_id)
+    if not _shows(changed, add, remove):
+        await store.forget_change(db, email_id, approval_id, label=bool(add), archive=bool(remove))
         return Decision("failed", NOT_APPLIED), None
-    return Decision("applied"), changed
+    return done, changed
+
+
+def _shows(thread: GmailThread, add: Sequence[str], remove: Sequence[str]) -> bool:
+    return all(x in thread.label_ids for x in add) and not any(x in thread.label_ids for x in remove)
 
 
 # ---------------------------------------------------------------- undo
@@ -259,6 +297,9 @@ async def undo(
     rows, remaining = await store.claim_undo(db, run_id, approval_id, limit=UNDO_AT_ONCE)
 
     async def one(row: store.Row) -> tuple[Decision, GmailThread | None, bool]:
+        # What the email is when it is taken back, and what it stays when it can't be.
+        then = "rejected" if row["status"] == "rejected" else "proposed"
+        kept = row["status"] if row["status"] in ("failed", "rejected") else "applied"
         try:
             thread = await gmail.get_thread(row["thread_id"], full=False)
             ids = thread.label_ids
@@ -266,33 +307,38 @@ async def undo(
             # Not out of Trash or Spam: the person put it there since.
             add = [INBOX] if row["archived"] and not ids & {INBOX, TRASH, SPAM} else []
             if not add and not remove:
-                return Decision("proposed"), None, False
+                return Decision(then), None, False
             try:
                 changed = await gmail.modify_thread(row["thread_id"], add, remove)
             except ChangedButUnread:
-                return Decision("proposed"), None, False
-            if any(x not in changed.label_ids for x in add) or any(x in changed.label_ids for x in remove):
-                return Decision("applied", NOT_APPLIED), None, False
-            return Decision("proposed"), changed, False
+                return Decision(then), None, False
+            if not _shows(changed, add, remove):
+                return Decision(kept, NOT_APPLIED), None, False
+            return Decision(then), changed, False
         except GmailNotFound:
             return Decision("failed", GONE), None, True
         except GmailError as exc:
-            return Decision("applied", failure_text(exc)), None, False
+            return Decision(kept, failure_text(exc)), None, False
+        except Exception as exc:
+            logger.error("undo failed: %s", type(exc).__name__)
+            return Decision(kept, WENT_WRONG), None, False
 
     out = Decisions()
-    finished: list[tuple[Decision, GmailThread | None, bool] | None] = [None] * len(rows)
-    try:
-        finished = await run_budgeted(rows, one)
-    finally:
-        undone: list[UUID] = []
-        gone: list[UUID] = []
-        kept: list[UUID] = []
-        for row, result in zip(rows, finished, strict=True):
-            decision, thread, missing = result or (Decision("applied", NOT_DONE), None, False)
-            out.results[row["id"]] = decision
-            (gone if missing else undone if decision.status == "proposed" else kept).append(row["id"])
-            if thread is not None:
-                out.threads.append(thread)
-        if rows:
-            await store.save_undone(db, undone, gone, kept)
+    finished = await run_budgeted(rows, one)  # cut off: the emails can be undone again after two minutes
+    save: list[tuple[UUID, str, bool]] = []
+    gone: list[UUID] = []
+    for row, result in zip(rows, finished, strict=True):
+        if result is None:  # out of time
+            kept = row["status"] if row["status"] in ("failed", "rejected") else "applied"
+            result = Decision(kept, NOT_DONE), None, False
+        decision, thread, missing = result
+        out.results[row["id"]] = decision
+        if missing:
+            gone.append(row["id"])
+        else:
+            save.append((row["id"], decision.status, decision.error is None))
+        if thread is not None:
+            out.threads.append(thread)
+    if rows:
+        await store.save_undone(db, save, gone)
     return out, remaining

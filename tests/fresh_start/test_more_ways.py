@@ -8,9 +8,13 @@ from typing import Any
 from uuid import uuid4
 
 import psycopg
+import pytest
 
+from app.fresh_start import store
 from app.fresh_start.learn import Decided, Lesson, lessons
 from app.fresh_start.llm import FakeProvider, LlmReply
+from app.gmail.base import GmailRateLimited
+from app.gmail.sample import SampleGmail
 from app.gmail.sample_mail import MAILING_LISTS
 from tests.conftest import Wb
 from tests.fresh_start.test_flow import Join, finish, join, mailbox, page, start, use_model, value
@@ -245,3 +249,145 @@ def test_later_decisions_win() -> None:
         Decided("", True, "News"),
     ]
     assert lessons(said) == {"a": Lesson(frozenset(), "Work")}
+
+
+# ---------------------------------------------------------------- when things go wrong half way
+
+
+async def records(wb: Wb) -> dict[str, tuple[str, str | None, bool]]:
+    """``{thread id: (status, label added, archived)}``."""
+    with psycopg.connect(wb.dsn) as conn:
+        found = conn.execute("select thread_id, status, added_label_id, archived from fresh_start_emails").fetchall()
+    return {t: (s, a, b) for t, s, a, b in found}
+
+
+async def ready(join: Join, many: int = 6) -> tuple[Wb, str, list[dict[str, Any]], SampleGmail]:
+    wb = await join("a@example.com")
+    run = await finish(wb, (await start(wb, limit=20))["id"])
+    items = [p for p in (await page(wb, run["id"]))["items"] if p["label"] and not p["suspicious"]]
+    return wb, run["id"], items[:many], mailbox(wb, "a@example.com")
+
+
+async def undo(wb: Wb, run_id: str, approval: str) -> list[dict[str, Any]]:
+    r = await wb.post(f"/api/fresh-start/runs/{run_id}/approvals/{approval}/undo")
+    assert r.status_code == 200, r.text
+    results: list[dict[str, Any]] = r.json()["results"]
+    return results
+
+
+async def test_a_database_error_in_a_bulk_approval_changes_nothing_unrecorded(
+    join: Join, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wb, run_id, items, _ = await ready(join)
+    before = await labels_of(wb)
+    real, calls = store.record_change, []
+
+    async def breaks_once(*args: Any) -> bool:
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.OperationalError("gone")
+        return await real(*args)
+
+    monkeypatch.setattr(store, "record_change", breaks_once)
+    approval = str(uuid4())
+    results = (await decide(wb, run_id, items, archive=True, approval_id=approval))["results"]
+    assert sorted(r["status"] for r in results) == ["applied"] * (len(items) - 1) + ["failed"]
+    now, saved = await labels_of(wb), await records(wb)
+    changed = {t for t in now if now[t] != before[t]}
+    assert len(changed) == len(items) - 1
+    assert all(saved[t][0] == "applied" and saved[t][1] in now[t] and saved[t][2] for t in changed)
+    await undo(wb, run_id, approval)
+    assert await labels_of(wb) == before
+
+
+async def test_an_email_no_longer_claimed_by_the_request_is_not_touched(
+    join: Join, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wb, run_id, items, gmail = await ready(join, 1)
+    real = store.record_change
+
+    async def taken_over(db: Any, email_id: Any, approval_id: Any, *rest: Any) -> bool:
+        return await real(db, email_id, uuid4(), *rest)
+
+    monkeypatch.setattr(store, "record_change", taken_over)
+    result = (await decide(wb, run_id, items, archive=True))["results"][0]
+    assert result["status"] == "failed" and "modify_thread" not in gmail.calls()
+
+
+async def test_a_refusal_after_a_change_that_got_through_keeps_the_record(
+    join: Join, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A try that timed out and was applied, then "too many requests": the last error alone says "refused"."""
+    wb, run_id, items, gmail = await ready(join, 2)
+    before = await labels_of(wb)
+    real = gmail.modify_thread
+
+    async def applied_then_refused(thread_id: str, add: list[str], remove: list[str]) -> Any:
+        await real(thread_id, add, remove)
+        raise GmailRateLimited
+
+    monkeypatch.setattr(gmail, "modify_thread", applied_then_refused)
+    approval = str(uuid4())
+    first = (await decide(wb, run_id, items[:1], archive=True, approval_id=approval))["results"][0]
+    assert first["status"] == "applied"  # read again: it is there
+
+    reads = gmail.get_thread
+
+    async def refused_and_unreadable(thread_id: str, add: list[str], remove: list[str]) -> Any:
+        await real(thread_id, add, remove)
+        monkeypatch.setattr(gmail, "get_thread", cannot_read)
+        raise GmailRateLimited
+
+    async def cannot_read(thread_id: str, *, full: bool) -> Any:
+        raise GmailRateLimited
+
+    monkeypatch.setattr(gmail, "modify_thread", refused_and_unreadable)
+    second = (await decide(wb, run_id, items[1:2], archive=True, approval_id=approval))["results"][0]
+    assert second["status"] == "failed"
+    monkeypatch.setattr(gmail, "get_thread", reads)
+    monkeypatch.setattr(gmail, "modify_thread", real)
+    # Rejected since: still undoable, and it stays rejected.
+    reject = {"decision": "reject", "items": [{"proposal_id": items[1]["id"]}]}
+    await wb.post(f"/api/fresh-start/runs/{run_id}/decide", reject)
+    assert sorted(r["status"] for r in await undo(wb, run_id, approval)) == ["proposed", "rejected"]
+    assert await labels_of(wb) == before
+
+
+async def test_a_change_that_did_not_happen_is_forgotten_and_later_hand_changes_stay(join: Join) -> None:
+    wb, run_id, items, gmail = await ready(join, 1)
+    thread_id = items[0]["thread_id"]
+    approval = str(uuid4())
+    gmail.fail_next("modify_thread", "rate_limited")
+    assert (await decide(wb, run_id, items, archive=True, approval_id=approval))["results"][0]["status"] == "failed"
+    assert (await records(wb))[thread_id] == ("failed", None, False)
+    gmail.fail_next("modify_thread", "unavailable")  # outcome unknown, but reading again shows nothing happened
+    await decide(wb, run_id, items, archive=True, approval_id=approval)
+    assert (await records(wb))[thread_id] == ("failed", None, False)
+    # The person does it themselves, then tries again: nothing of it is this run's to undo.
+    names = {x.name: x.id for x in await gmail.list_labels()}
+    label = names.get(items[0]["label"]) or (await gmail.create_label(items[0]["label"])).id
+    await gmail.modify_thread(thread_id, [label], ["INBOX"])
+    assert (await decide(wb, run_id, items, archive=True, approval_id=approval))["results"][0]["status"] == "applied"
+    assert await undo(wb, run_id, approval) == []
+    assert (await gmail.get_thread(thread_id, full=False)).label_ids == {label}
+
+
+async def test_a_refused_archive_is_not_remembered_when_the_label_was_already_there(join: Join) -> None:
+    wb, run_id, items, gmail = await ready(join, 1)
+    label = (await gmail.create_label("Garden")).id
+    await gmail.modify_thread(items[0]["thread_id"], [label], [])
+    body = {"decision": "approve", "archive": True, "items": [{"proposal_id": items[0]["id"], "label": "Garden"}]}
+    gmail.fail_next("modify_thread", "rate_limited")
+    r = await wb.post(f"/api/fresh-start/runs/{run_id}/decide", body)
+    assert r.json()["results"][0]["status"] == "failed"
+    assert (await records(wb))[items[0]["thread_id"]][1:] == (None, False)
+
+
+async def test_a_conversation_with_a_newer_message_is_labelled_but_not_archived(join: Join) -> None:
+    wb, run_id, items, gmail = await ready(join, 1)
+    thread_id = items[0]["thread_id"]
+    await gmail.send(b"To: someone@example.com\r\nSubject: Re\r\n\r\nhello", thread_id)
+    result = (await decide(wb, run_id, items, archive=True))["results"][0]
+    assert result["status"] == "applied" and "left in your inbox" in result["note"]
+    ids = (await gmail.get_thread(thread_id, full=False)).label_ids
+    assert "INBOX" in ids and (await records(wb))[thread_id][2] is False

@@ -2677,6 +2677,7 @@ components:
         proposal_id: {type: string, format: uuid}
         status: {$ref: '#/components/schemas/ProposalStatus'}
         error: {type: string}
+        note: {type: string, description: 'Done, but not all that was asked: left in the inbox, for example.'}
     DecideResult:
       type: object
       required: [results, created_labels, reproposed, remaining, left_out]

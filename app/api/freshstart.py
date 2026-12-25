@@ -538,7 +538,8 @@ def _results(ids: Sequence[UUID], done: Decisions) -> list[dict[str, Any]]:
     results = []
     for i in ids:
         d = done.results[i]
-        results.append({"proposal_id": str(i), "status": d.status} | ({"error": d.error} if d.error else {}))
+        said = {k: v for k, v in (("error", d.error), ("note", d.note)) if v}
+        results.append({"proposal_id": str(i), "status": d.status} | said)
     return results
 
 

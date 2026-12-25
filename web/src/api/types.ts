@@ -2017,6 +2017,8 @@ export type components = {
             proposal_id: string;
             status: components["schemas"]["ProposalStatus"];
             error?: string;
+            /** @description Done, but not all that was asked: left in the inbox, for example. */
+            note?: string;
         };
         DecideResult: {
             results: components["schemas"]["DecideItemResult"][];

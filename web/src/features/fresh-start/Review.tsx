@@ -470,7 +470,7 @@ function ApprovalRow({ approval, context, ask }: { approval: Approval; context: 
         onClick={() =>
           ask({
             title: "Undo this approval?",
-            description: `Takes the label off ${plural(approval.emails)} (${names})${approval.archived ? ` and puts ${approval.archived} back in your inbox` : ""}. No label is deleted.`,
+            description: `Takes the label off ${plural(approval.emails)} (${names})${approval.archived ? ` and puts ${approval.archived} back in your inbox` : ""}. No label is deleted.${approval.archived ? " Undo brings back the whole conversation." : ""}`,
             confirm: "Undo",
             run: () => void context.decider.undo(approval.id),
           })

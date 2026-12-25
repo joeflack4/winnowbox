@@ -178,6 +178,8 @@ interface Tally {
   created: string[];
   others: number;
   leftOut: number;
+  /** Labelled, but left in the inbox. */
+  notes: string[];
 }
 
 /** Approve, reject or undo, at most 100 emails in one request. With `archive`, approving also archives. */
@@ -195,6 +197,7 @@ export function useDecider(runId: string, archive = false): Decider {
         tally.failed += 1;
         tally.firstError ||= result.error;
       } else tally.done += 1;
+      if (result.note) tally.notes.push(result.note);
     }
     setErrors((old) => {
       const next = new Map(old);
@@ -210,13 +213,14 @@ export function useDecider(runId: string, archive = false): Decider {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    const tally: Tally = { done: 0, failed: 0, firstError: "", created: [], others: 0, leftOut: 0 };
+    const tally: Tally = { done: 0, failed: 0, firstError: "", created: [], others: 0, leftOut: 0, notes: [] };
     try {
       await work(tally);
       const said = [
         tally.created.length ? `Created the ${tally.created.length === 1 ? "label" : "labels"} ${tally.created.join(", ")}.` : "",
         tally.others ? `${plural(tally.others, "other suggestion")} from the same sender changed too.` : "",
         tally.leftOut ? leftOut(tally.leftOut) : "",
+        tally.notes.length ? `${plural(tally.notes.length)} stayed in your inbox: a newer message arrived.` : "",
       ];
       if (tally.done > 0) toast({ title: title(tally), description: said.filter(Boolean).join(" ") || undefined, tone: "ok" });
       if (tally.failed > 0) toast({ title: `${plural(tally.failed)} not changed`, description: tally.firstError, tone: "danger" });
@@ -237,7 +241,7 @@ export function useDecider(runId: string, archive = false): Decider {
   };
 
   const post = <T>(path: string, body?: object) => api.post<T>(`${base}/${runId}/${path}`, body, { idempotencyKey: newIdempotencyKey() });
-  const labelled = (tally: Tally) => `${archive ? "Labelled and archived" : "Labelled"} ${plural(tally.done)}`;
+  const labelled = (tally: Tally) => `${archive && !tally.notes.length ? "Labelled and archived" : "Labelled"} ${plural(tally.done)}`;
 
   const decide: Decider["decide"] = (ids, decision, { label, checked } = {}) =>
     change(

@@ -818,6 +818,7 @@ class DecideItemResult(Model):
     proposal_id: UUID
     status: ProposalStatus
     error: str | None = None
+    note: str | None = None
 
 
 class DecideResult(Model):

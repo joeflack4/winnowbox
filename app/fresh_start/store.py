@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -628,23 +628,33 @@ async def claim(db: Db, run_id: UUID, wanted: dict[UUID, tuple[str, bool]], appr
         return {r["id"] for r in await cur.fetchall()}
 
 
-async def record_change(db: Db, email_id: UUID, added_label_id: str | None, archived: bool) -> None:
-    """Written before the mailbox is changed, so that a request that dies half way still leaves what to undo."""
+async def record_change(
+    db: Db, email_id: UUID, approval_id: UUID, add: str | None, label_ids: Collection[str], removing: bool
+) -> bool:
+    """Write down what is about to change, before the mailbox is touched, so that a request that dies half way
+    still leaves what to undo. ``label_ids`` is what the email has now: an older record it does not bear out goes.
+
+    False: the email is no longer this request's (its claim was taken over, or given back), so nothing may be
+    changed."""
     async with db() as conn:
-        await conn.execute(
-            "update fresh_start_emails set added_label_id = coalesce(%s, added_label_id), archived = archived or %s "
-            "where id = %s and status = 'applying'",
-            (added_label_id, archived, email_id),
+        cur = await conn.execute(
+            "update fresh_start_emails set "
+            "added_label_id = case when %(add)s::text is not null then %(add)s "
+            "when added_label_id = any(%(ids)s::text[]) then added_label_id end, "
+            "archived = case when 'INBOX' = any(%(ids)s::text[]) then %(removing)s else archived end "
+            "where id = %(id)s and approval_id = %(approval)s and status = 'applying'",
+            {"add": add, "ids": list(label_ids), "removing": removing, "id": email_id, "approval": approval_id},
         )
+        return cur.rowcount == 1
 
 
-async def forget_change(db: Db, email_id: UUID) -> None:
-    """Gmail refused the change, so this run changed nothing."""
+async def forget_change(db: Db, email_id: UUID, approval_id: UUID, *, label: bool, archive: bool) -> None:
+    """The mailbox shows that what was about to change did not. Only the named parts are forgotten."""
     async with db() as conn:
         await conn.execute(
-            "update fresh_start_emails set added_label_id = null, archived = false "
-            "where id = %s and status = 'applying'",
-            (email_id,),
+            "update fresh_start_emails set added_label_id = case when %s then null else added_label_id end, "
+            "archived = archived and not %s where id = %s and approval_id = %s and status = 'applying'",
+            (label, archive, email_id, approval_id),
         )
 
 
@@ -734,9 +744,10 @@ async def sender_emails(db: Db, run_id: UUID, email_id: UUID, *, limit: int) -> 
 # ---------------------------------------------------------------- approvals and undo
 
 _CHANGED = "(added_label_id is not null or archived)"
-#: Also what a request that died while approving or undoing may have left behind.
+#: Also a change that may have been made although the email shows as failed or was rejected since, and what a
+#: request that died while approving or undoing left behind.
 _UNDOABLE = (
-    f"(status = 'applied' or (status in ('applying', 'undoing') "
+    f"(status in ('applied', 'failed', 'rejected') or (status in ('applying', 'undoing') "
     f"and claimed_at < now() - interval '{CLAIM_SECONDS} seconds')) and {_CHANGED}"
 )
 
@@ -780,7 +791,7 @@ async def claim_undo(db: Db, run_id: UUID, approval_id: UUID, *, limit: int) -> 
     async with db() as conn:
         await _lock_run(conn, run_id)
         cur = await conn.execute(
-            f"select id, thread_id, added_label_id, archived from fresh_start_emails "
+            f"select id, thread_id, added_label_id, archived, status from fresh_start_emails "
             f"where run_id = %s and approval_id = %s and {_UNDOABLE} "
             f"order by claimed_at nulls first, position for update",
             (run_id, approval_id),
@@ -793,18 +804,21 @@ async def claim_undo(db: Db, run_id: UUID, approval_id: UUID, *, limit: int) -> 
         return rows[:limit], max(0, len(rows) - limit)
 
 
-async def save_undone(db: Db, undone: Sequence[UUID], gone: Sequence[UUID], kept: Sequence[UUID]) -> None:
-    """``undone`` wait for a decision again, ``gone`` are not in the mailbox, ``kept`` stay approved."""
+async def save_undone(db: Db, rows: Sequence[tuple[UUID, str, bool]], gone: Sequence[UUID]) -> None:
+    """``(id, status from now on, undone)`` of claimed emails. One that was undone loses its record; a rejected one
+    stays rejected. ``gone`` are no longer in the mailbox."""
+    cleared = "claimed_at = null, approval_id = null, added_label_id = null, archived = false"
+    fresh = f"{cleared}, picked = false, turned_down = null, decided_at = null"
     async with db() as conn:
-        for ids, status in ((undone, "proposed"), (gone, "skipped")):
+        for email_id, status, undone in rows:
+            sql = "claimed_at = claimed_at" if not undone else cleared if status == "rejected" else fresh
             await conn.execute(
-                "update fresh_start_emails set status = %s, claimed_at = null, approval_id = null, "
-                "added_label_id = null, archived = false, picked = false, turned_down = null, decided_at = null "
-                "where id = any(%s) and status = 'undoing'",
-                (status, list(ids)),
+                f"update fresh_start_emails set status = %s, {sql} where id = %s and status = 'undoing'",
+                (status, email_id),
             )
         await conn.execute(
-            "update fresh_start_emails set status = 'applied' where id = any(%s) and status = 'undoing'", (list(kept),)
+            f"update fresh_start_emails set status = 'skipped', {cleared} where id = any(%s) and status = 'undoing'",
+            (list(gone),),
         )
 
 
