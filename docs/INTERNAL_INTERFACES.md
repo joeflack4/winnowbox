@@ -18,7 +18,7 @@ A request that fails rolls back, so anything that must survive a failure, or be 
 - `sign_in`, `sign_up`, `change_password`, `set_features` (`app/core/auth.py`): they open their own short system connections, so no route holds one while a password is hashed.
 - Sign in with Google: the protocol (state, PKCE, code exchange, ID token check with Google's cached keys) is `app/core/google_signin.py`; who gets in is `sign_in_with_google` in `app/core/auth.py`; the two routes are `app/api/google.py`. Off without `Config.google_secrets`. An account is found by `users.google_sub`, never by its address.
 - `run_idempotent`: commits the `running` row before calling `handler`, and the stored answer after it. If `handler` raises before any outside call could have happened, the row is removed so the owner can try again. If the outcome of a send or a run start is not known, the row stays and answers `unknown`.
-- `start_runs`: commits the run as `firing` before the fire request, and the outcome after it. Two clicks at once must not create two active runs: enforce it in the database, not by checking first.
+- `start_runs`: commits each run as `queued`; `dispatch.drain` commits `firing` before the fire request, and the outcome after it. Two clicks at once must not create two active runs: enforce it in the database, not by checking first.
 - `claim_run_for_result` and `apply_run_result`: commit the claim (`applying`) before any Gmail call, and the final status after it.
 - `sync_inbox`: commits its progress at the end of each chunk. Two syncs at once must not corrupt the cache; the second one waits or returns the current progress.
 - `write_through` and `refresh_threads` run after Gmail has already changed, so a later database error must never be reported as "Gmail did not change".
@@ -54,6 +54,7 @@ class Config(BaseSettings):          # pydantic-settings; env names below
     inbox_max_threads: int = 300                   # INBOX_MAX_THREADS
     run_timeout_minutes: int = 20                  # RUN_TIMEOUT_MINUTES
     runner_max_fires_per_hour: int = 600           # RUNNER_MAX_FIRES_PER_HOUR (fallback; the Settings value wins)
+    runner_max_concurrent_runs: int = 5            # RUNNER_MAX_CONCURRENT_RUNS (fallback; the Settings value wins)
     test_hooks: bool = False                       # TEST_HOOKS=1
     # secrets (core, gmail, claude) arrive as parsed JSON from env or files; never printed
 def load_config(env: Mapping[str, str] | None = None) -> Config      # raises on the mode rules of guide section 6
@@ -215,8 +216,8 @@ async def claim_run_for_result(conn, run_id: str, nonce: str, *, now: datetime) 
 async def start_runs(conn, runner: SkillRunner, *, kind: RunKind, action: ActionDef | None, thread_ids: Sequence[str],
                      thread_inputs: Sequence[JobThread], args: JobArgs | None, rules: ClassificationRules | None,
                      config: Config, now: datetime) -> list[Run]
-    # one run per chunk of 50; returns the existing run for a thread+action already active; enforces the fires-per-hour cap
-    # (raises ApiError fire_limit 429) and maps RunnerError to runner_unavailable 502; a timeout leaves the run `unknown`
+    # one run per chunk of 50; returns the existing run for a thread+action already active; queues each run, then drain() (dispatch.py) fires what the
+    # runs-at-once and fires-per-hour caps allow; maps RunnerError to runner_unavailable 502; a timeout leaves the run `unknown`
 async def get_run(conn, run_id: str, *, config: Config, now: datetime) -> Run | None      # applies time-outs and demo delays when read
 async def list_runs(conn, *, active_only: bool, config: Config, now: datetime, limit: int = 50) -> list[Run]
 async def cancel_run(conn, run_id: str, *, now: datetime) -> Run | None

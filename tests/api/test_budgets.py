@@ -8,7 +8,7 @@ from app.api import gmailops, runflow
 from app.gmail.base import INBOX, GmailMessage, GmailThread
 from app.gmail.fixtures import THREAD_IDS
 from tests.api.runhelpers import install_recorder, run_action
-from tests.conftest import Wb, WbFactory, patch
+from tests.conftest import Wb, patch
 
 T = THREAD_IDS
 
@@ -44,6 +44,8 @@ async def test_classify_all_reads_only_last_messages_and_repeats_until_done(wb: 
     add_many(wb, 270)  # the inbox holds at most 300 threads
     rec = install_recorder(wb)
     reads = spy_reads(wb)
+    # every run fires at once here, so the recorder sees every thread (queueing is in tests/runner/test_queue.py)
+    assert (await wb.send("PATCH", "/api/settings", {"runner_max_concurrent_runs": 100})).status_code == 200
     sent: list[str] = []
     archived: set[str] = set()
     remaining_seen: list[int] = []
@@ -122,23 +124,6 @@ async def test_a_done_thread_with_a_newer_reply_is_not_archived(wb: Wb) -> None:
         if a["thread_id"] == T["done"] and k in ("thread_id", "status")
     }
     assert T["done"] not in [t.id for job in rec.jobs for t in job.threads]
-
-
-async def test_fire_cap_is_checked_before_any_mail_is_read(make_wb: WbFactory) -> None:
-    wb = await make_wb(
-        runner_mode="routine",
-        env={
-            "WINNOWBOX_CLAUDE": '{"fire_url": "https://routine.example.com/fire", "fire_token": "t"}',
-            "RUNNER_MAX_FIRES_PER_HOUR": "1",
-        },
-    )
-    install_recorder(wb, name="routine", state="connected")
-    assert (await wb.post("/api/classify-all")).status_code == 202
-    reads = spy_reads(wb)
-    add_many(wb, 3, "late")
-    r = await wb.post("/api/classify-all")
-    assert (r.status_code, r.json()["error"]["code"]) == (429, "fire_limit") and int(r.headers["retry-after"]) > 0
-    assert "hourly" in r.json()["error"]["message"] and reads["messages"] == []
 
 
 async def test_bulk_writes_stop_at_the_time_budget_and_say_what_was_not_done(wb: Wb) -> None:

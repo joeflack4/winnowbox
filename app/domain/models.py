@@ -24,8 +24,10 @@ from app.runner.base import ClassifyItem, JobSpec, Posting, RunKind
 __all__ = [
     "AI_PREFIX",
     "DEFAULT_ROW_BUTTONS",
+    "MAX_CONCURRENT_RUNS",
     "MAX_FIRES_PER_HOUR",
     "MAX_ROW_BUTTONS",
+    "MIN_CONCURRENT_RUNS",
     "MIN_FIRES_PER_HOUR",
     "MIN_ROW_BUTTONS",
     "ActionDef",
@@ -75,6 +77,9 @@ MAX_ROW_BUTTONS = 10
 #: Limits of the "Claude runs per hour" setting (its default, 600, is ``Config.runner_max_fires_per_hour``).
 MIN_FIRES_PER_HOUR = 1
 MAX_FIRES_PER_HOUR = 10000
+#: Limits of the "Claude runs at once" setting (its default, 5, is ``Config.runner_max_concurrent_runs``).
+MIN_CONCURRENT_RUNS = 1
+MAX_CONCURRENT_RUNS = 100
 
 SectionKind = Literal["uncategorized", "base", "ai", "ignored"]
 OrganizeStage = Literal["run", "copy"]
@@ -410,6 +415,8 @@ class Run:
     error_code: str | None = None
     error_message: str | None = None
     finished_at: datetime | None = None
+    started_at: datetime | None = None
+    """When the run left the queue. ``None`` while it waits."""
 
     @property
     def active(self) -> bool:

@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
-from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import Request
@@ -24,7 +23,7 @@ from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
-from app.core.stores import get_classification_rules, get_fire_cap, list_actions, list_pipeline_steps
+from app.core.stores import get_classification_rules, list_actions, list_pipeline_steps
 from app.domain.actions import is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
@@ -59,8 +58,9 @@ READ_BATCH = 5
 #: sent without text and the session reads them through its Gmail connector (the job spec is capped anyway).
 LAST_MESSAGE_TEXT_CAP = 150
 FULL_THREAD_TEXT_CAP = 20
-#: Organize starts one run per thread, so one request takes at most this many threads (the hourly fire cap).
-MAX_ORGANIZE_THREADS = 20
+#: Organize starts one run per thread (queued, see ``app.runner.dispatch``) and reads each thread first, so
+#: one request takes at most this many to fit Cloud Run's 60-second limit.
+MAX_ORGANIZE_THREADS = 100
 monotonic = time.monotonic  # a module attribute so tests can move time
 
 
@@ -320,26 +320,6 @@ async def classify_all(request: Request, conn: Any, config: Config, gmail: Gmail
     return await _classify(request, conn, config, gmail, view, action, list(uncategorized.thread_ids))
 
 
-async def precheck_fire_cap(conn: Any, config: Config, now: datetime) -> None:
-    """Refuse before any mail is read when the hourly fire cap is already used up (routine runner only)."""
-    if config.runner_mode != "routine":
-        return
-    cur = await conn.execute(
-        "select count(*) as n, min(fired_at) as oldest from runs where fired_at > %s", (now - timedelta(hours=1),)
-    )
-    row = await cur.fetchone()
-    await conn.commit()
-    if int(row["n"]) + 1 > await get_fire_cap(conn, config):
-        oldest = row["oldest"]
-        wait = 60 if oldest is None else max(1, int((oldest + timedelta(hours=1) - now).total_seconds()) + 1)
-        raise ApiError(
-            429,
-            "fire_limit",
-            "Claude's hourly run limit is reached. The emails not yet classified stay where they are; try again later.",
-            headers={"Retry-After": str(wait)},
-        )
-
-
 async def _classify(
     request: Request,
     conn: Any,
@@ -358,7 +338,6 @@ async def _classify(
     runner = runner_of(request)
     if (await runner.status()).state == "disabled":
         raise ApiError(502, "runner_unavailable", "Claude is not connected")
-    now = clock.now()
     label_names = classify_label_names(view.labels, view.settings)
     if not label_names:
         raise ApiError(
@@ -366,7 +345,6 @@ async def _classify(
             "validation_error",
             "You have no labels for Claude to choose from. Create a label first (Settings, or the Classification page), then classify.",
         )
-    await precheck_fire_cap(conn, config, now)
     rules = await get_classification_rules(conn)
     cur = await conn.execute(
         "select thread_id, run_id from run_threads where active and action_id = %s and thread_id = any(%s)",

@@ -115,6 +115,7 @@ gh variable set RUNNER_DELIVERY --body callback
 | `GMAIL_MODE` | `demo`, `real` | `demo` is a fake mailbox of made-up emails |
 | `RUNNER_MODE` | `demo`, `disabled`, `routine`, `local` | `demo` returns canned results; `disabled` turns skill actions off |
 | `RUNNER_MAX_FIRES_PER_HOUR` | whole number, 1 to 10000 | Optional. Only the fallback for how many AI skill runs may start per hour (default 600). The **Claude runs per hour** setting on the Settings page overrides it, so you rarely need this |
+| `RUNNER_MAX_CONCURRENT_RUNS` | whole number, 1 to 100 | Optional. Only the fallback for how many AI skill runs may be active at once (default 5); the rest are queued. The **Claude runs at once** setting on the Settings page overrides it |
 | `PAYMENTS_MODE` | `off`, `test`, `live` | Payment. Leave it unset (off). Turning it on needs a Stripe account, the secret `winnowbox-stripe` and deploy changes ([plan](plans/accounts-and-fresh-start.md)) |
 | `SIGNUPS_OPEN` | `0`, `1` | `1` lets anyone make an account (step 11). Unset means closed |
 | `GOOGLE_SIGN_IN` | `0`, `1` | `1` turns on "Continue with Google" on the sign-in page. Needs the secret `winnowbox-google` first (step 11). Unset means off |

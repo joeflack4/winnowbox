@@ -347,6 +347,7 @@ export function useCancelRun() {
     onSuccess: (run) => {
       client.setQueryData(queryKeys.run(run.id), run);
       void client.invalidateQueries({ queryKey: queryKeys.inbox });
+      void client.invalidateQueries({ queryKey: queryKeys.runsAll });
     },
     errorTitle: "Couldn't cancel the run",
   });

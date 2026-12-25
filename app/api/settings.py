@@ -8,13 +8,13 @@ from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
-from app.core.stores import get_fire_cap, get_grouping_settings, update_grouping_settings
+from app.core.stores import get_concurrency_cap, get_fire_cap, get_grouping_settings, update_grouping_settings
 from app.domain.models import GroupingSettings
 
 router = session_router()
 
 
-def _view(settings: GroupingSettings, fire_cap: int) -> s.Settings:
+def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int) -> s.Settings:
     return s.Settings(
         label_order=list(settings.label_order),
         non_group_prefixes=list(settings.non_group_prefixes),
@@ -22,6 +22,7 @@ def _view(settings: GroupingSettings, fire_cap: int) -> s.Settings:
         ai_prefix=settings.ai_prefix,
         row_buttons=settings.row_buttons,
         runner_max_fires_per_hour=fire_cap,
+        runner_max_concurrent_runs=concurrency_cap,
     )
 
 
@@ -37,7 +38,13 @@ def _cleaned(values: list[str] | None) -> list[str] | None:
 
 @router.get("/settings", operation_id="getSettings", tags=["settings"], response_model=s.Settings)
 async def get_settings(conn: Conn, config: Cfg) -> Response:
-    return answer(_view(await get_grouping_settings(conn), await get_fire_cap(conn, config)))
+    return answer(
+        _view(
+            await get_grouping_settings(conn),
+            await get_fire_cap(conn, config),
+            await get_concurrency_cap(conn, config),
+        )
+    )
 
 
 @router.patch("/settings", operation_id="updateSettings", tags=["settings"], response_model=s.Settings)
@@ -52,7 +59,8 @@ async def update_settings(
             non_group_names=_cleaned(body.non_group_names),
             row_buttons=body.row_buttons,
             runner_max_fires_per_hour=body.runner_max_fires_per_hour,
+            runner_max_concurrent_runs=body.runner_max_concurrent_runs,
         )
-        return stored(_view(updated, await get_fire_cap(conn, config)))
+        return stored(_view(updated, await get_fire_cap(conn, config), await get_concurrency_cap(conn, config)))
 
     return await idempotent(request, conn, key, handler)

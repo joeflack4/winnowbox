@@ -34,6 +34,7 @@ Name                   Meaning
 ``RUNNER_DELIVERY``    ``callback`` (default) or ``connector``.
 ``INBOX_MAX_THREADS``, ``RUN_TIMEOUT_MINUTES``  integers.
 ``RUNNER_MAX_FIRES_PER_HOUR``  integer, 1 to 10000, default 600. Only the fallback: the owner's Settings page value wins.
+``RUNNER_MAX_CONCURRENT_RUNS``  integer, 1 to 100, default 5: runs in flight at once. Also only the fallback.
 ``LLM_MODE``           The model behind Fresh Start: ``off``, ``fake`` (made-up answers, never with real
                        Gmail) or ``huggingface``. Default: ``fake`` with ``GMAIL_MODE=demo``, else ``off``.
 ``LLM_MODEL``          The Hugging Face model, ``owner/name`` with an optional ``:provider``.
@@ -194,6 +195,7 @@ class Config(BaseSettings):
     inbox_max_threads: int = Field(default=300, ge=1, le=5000)
     run_timeout_minutes: int = Field(default=20, ge=1, le=1440)
     runner_max_fires_per_hour: int = Field(default=600, ge=1, le=10000)
+    runner_max_concurrent_runs: int = Field(default=5, ge=1, le=100)
     llm_mode: Literal["off", "fake", "huggingface"] = "off"
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=200, pattern=r"^[\w.-]+/[\w.-]+(:[\w.-]+)?$")
     fresh_start_demo_limit: int = Field(default=100, ge=0, le=1_000_000)
@@ -403,6 +405,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ("inbox_max_threads", "INBOX_MAX_THREADS"),
         ("run_timeout_minutes", "RUN_TIMEOUT_MINUTES"),
         ("runner_max_fires_per_hour", "RUNNER_MAX_FIRES_PER_HOUR"),
+        ("runner_max_concurrent_runs", "RUNNER_MAX_CONCURRENT_RUNS"),
         ("llm_model", "LLM_MODEL"),
         ("fresh_start_demo_limit", "FRESH_START_DEMO_LIMIT"),
         ("fresh_start_daily_limit", "FRESH_START_DAILY_LIMIT"),
