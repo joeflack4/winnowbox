@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from "@t
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, newIdempotencyKey } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import type { DecideResult, FreshStartOverview, FreshStartRun, Proposal, ProposalPage, ProposalStatus } from "@/api/models";
+import type { DecideResult, FreshStartOverview, FreshStartRun, Proposal, ProposalPage, ProposalStatus, ProposalText } from "@/api/models";
 import { errorMessage } from "@/api/mutations";
 import { useToast } from "@/components/ui/toast";
 import { isReading, plural } from "./words";
@@ -106,6 +106,17 @@ export function useProposals(runId: string, status: ProposalStatus, label: strin
   });
 }
 
+/** The text pass 2 sent to the model, read again from the mailbox. Only asked for when the person wants to see it. */
+export function useReadText(runId: string, proposalId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.proposals(runId), "text", proposalId],
+    queryFn: () => api.get<ProposalText>(`${base}/${runId}/proposals/${proposalId}/text`),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 /** Every suggestion of a list, page after page. */
 export async function fetchAllProposals(runId: string, status: ProposalStatus, label: string | null = null): Promise<Proposal[]> {
   const items: Proposal[] = [];
@@ -122,6 +133,13 @@ export function useAllWaiting(runId: string) {
   return useQuery({ queryKey: [...queryKeys.proposals(runId), "all"], queryFn: () => fetchAllProposals(runId, "proposed") });
 }
 
+export interface DecideOptions {
+  /** Instead of the suggested label. */
+  label?: string;
+  /** The person picked this one email, looking at it. Never set for "Approve all": flagged emails need it. */
+  checked?: boolean;
+}
+
 export interface Decider {
   /** A change is on its way; nothing else can be approved meanwhile. */
   busy: boolean;
@@ -130,7 +148,7 @@ export interface Decider {
   /** Why an email could not be changed, by suggestion id. */
   errors: ReadonlyMap<string, string>;
   /** `ids` may be a function, to look them all up first. */
-  decide: (ids: readonly string[] | (() => Promise<string[]>), decision: "approve" | "reject", label?: string) => Promise<void>;
+  decide: (ids: readonly string[] | (() => Promise<string[]>), decision: "approve" | "reject", options?: DecideOptions) => Promise<void>;
 }
 
 /** Approve or reject suggestions, at most 100 in one request. */
@@ -142,7 +160,7 @@ export function useDecider(runId: string): Decider {
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const running = useRef(false);
 
-  const decide: Decider["decide"] = async (ids, decision, label) => {
+  const decide: Decider["decide"] = async (ids, decision, { label, checked } = {}) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -154,7 +172,7 @@ export function useDecider(runId: string): Decider {
       const list = typeof ids === "function" ? await ids() : ids;
       for (let at = 0; at < list.length; at += DECIDE_AT_ONCE) {
         if (list.length > DECIDE_AT_ONCE) setProgress({ done: at, total: list.length });
-        const items = list.slice(at, at + DECIDE_AT_ONCE).map((id) => (label ? { proposal_id: id, label } : { proposal_id: id }));
+        const items = list.slice(at, at + DECIDE_AT_ONCE).map((id) => ({ proposal_id: id, ...(label ? { label } : {}), ...(checked && list.length === 1 ? { checked } : {}) }));
         const answer = await api.post<DecideResult>(`${base}/${runId}/decide`, { decision, items }, { idempotencyKey: newIdempotencyKey() });
         created.push(...answer.created_labels);
         for (const result of answer.results) {

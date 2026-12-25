@@ -48,6 +48,7 @@ export type PauseReason = NonNullable<FreshStartRun["pause_reason"]>;
 export type PresetLabel = S["PresetLabel"];
 export type Proposal = S["Proposal"];
 export type ProposalGroup = S["ProposalGroup"];
+export type ProposalText = S["ProposalText"];
 export type ProposalPage = S["ProposalPage"];
 export type ProposalStatus = S["ProposalStatus"];
 export type DecideResult = S["DecideResult"];

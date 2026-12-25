@@ -13,6 +13,11 @@ export const SURE: Record<NonNullable<Proposal["confidence"]>, string> = {
   low: "Not very sure",
 };
 
+export const GIVES_ORDERS = "This email seems to give instructions to the sorter. Check it.";
+
+/** Said wherever "Approve all" leaves flagged emails behind. */
+export const leftOut = (n: number) => `${plural(n)} that ${n === 1 ? "seems" : "seem"} to give instructions ${n === 1 ? "is" : "are"} left for you to check one by one.`;
+
 const UNAVAILABLE = "Unavailable right now. Please check back later. Everything so far is saved.";
 
 export function pauseWords(reason: PauseReason, demoLimit: number): string {
