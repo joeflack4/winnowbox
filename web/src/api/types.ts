@@ -1257,6 +1257,11 @@ export type components = {
             items: components["schemas"]["OwnerAccount"][];
             total: number;
         };
+        OwnerAccountState: {
+            /** Format: uuid */
+            id: string;
+            enabled: boolean;
+        };
         OwnerAccountPatch: {
             enabled: boolean;
         };
@@ -2304,13 +2309,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The account. */
+            /** @description The account's id and whether it is on now. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OwnerAccount"];
+                    "application/json": components["schemas"]["OwnerAccountState"];
                 };
             };
             403: components["responses"]["Forbidden"];

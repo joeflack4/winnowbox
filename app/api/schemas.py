@@ -211,6 +211,11 @@ class OwnerAccounts(Model):
     total: int
 
 
+class OwnerAccountState(Model):
+    id: UUID
+    enabled: bool
+
+
 class OwnerAccountPatch(StrictModel):
     enabled: bool
 

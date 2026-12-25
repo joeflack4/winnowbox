@@ -231,7 +231,7 @@ def test_the_script_removes_only_after_the_exact_number(
     assert "db.example.com" in out and "hidden-word" not in out and "someone" not in out
 
 
-async def test_a_switched_off_account_can_neither_export_nor_delete_and_switches_go_with_it(
+async def test_a_switched_off_account_can_neither_export_nor_delete(
     make_wb: WbFactory,
 ) -> None:
     owner = await make_wb(env=ENV)
@@ -257,7 +257,8 @@ async def test_a_switched_off_account_can_neither_export_nor_delete_and_switches
     )
     bea.csrf = (await bea.get("/api/session")).json()["csrf_token"]
     assert (await delete(bea, {"password": BEAS_PASSWORD})).status_code == 204
-    assert not await query(owner, "select 1 from account_switches")
+    # The owner's record stays, with no address in it.
+    assert len(await query(owner, "select 1 from account_switches where account_id = %s", bea_id)) == 2
 
 
 async def test_the_owner_can_never_be_deleted(make_wb: WbFactory) -> None:

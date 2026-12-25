@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from app.core.db import Database
 from app.core.errors import report_logger
 
-__all__ = ["DELETED_SIGNUP", "SIGNUP_WINDOW", "daily_limit", "signup_jump"]
+__all__ = ["DELETED_SIGNUP", "SIGNUP_WINDOW", "daily_limit", "owner_alert", "signup_jump"]
 
 logger = logging.getLogger("winnowbox.alerts")
 
@@ -23,7 +23,8 @@ SIGNUP_WINDOW = timedelta(hours=1)
 DELETED_SIGNUP = "deleted-account"
 
 
-def _send(function: str, message: str) -> None:
+def owner_alert(message: str, *, path: str = "app/core/alerts.py", function: str) -> None:
+    """Send ``message`` to the owner now. Never put a secret or personal detail in it."""
     report_logger.error(
         json.dumps(
             {
@@ -31,7 +32,7 @@ def _send(function: str, message: str) -> None:
                 # Lets Error Reporting show an entry that has no stack trace.
                 "@type": "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent",
                 "message": f"Winnowbox owner alert: {message}",
-                "context": {"reportLocation": {"filePath": "app/core/alerts.py", "functionName": function}},
+                "context": {"reportLocation": {"filePath": path, "functionName": function}},
                 "serviceContext": {"service": "winnowbox"},
             }
         )
@@ -51,7 +52,8 @@ async def daily_limit(db: Database, *, cap: int, now: datetime, refused: bool) -
             )
             claimed = await cur.fetchone() is not None
         if claimed:
-            _send("daily_limit", f"the daily AI limit for everyone was reached ({cap} units, {day.isoformat()} UTC).")
+            message = f"the daily AI limit for everyone was reached ({cap} units, {day.isoformat()} UTC)."
+            owner_alert(message, function="daily_limit")
     except Exception as exc:
         logger.warning("daily limit alert failed: %s", type(exc).__name__)
 
@@ -79,6 +81,7 @@ async def signup_jump(db: Database, *, threshold: int, now: datetime) -> None:
                 )
                 claimed = await cur.fetchone() is not None
         if claimed:
-            _send("signup_jump", f"sign-ups jumped, {count} new accounts in the last hour (alert above {threshold}).")
+            message = f"sign-ups jumped, {count} new accounts in the last hour (alert above {threshold})."
+            owner_alert(message, function="signup_jump")
     except Exception as exc:
         logger.warning("sign-up alert failed: %s", type(exc).__name__)

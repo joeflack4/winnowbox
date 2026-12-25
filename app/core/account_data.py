@@ -65,7 +65,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 
 #: ``account_switches`` (who switched an account off or on, and when) is the owner's record and is not exported. It
-#: has no ``user_id``, and goes with the account by its own cascade.
+#: holds ids and no address, and stays when the account is deleted (migration 0011).
 
 #: Never given out: secrets, their hashes, and handles that only the server uses. ``user_id`` is in every table.
 LEFT_OUT: dict[str, tuple[str, ...]] = {

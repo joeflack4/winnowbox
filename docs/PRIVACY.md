@@ -13,7 +13,7 @@ Winnowbox helps people sort their email. This page is about a hosted copy of it:
 | What | How long |
 | --- | --- |
 | Email address, the features you chose, when you made the account and last signed in | Until you delete your account |
-| If the owner switches your account off or on: when, and who did it | Until you delete your account |
+| If the owner switches your account off or on: when, and who did it, with account numbers and no address | Kept, also after you delete your account |
 | A one-way hash of your password (never the password itself) | Until you delete your account |
 | If you use "Sign in with Google": your email address and Google's own number for you. Not your name, picture or password | Until you delete your account |
 | Sign-ins: a hash of the sign-in cookie | 14 days, or until you sign out or change your password |
@@ -94,6 +94,7 @@ When AI is not switched on, sample mailboxes use a simple built-in sorter, and n
 
 - the logs and database history described above, until they age out;
 - the records under "To stop abuse", until their time is up;
+- the owner's record that an account was switched off or on, which names no address;
 - the records a payment provider keeps if you ever paid.
 
 If you have a paid plan, end it first. The owner's account can't be deleted this way.
