@@ -81,14 +81,14 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "payment_customers": ("open_checkout_id",),
 }
 
-#: Tables the role of a request can't read. They are read by a system connection, always for one person's id.
+#: Tables the role of a request can't read. They are read by the auth connection, always for one person's id.
 _SYSTEM_TABLES = ("users", "sessions", "known_devices")
 
 
 async def export_account(db: Database, user_id: UUID) -> dict[str, list[dict[str, Any]]]:
     """Every stored row of one account, by table. Only the database: nothing is read from Gmail."""
     out: dict[str, list[dict[str, Any]]] = {}
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute("select 1 from users where id = %s and disabled_at is null", (user_id,))
         if await cur.fetchone() is None:  # switched off, or gone: a session remembered for a moment gets nothing
             raise ApiError(401, "unauthorized", "Sign in required")
@@ -113,9 +113,13 @@ async def delete_account(
     checked, so an account whose password has changed meanwhile stays."""
     if user_id == OWNER_ID:
         raise ApiError(403, "account_protected", "The owner's account can't be deleted")
-    async with db.system() as conn:
+    async with db.auth() as conn:
+        # With separate logins the auth login may not delete from users: a database function with the same
+        # conditions does it (scripts/db_logins.sql). Keep the two in step.
         cur = await conn.execute(
-            "delete from users where id = %s and not is_owner and disabled_at is null "
+            "select email, created_at from winnowbox_delete_account(%s, %s)"
+            if db.split
+            else "delete from users where id = %s and not is_owner and disabled_at is null "
             "and password_hash is not distinct from %s "
             "returning email, created_at",
             (user_id, checked_hash),

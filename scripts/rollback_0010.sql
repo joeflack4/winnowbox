@@ -3,6 +3,7 @@
 --
 -- WARNING: the older app knows nothing about switched-off accounts, so they can sign in again. The notice below
 -- says how many there are. The record of switches is deleted. Take a backup first.
+-- With separate database logins, run scripts/db_logins_undo.sql first (docs/runbooks/separate-db-logins.md).
 --   psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0010.sql
 do $$
 declare n integer;

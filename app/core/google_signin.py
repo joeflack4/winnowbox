@@ -141,7 +141,7 @@ async def begin(db: Database, config: Config, *, addr_hash: str, now: datetime) 
     table can't be filled and nobody is kept waiting. Raises ``GoogleSignInError`` when the feature is off."""
     secrets = _secrets(config)
     cookie, state, nonce, verifier = (_enc(os.urandom(32)) for _ in range(4))
-    async with db.system() as conn:
+    async with db.auth() as conn:
         await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"google-addr:{addr_hash}",))
         await conn.execute("delete from google_sign_in_states where expires_at <= %s", (now,))
         await conn.execute(
@@ -176,7 +176,7 @@ async def take_state(db: Database, cookie: str | None, *, now: datetime) -> Pend
     nothing, or it is older than ten minutes."""
     if cookie is None or not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", cookie):
         return None
-    async with db.system() as conn:
+    async with db.auth() as conn:
         cur = await conn.execute(
             "delete from google_sign_in_states where id_hash = %s returning state, nonce, verifier, expires_at",
             (_hash(cookie),),

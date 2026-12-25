@@ -45,6 +45,8 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: pytest --all
+      # The same app with separate database logins (docs/runbooks/separate-db-logins.md).
+      - run: TEST_LOGINS=split pytest tests/api tests/fresh_start
 
   web-all:
     runs-on: ubuntu-latest

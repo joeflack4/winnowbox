@@ -3,11 +3,15 @@
 ``make_wb(...)`` builds the real app (``create_app``) with its real start-up (migrations, seeds), the
 fake mailbox and the fake runner, and gives back a ``Wb`` whose helpers add the cookie, Origin, CSRF
 token and a new Idempotency-Key the way the browser does.
+
+``TEST_LOGINS=split pytest tests/api/...`` runs the same tests with separate database logins
+(docs/runbooks/separate-db-logins.md), as does ``make_wb(logins="split")``.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
@@ -21,9 +25,11 @@ from fastapi import FastAPI
 
 from app.core import clock
 from app.core.auth import hash_agent_token, hash_password
+from app.core.migrate import migrate
 from app.gmail.fake import FakeGmail
 from app.gmail.fixtures import label_id
 from app.main import create_app
+from tests.pgfixtures import add_db_logins, system_connect
 
 OWNER_EMAIL = "owner@example.com"
 PASSWORD = "correct horse"
@@ -106,6 +112,7 @@ async def make_wb(fresh_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         login: bool = True,
         real_fake_gmail: bool = False,
         env: dict[str, str] | None = None,
+        logins: str | None = None,
     ) -> Wb:
         core = {
             "password_hash": hash_password(PASSWORD, n=2**4),
@@ -122,6 +129,12 @@ async def make_wb(fresh_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             "TEST_HOOKS": "1" if test_hooks else "0",
             **(env or {}),
         }
+        if (logins or os.environ.get("TEST_LOGINS")) == "split":
+            async with await system_connect(fresh_db) as conn:
+                await migrate(conn)
+            values["DATABASE_REQUEST_URL"], values["DATABASE_AUTH_URL"] = add_db_logins(fresh_db)
+            values["DATABASE_OWNER_URL"] = values.pop("DATABASE_URL")  # test hooks and looking at results
+            monkeypatch.delenv("DATABASE_URL", raising=False)
         for name in ("WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "WINNOWBOX_GOOGLE", "K_SERVICE"):
             monkeypatch.delenv(name, raising=False)
         for k, v in values.items():

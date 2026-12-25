@@ -9,7 +9,9 @@
 # LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL,
 # GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0),
 # TURNSTILE (1 turns on the bot check on sign-up and needs the secret winnowbox-turnstile, default 0),
-# SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10), SKIP_CHECK=1,
+# SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10),
+# DB_LOGINS (single|split, default single; split means the database has separate logins: the migrations run here,
+# first, as the owner, and DATABASE_OWNER_URL is needed: docs/runbooks/separate-db-logins.md), SKIP_CHECK=1,
 # CHECK_DELAY (seconds between check tries, default 3).
 #
 # Nothing here prints the service's address: it contains the project number, which must stay out of public logs.
@@ -24,6 +26,7 @@ SIGNUPS_OPEN="${SIGNUPS_OPEN:-0}"
 LLM_MODE="${LLM_MODE:-off}"
 LLM_MODEL="${LLM_MODEL:-}"
 GOOGLE_SIGN_IN="${GOOGLE_SIGN_IN:-0}"
+DB_LOGINS="${DB_LOGINS:-single}"
 TURNSTILE="${TURNSTILE:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
 SERVICE="winnowbox"
@@ -33,6 +36,7 @@ case "$RUNNER_MODE" in demo | disabled | routine | local) ;; *) echo "RUNNER_MOD
 case "$RUNNER_DELIVERY" in callback | connector) ;; *) echo "RUNNER_DELIVERY must be callback or connector." >&2; exit 2 ;; esac
 case "$SIGNUPS_OPEN" in 0 | 1) ;; *) echo "SIGNUPS_OPEN must be 0 or 1." >&2; exit 2 ;; esac
 case "$GOOGLE_SIGN_IN" in 0 | 1) ;; *) echo "GOOGLE_SIGN_IN must be 0 or 1." >&2; exit 2 ;; esac
+case "$DB_LOGINS" in single) ;; split) : "${DATABASE_OWNER_URL:?DB_LOGINS=split needs DATABASE_OWNER_URL}" ;; *) echo "DB_LOGINS must be single or split." >&2; exit 2 ;; esac
 case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;; esac
 [[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
@@ -58,6 +62,16 @@ ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${
 [ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"
 [ "$GOOGLE_SIGN_IN" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_GOOGLE=winnowbox-google:latest"
 [ "$TURNSTILE" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_TURNSTILE=winnowbox-turnstile:latest"
+
+# With separate logins the app can't migrate, so it happens here, before the new version starts. The owner's address
+# stays in this step: it is never passed to Cloud Run.
+if [ "$DB_LOGINS" = split ]; then
+  venv="$(mktemp -d)"
+  python3 -m venv "$venv"
+  "$venv/bin/pip" install --quiet --disable-pip-version-check -r requirements.txt
+  "$venv/bin/python" -m app.core.migrate
+  rm -rf "$venv"
+fi
 
 gcloud run deploy "$SERVICE" --source . --quiet \
   --project "$PROJECT_ID" --region "$REGION" \

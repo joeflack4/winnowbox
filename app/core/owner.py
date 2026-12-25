@@ -29,7 +29,7 @@ _SELECT = (
 
 async def list_accounts(db: Database) -> tuple[list[dict[str, Any]], int]:
     """The accounts (the owner first, then newest first) and how many there are in all."""
-    async with db.system() as conn:
+    async with db.admin() as conn:
         cur = await conn.execute("select count(*) as n from users")
         row = await cur.fetchone()
         cur = await conn.execute(f"{_SELECT} order by u.is_owner desc, u.created_at desc, u.id limit %s", (MAX_LISTED,))
@@ -38,7 +38,7 @@ async def list_accounts(db: Database) -> tuple[list[dict[str, Any]], int]:
 
 async def set_enabled(db: Database, *, account_id: UUID, enabled: bool, by: UUID, now: datetime) -> None:
     """Switch an account on or off. Asking for what it already is records nothing."""
-    async with db.system() as conn:
+    async with db.admin() as conn:
         # The lock makes a sign-in or password change of this account that is under way finish first, so that
         # the session it makes is removed below.
         cur = await conn.execute(

@@ -133,7 +133,8 @@ def set_core(project: str, *, new_password: bool, show_once: bool, keep_old: boo
     current = read_current(project, CORE)
     shown: list[str] = []
     updates: dict[str, Any] = {}
-    if not new_password:
+    # With separate logins (--db-logins) the owner's address must stay out: the app refuses to start with it.
+    if not new_password and "request_database_url" not in current:
         updates["database_url"] = _read_database_url()
     saved: list[tuple[str, str | None]] = []
     try:
@@ -175,6 +176,29 @@ def set_core(project: str, *, new_password: bool, show_once: bool, keep_old: boo
         print(f"The password and agent token are in the Keychain as {KEYCHAIN_PASSWORD} and {KEYCHAIN_AGENT}.")
     for value in shown:
         print("Shown once, save it in your password manager:", value)
+
+
+def set_db_logins(project: str, *, keep_old: bool) -> None:
+    """Separate database logins: store the request and auth addresses, asked hidden, and take the owner's out."""
+    values = {}
+    for field, what in (("request_database_url", "request"), ("auth_database_url", "auth")):
+        url = getpass.getpass(f"Connection string of the {what} login (hidden): ").strip()
+        if not re.match(r"^postgres(ql)?://\S+$", url):
+            raise SecretError("That doesn't look like a Postgres connection string. Nothing was changed.")
+        values[field] = url
+    current = read_current(project, CORE)
+    kept = {k: v for k, v in current.items() if k != "database_url"}
+    fields = write_secret(project, CORE, {**kept, **values}, replace=True, keep_old=keep_old)
+    print(f"Saved {CORE} (fields: {', '.join(fields)}).")
+
+
+def set_one_login(project: str, *, keep_old: bool) -> None:
+    """Go back: the owner's address again, and the two separate ones out."""
+    url = _read_database_url()
+    current = read_current(project, CORE)
+    kept = {k: v for k, v in current.items() if k not in ("request_database_url", "auth_database_url")}
+    fields = write_secret(project, CORE, {**kept, "database_url": url}, replace=True, keep_old=keep_old)
+    print(f"Saved {CORE} (fields: {', '.join(fields)}).")
 
 
 def set_claude(project: str, *, keep_old: bool) -> None:
@@ -229,6 +253,12 @@ def main(argv: list[str] | None = None) -> int:
         "--google", action="store_true", help='store the "Sign in with Google" client ID and secret (asked, hidden)'
     )
     group.add_argument(
+        "--db-logins",
+        action="store_true",
+        help="switch to separate database logins (docs/runbooks/separate-db-logins.md)",
+    )
+    group.add_argument("--one-login", action="store_true", help="go back to the one database login")
+    group.add_argument(
         "--turnstile",
         action="store_true",
         help="store the Cloudflare Turnstile site key and secret key (asked, hidden)",
@@ -245,6 +275,10 @@ def main(argv: list[str] | None = None) -> int:
             set_claude(args.project, keep_old=args.keep_old_versions)
         elif args.google:
             set_google(args.project, keep_old=args.keep_old_versions)
+        elif args.db_logins:
+            set_db_logins(args.project, keep_old=args.keep_old_versions)
+        elif args.one_login:
+            set_one_login(args.project, keep_old=args.keep_old_versions)
         elif args.turnstile:
             set_turnstile(args.project, keep_old=args.keep_old_versions)
         else:

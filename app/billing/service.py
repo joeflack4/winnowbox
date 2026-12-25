@@ -82,7 +82,7 @@ class Billing:
     @asynccontextmanager
     async def _lease(self, key: str) -> AsyncIterator[UUID]:
         token = uuid4()
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "insert into leases (key, token, until) values (%s, %s, now() + make_interval(secs => %s)) "
                 "on conflict (key) do update set token = excluded.token, until = excluded.until "
@@ -95,11 +95,11 @@ class Billing:
         try:
             yield token
         finally:
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 await conn.execute("delete from leases where key = %s and token = %s", (key, token))
 
     async def _customer(self, user_id: UUID) -> dict[str, Any] | None:
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "select customer_id, open_checkout_id from payment_customers where user_id = %s and mode = %s",
                 (user_id, self.mode),
@@ -122,7 +122,7 @@ class Billing:
         customer = await self._customer(user.id)
         if customer is None:
             made = await api.post("customers", {"email": user.email, "metadata[user_id]": str(user.id)})
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 await conn.execute(
                     "insert into payment_customers (user_id, mode, customer_id) values (%s, %s, %s)",
                     (user.id, self.mode, made["id"]),
@@ -155,7 +155,7 @@ class Billing:
                 "cancel_url": f"{self._app_url}/plans",
             },
         )
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             await conn.execute(
                 "update payment_customers set open_checkout_id = %s where user_id = %s and mode = %s",
                 (session["id"], user.id, self.mode),
@@ -172,6 +172,10 @@ class Billing:
     async def closing(self, user: User) -> AsyncIterator[None]:
         """Held while an account is deleted: no checkout can start meanwhile, and nothing may be left that would go
         on charging. 409 ``plan_active`` while a plan renews."""
+        if self._db.split and self.mode == "off":  # no checkout can start, and the billing role may not be granted
+            await self._refuse_if_charging(user.id)
+            yield
+            return
         async with self._lease(f"checkout:{self.mode}:{user.id}"):
             await self._refuse_if_charging(user.id)
             yield
@@ -180,7 +184,7 @@ class Billing:
         running = ApiError(
             409, "plan_active", "You have a paid plan. End it on the Plans page first, then delete your account."
         )
-        async with self._db.system() as conn:  # real money taken in a mode we can't ask Stripe about now
+        async with self._db.connection(user_id) as conn:  # real money taken in a mode we can't ask Stripe about now
             cur = await conn.execute(
                 "select 1 from subscriptions s join payment_customers c using (user_id, customer_id) "
                 "where s.user_id = %s and c.mode = 'live' and c.mode <> %s and s.status = any(%s) "
@@ -246,7 +250,7 @@ class Billing:
         customer = thing.get("customer")
         if not isinstance(customer, str) or not isinstance(subscription, str) or not subscription.startswith("sub_"):
             return
-        async with self._db.system() as conn:
+        async with self._db.billing() as conn:
             cur = await conn.execute(
                 "select user_id from payment_customers where customer_id = %s and mode = %s", (customer, self.mode)
             )
@@ -260,7 +264,7 @@ class Billing:
                 now = subscription_row(await api.get(f"subscriptions/{subscription}", {}))
             except StripeError as exc:
                 raise ApiError(502, "payments_unavailable", "Try again") from exc
-            async with self._db.system() as conn:
+            async with self._db.billing() as conn:
                 cur = await conn.execute("select 1 from leases where key = %s and token = %s for update", (key, token))
                 if await cur.fetchone() is None:
                     raise ApiError(502, "payments_unavailable", "Try again")

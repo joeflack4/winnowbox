@@ -144,6 +144,7 @@ tests/unit/core/test_migration_0011.py
 tests/api/test_google_sign_in.py::test_a_switched_off_account_is_refused
 tests/unit/core/test_migration_0006.py
 tests/scripts/test_owner_account.py
+tests/api/test_db_logins.py
 
 # --- the database keeps none of the inbox by default ---
 tests/api/test_no_mail_on_server.py

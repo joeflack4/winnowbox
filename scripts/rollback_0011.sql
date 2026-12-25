@@ -1,6 +1,7 @@
 -- Undo migrations/0011_keep_switch_records.sql. Undo this one before 0010.
 --
 -- WARNING: records about accounts that no longer exist are deleted, because the old references can't hold them.
+-- With separate database logins, run scripts/db_logins_undo.sql first (docs/runbooks/separate-db-logins.md).
 --   psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0011.sql
 delete from account_switches s
 where not exists (select 1 from users u where u.id = s.account_id)

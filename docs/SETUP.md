@@ -319,6 +319,10 @@ Signed in as the owner, open **Settings**, then **Accounts** (`/owner`). It list
 
 The app's limits (`FRESH_START_DEMO_LIMIT`, `FRESH_START_DAILY_LIMIT`) are its own. For a limit it can't get past, set one at Hugging Face: keep the account on prepaid credit with auto-recharge off, or set a spending limit for Inference Providers in [billing settings](https://huggingface.co/settings/billing), and give `winnowbox-hf` a token that may only make inference calls.
 
+### Separate database logins (optional)
+
+To give requests and sign-in database logins of their own, so that the running app never holds the database owner's, follow [runbooks/separate-db-logins.md](runbooks/separate-db-logins.md). It is off until you do.
+
 ## 12. Error alerts and the error log
 
 The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.
