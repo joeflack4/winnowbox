@@ -18,7 +18,7 @@ Winnowbox helps people sort their email. The copy at one address has an **owner*
 
 Not sent: the person's name, address or account, or anything that links the emails to them other than what the emails say. Winnowbox pays for this with its own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
 
-Winnowbox keeps the sender, subject, date and suggested label of the emails in a run, so that the person can review them. They are deleted 90 days after the run ends, or sooner when nine newer runs exist, or with the account. The text of emails is never kept or written to logs.
+Winnowbox keeps the sender, subject, date and suggested label of the emails in a run, so that the person can review them. They are deleted 90 days after the run ends, or sooner when nine newer runs exist, or with the account. The text of emails is never kept or written to logs. When the person asks to see what was read, it is read from the mailbox again.
 
 **The sample mailbox.** People who haven't connected Gmail work on made-up emails. The labels and changes they make there are kept. The text of replies they write there is not.
 

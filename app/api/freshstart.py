@@ -39,12 +39,12 @@ from app.core.stores import get_classification_rules, get_grouping_settings
 from app.domain.classify import classify_label_names
 from app.fresh_start import store
 from app.fresh_start.ai_providers import AI_PROVIDERS
-from app.fresh_start.engine import MAX_PER_RUN, Worker, step
+from app.fresh_start.engine import MAX_PER_RUN, Worker, read_excerpt, step
 from app.fresh_start.labels import PRESETS, match_presets, run_labels, unknown_presets
 from app.fresh_start.llm import FakeProvider, LlmProvider, make_provider
 from app.fresh_start.review import Decisions, UnknownProposal, approve, reject
 from app.fresh_start.store import Conn, Db, Limits, RunActive
-from app.gmail.base import GmailClient, GmailError, GmailLabel
+from app.gmail.base import GmailClient, GmailError, GmailLabel, GmailNotFound
 from app.gmail.sync import mailbox_address, write_through
 
 logger = logging.getLogger("winnowbox.fresh_start")
@@ -338,6 +338,7 @@ async def proposals(
                     confidence=r["confidence"],
                     read="bodies" if r["pass2_done"] else "headers",
                     status="proposed" if r["status"] == "applying" else r["status"],
+                    suspicious=r["suspicious"],
                 )
                 for r in rows
             ],
@@ -345,6 +346,27 @@ async def proposals(
             groups=[s.ProposalGroup.model_validate(g | {"is_new_label": is_new(g["label"])}) for g in groups],
         )
     )
+
+
+@router.get(
+    "/fresh-start/runs/{id}/proposals/{proposal_id}/text",
+    operation_id="readFreshStartText",
+    tags=["fresh start"],
+    response_model=s.ProposalText,
+)
+async def proposal_text(id: UUID, proposal_id: UUID, request: Request, gmail: Gm) -> Response:
+    """The excerpt pass 2 sent to the model, read from the mailbox again: the text of email is never stored."""
+    db = _db(request)
+    await _run_or_404(db, id)
+    row = (await store.get_emails(db, id, [proposal_id])).get(proposal_id)
+    if row is None or not row["pass2_done"]:
+        raise ApiError(404, "not_found", "No text was read for this suggestion")
+    with gmail_guard(request):
+        try:
+            text = await read_excerpt(gmail, row["message_id"])
+        except GmailNotFound:
+            raise ApiError(404, "not_found", "That email is no longer in the mailbox") from None
+    return answer(s.ProposalText(text=text))
 
 
 @router.post(
@@ -378,6 +400,7 @@ async def decide(
                         [(x.proposal_id, x.label) for x in body.items],
                         settings,
                         lambda exc: failure_text(request, exc),
+                        checked={x.proposal_id for x in body.items if x.checked},
                     )
                 await _refresh_inbox(db, gmail, config, done)
         except UnknownProposal:
