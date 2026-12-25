@@ -6,4 +6,4 @@ Contributions are welcome, under the project's license ([FSL-1.1-MIT](LICENSE); 
 
 **Which CLA: a placeholder for now.** No CLA text, bot or external service is set up yet. A standard one will be added before outside contributions are accepted, most likely the Apache Individual Contributor License Agreement (ICLA) adapted to Winnowbox, or a CLA Assistant template. Until then, please open an issue to discuss a change first; pull requests from outside contributors will wait for the CLA before being merged.
 
-Before sending a change, see [CLAUDE.md](CLAUDE.md) for how tests and shipping work here.
+Before sending a change, see [AGENTS.md](AGENTS.md) for how tests and shipping work here.
