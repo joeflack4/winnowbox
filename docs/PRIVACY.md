@@ -2,7 +2,9 @@
 
 Winnowbox helps people sort their email. The copy at one address has an **owner**, whose Gmail is connected, and other people can make accounts when the owner allows it. New accounts work on a **sample mailbox of made-up emails**: connecting your own Gmail isn't possible yet.
 
-**Accounts.** We store your email address, a one-way hash of your password, and which features you chose. To stop password guessing we keep keyed hashes of the addresses that wrong sign-ins come from, for up to a day, and a cookie marks browsers that signed in, for 90 days. We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: nobody can see another account's emails, labels or settings.
+**Accounts.** We store your email address, a one-way hash of your password, and which features you chose. To stop password guessing we keep keyed hashes of the addresses that wrong sign-ins come from, for up to a day, and a cookie marks browsers that signed in, for 90 days. We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: nobody can see another account's emails, labels or settings. The owner can see a list of accounts (email address, when each was made and last signed in, which features it uses and how many emails Fresh Start has read), and can switch an account off.
+
+**Bot check.** If the owner turns it on, the sign-up page loads [Cloudflare Turnstile](https://www.cloudflare.com/turnstile-privacy-policy/), which looks at your browser to tell people from bots.
 
 **What it uses from Google (the owner's account only).** With the owner's permission, it reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently.
 
