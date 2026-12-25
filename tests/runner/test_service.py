@@ -25,6 +25,7 @@ from app.runner.base import (
     RunnerUnavailable,
     StartResult,
 )
+from app.runner.dispatch import drain
 from app.runner.fake import FakeRunner
 from app.runner.jobspec import hash_nonce
 from app.runner.results import apply_run_result, claim_run_for_result
@@ -244,12 +245,15 @@ async def test_a_refusal_fails_the_run_frees_the_claim_and_is_502(conn: Conn, co
     assert again.status == "running"
 
 
-async def test_429_from_the_provider_is_fire_limit_with_retry_after(conn: Conn, config: Config) -> None:
+async def test_429_from_the_provider_puts_the_run_back_until_retry_after(conn: Conn, config: Config) -> None:
     runner = StubRunner(raises=RunnerRateLimited(retry_after=90))
-    with pytest.raises(ApiError) as caught:
-        await start(conn, runner, config)
-    assert caught.value.status_code == 429 and caught.value.code == "fire_limit"
-    assert caught.value.headers["Retry-After"] == "90"
+    [run] = await start(conn, runner, config)
+    assert run.status == "queued" and len(runner.specs) == 1
+    runner.raises = None
+    await drain(conn, runner, config=config, now=NOW + timedelta(seconds=60))
+    assert len(runner.specs) == 1
+    await drain(conn, runner, config=config, now=NOW + timedelta(seconds=91))
+    assert len(runner.specs) == 2
 
 
 async def test_queued_for_the_local_runner(conn: Conn, config: Config) -> None:
@@ -265,29 +269,6 @@ async def test_an_unexpected_error_leaves_the_run_unknown(conn: Conn, config: Co
 
 
 # ---------------------------------------------------------------- the hourly cap
-
-
-async def test_fires_per_hour_cap(conn: Conn, make_config: Callable[..., Config]) -> None:
-    config = make_config(RUNNER_MODE="routine", RUNNER_MAX_FIRES_PER_HOUR="2")
-    runner = StubRunner("routine")
-    await start(conn, runner, config, thread_ids=["a"])
-    await start(conn, runner, config, thread_ids=["b"])
-    with pytest.raises(ApiError) as caught:
-        await start(conn, runner, config, thread_ids=["c"])
-    assert caught.value.status_code == 429 and caught.value.code == "fire_limit"
-    assert 1 <= int(caught.value.headers["Retry-After"]) <= 3601
-    assert len(runner.specs) == 2
-
-
-async def test_a_bulk_that_would_pass_the_cap_starts_nothing(conn: Conn, make_config: Callable[..., Config]) -> None:
-    config = make_config(RUNNER_MODE="routine", RUNNER_MAX_FIRES_PER_HOUR="2")
-    runner = StubRunner("routine")
-    with pytest.raises(ApiError):
-        await start(conn, runner, config, thread_ids=[f"t{i}" for i in range(101)])  # three runs
-    assert runner.specs == []
-    cur = await conn.execute("select count(*) as n from runs")
-    row = await cur.fetchone()
-    assert row is not None and row["n"] == 0
 
 
 async def test_fires_older_than_an_hour_do_not_count(conn: Conn, make_config: Callable[..., Config]) -> None:
@@ -329,17 +310,11 @@ async def test_the_time_out_follows_the_setting(conn: Conn, make_config: Callabl
     assert run is not None and run.status == "unknown"
 
 
-@pytest.mark.parametrize("status", ["needs_input", "completed", "failed", "cancelled"])
+@pytest.mark.parametrize("status", ["queued", "needs_input", "completed", "failed", "cancelled"])
 async def test_other_statuses_never_time_out(conn: Conn, config: Config, status: str) -> None:
     run_id = await make_run(conn, "classify-emails", [T1], status=status)
     run = await get_run(conn, run_id, config=config, now=NOW + timedelta(days=3))
     assert run is not None and run.status == status
-
-
-async def test_a_queued_run_nobody_fetched_times_out(conn: Conn, config: Config) -> None:
-    run_id = await make_run(conn, "classify-emails", [T1], status="queued")
-    run = await get_run(conn, run_id, config=config, now=NOW + timedelta(hours=1))
-    assert run is not None and run.status == "unknown"
 
 
 async def test_a_missing_run_is_none(conn: Conn, config: Config) -> None:
@@ -415,7 +390,8 @@ async def test_list_runs_newest_first_active_filter_and_limit(conn: Conn, config
     now = NOW + timedelta(minutes=3)
     assert [r.id for r in await list_runs(conn, active_only=False, config=config, now=now)] == [c, b, a]
     assert [r.id for r in await list_runs(conn, active_only=True, config=config, now=now)] == [b, a]
-    assert [r.id for r in await list_runs(conn, active_only=False, config=config, now=now, limit=2)] == [c, b]
+    # the newest two, and any older run still at work
+    assert [r.id for r in await list_runs(conn, active_only=False, config=config, now=now, limit=2)] == [c, b, a]
 
 
 async def test_list_runs_applies_time_outs(conn: Conn, config: Config) -> None:

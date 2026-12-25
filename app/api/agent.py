@@ -10,12 +10,13 @@ from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, gmail_of, session_router
+from app.api.common import Cfg, Conn, gmail_of, runner_of, session_router
 from app.api.runafter import refresh_after_run, to_payload
 from app.core import clock
 from app.core.auth import require_agent
+from app.core.errors import ApiError
 from app.runner.results import apply_run_result, claim_run_for_result
-from app.runner.service import next_queued_job
+from app.runner.service import advance_queue, next_queued_job
 
 router = session_router()
 
@@ -34,8 +35,16 @@ async def post_run_result(id: str, body: s.AgentResultRequest, request: Request,
     run = await claim_run_for_result(conn, id, body.nonce, now=now)
     payload = to_payload(body.status, body.result, body.question, body.postings, body.message)
     gmail = gmail_of(request)
-    applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
-    await refresh_after_run(conn, gmail, config, applied)
+    try:
+        applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
+        await refresh_after_run(conn, gmail, config, applied)
+    except ApiError:  # a result that did not fit failed the run, so its slot is free all the same
+        await conn.commit()
+        await advance_queue(conn, runner_of(request), config=config, now=clock.now(), gmail=gmail)
+        raise
+    await conn.commit()
+    # This is what keeps the queue moving while nobody has the app open.
+    await advance_queue(conn, runner_of(request), config=config, now=clock.now(), gmail=gmail)
     return Response(status_code=204)
 
 

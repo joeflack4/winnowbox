@@ -3,12 +3,14 @@
 No background work: run time-outs and demo-runner delays are worked out from timestamps when a run
 is read (``get_run``, ``list_runs``). A stuck run becomes ``unknown`` and is never retried.
 
-Transactions: ``start_runs`` commits each run as ``firing`` before its fire request and the outcome
-after it; ``apply_run_result`` (results.py) commits its own claim and final status.
+Transactions: ``start_runs`` commits each run as ``queued``, then ``dispatch.drain`` fires what there is room
+for (committing ``firing`` before the fire request and the outcome after it); ``apply_run_result``
+(results.py) commits its own claim and final status.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -19,35 +21,30 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
-from app.core.stores import cached_classify_labels, get_classification_rules, get_fire_cap
-from app.domain.classify import render_rules_text
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
 from app.gmail.base import GmailClient
 from app.runner.base import (
     MAX_THREADS_PER_RUN,
-    JobRules,
     JobSpec,
     JobThread,
     RunKind,
-    RunnerError,
-    RunnerRateLimited,
-    RunnerTimeout,
     SkillRunner,
 )
 from app.runner.disabled import DisabledRunner
+from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, rebuild_spec
 from app.runner.fake import FAKE_RUNNER_DELAY_SECONDS, FakeRunner
-from app.runner.jobspec import args_to_dict, build_job_spec, hash_nonce, make_nonce, new_run_id
+from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, new_run_id
 from app.runner.local import LocalRunner
-from app.runner.results import apply_run_result, expected_result_kind
+from app.runner.results import apply_run_result
 from app.runner.routine import RoutineRunner
 from app.runner.store import RUN_SELECT, fetch_run, run_from_row, transition
 
-#: A run left in ``applying`` this long was interrupted (a crash after the claim): it becomes ``unknown``.
-APPLYING_STALE = timedelta(minutes=5)
-#: Serialises the hourly fire count with the inserts that raise it.
-_FIRE_CAP_LOCK = 7_452_031_119
+logger = logging.getLogger("winnowbox.runs")
+
 _ACTIVE = tuple(sorted(ACTIVE_RUN_STATUSES))
 _MAX_ATTEMPTS = 3
+#: Statuses a list always shows, however old: a long queue must not push the runs at work off the page.
+_AT_WORK = ["applying", "firing", "needs_input", "running"]
 
 
 def make_runner(config: Config, secrets: ClaudeSecrets | None) -> SkillRunner:
@@ -87,19 +84,45 @@ async def list_runs(
     limit: int = 50,
     gmail: GmailClient | None = None,
 ) -> list[Run]:
-    """Newest first. Time-outs and demo delays are applied to each run before it is returned."""
-    where = " where r.status = any(%s)" if active_only else ""
-    params: tuple[Any, ...] = (list(_ACTIVE), limit) if active_only else (limit,)
-    cur = await conn.execute(RUN_SELECT + where + " order by r.created_at desc, r.id desc limit %s", params)
+    """Newest first. Time-outs and demo delays are applied to each run before it is returned.
+
+    The active list is complete (a queue can be long); the full list is the newest ``limit`` runs plus any
+    older one that is at work."""
+    if active_only:
+        where = " where r.status = any(%s)"
+        params: tuple[Any, ...] = (list(_ACTIVE),)
+    else:
+        where = " where r.status = any(%s) or r.id in (select id from runs order by created_at desc, id desc limit %s)"
+        params = (_AT_WORK, limit)
+    cur = await conn.execute(RUN_SELECT + where + " order by r.created_at desc, r.id desc", params)
     runs = [run_from_row(r) for r in await cur.fetchall()]
     refreshed = [await _refresh(conn, r, config=config, now=now, gmail=gmail) for r in runs]
     return [r for r in refreshed if r.active] if active_only else refreshed
 
 
+async def advance_queue(
+    conn: AsyncConnection[Any], runner: SkillRunner, *, config: Config, now: datetime, gmail: GmailClient | None
+) -> None:
+    """One person's queue moves on: finish what is due, then fire what there is room for.
+
+    Routes call it on the events that happen anyway. It never fails the request that carried it."""
+    try:
+        cur = await conn.execute(RUN_SELECT + " where r.status in ('applying', 'firing', 'running')")
+        for row in await cur.fetchall():
+            await _refresh(conn, run_from_row(row), config=config, now=now, gmail=gmail)
+        await drain(conn, runner, config=config, now=now)
+        await conn.commit()
+    except Exception as exc:
+        logger.warning("the run queue did not advance: %s", type(exc).__name__)
+        await conn.rollback()
+
+
 async def _refresh(
     conn: AsyncConnection[Any], run: Run, *, config: Config, now: datetime, gmail: GmailClient | None
 ) -> Run:
-    demo_due = (now - run.created_at).total_seconds() >= FAKE_RUNNER_DELAY_SECONDS
+    """A ``queued`` run waits as long as it takes; the time-out counts from when it left the queue."""
+    since = run.started_at or run.created_at
+    demo_due = (now - since).total_seconds() >= FAKE_RUNNER_DELAY_SECONDS
     demo = config.runner_mode == "demo" and config.gmail_mode == "demo"  # canned answers never meet a real mailbox
     if run.status in ("firing", "running") and demo and demo_due:
         try:
@@ -108,11 +131,9 @@ async def _refresh(
             )
         except ApiError:  # another read finished it first, or the canned result did not fit
             return await fetch_run(conn, run.id) or run
-    if run.status in ("queued", "firing", "running") and now - run.created_at > timedelta(
-        minutes=config.run_timeout_minutes
-    ):
+    if run.status in ("firing", "running") and now - since > timedelta(minutes=config.run_timeout_minutes):
         moved = await transition(
-            conn, run.id, from_statuses=("queued", "firing", "running"), to_status="unknown", now=now,
+            conn, run.id, from_statuses=("firing", "running"), to_status="unknown", now=now,
             error_code="timeout", finish=True,
         )  # fmt: skip
         return moved or await fetch_run(conn, run.id) or run
@@ -152,15 +173,6 @@ async def _active_runs_for_threads(
     return {r["thread_id"]: r["run_id"] for r in await cur.fetchall()}
 
 
-async def _fires_in_last_hour(conn: AsyncConnection[Any], now: datetime) -> tuple[int, datetime | None]:
-    cur = await conn.execute(
-        "select count(*) as n, min(fired_at) as oldest from runs where fired_at > %s", (now - timedelta(hours=1),)
-    )
-    row = await cur.fetchone()
-    assert row is not None
-    return int(row["n"]), row["oldest"]
-
-
 async def start_runs(
     conn: AsyncConnection[Any],
     runner: SkillRunner,
@@ -175,13 +187,14 @@ async def start_runs(
     now: datetime,
     label_names: Sequence[str] | None = None,
 ) -> list[Run]:
-    """One run per chunk of 50 threads. Commits each run as ``firing`` before its fire request.
+    """One run per chunk of 50 threads, each queued, then fired while there is room (``dispatch.drain``).
+    The rest stay ``queued``: no request is refused for being large.
 
     A thread that already has an active run for this action returns that run (the database rule
     ``run_threads_one_active`` decides, not a check-then-insert). A run waiting in ``needs_input`` is
     superseded by the new one. ``label_names`` are the labels a classify run may choose (see
-    ``classify_label_names``); they are written into the rules text. Raises ``ApiError`` 429 ``fire_limit`` over the hourly cap and 502
-    ``runner_unavailable`` when the runner refuses; a timeout leaves the run ``unknown`` and returns it.
+    ``classify_label_names``); they are written into the rules text. Raises ``ApiError`` 502
+    ``runner_unavailable`` when the runner refuses one of these runs; a timeout leaves the run ``unknown``.
     """
     ids = list(dict.fromkeys(thread_ids))
     if kind == "skill" and action is None:
@@ -224,56 +237,49 @@ async def start_runs(
     if not chunks:
         return runs
 
-    if config.runner_mode == "routine":
-        await _check_fire_cap(conn, len(chunks), config=config, now=now)
-
+    own: list[str] = []
     for chunk in chunks:
-        for run in await _start_chunk(
-            conn, runner, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, rules=rules,
-            config=config, now=now, label_names=label_names,
-        ):  # fmt: skip
+        new_id, others = await _queue_chunk(
+            conn, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, now=now
+        )
+        for run in others:
             add(run)
+        if new_id is not None:
+            own.append(new_id)
+    context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
+    await drain(conn, runner, config=config, now=now, context=context)
+    for run_id in own:
+        queued = await fetch_run(conn, run_id)
+        assert queued is not None
+        add(queued)
+    await conn.commit()
     return runs
 
 
-async def _check_fire_cap(conn: AsyncConnection[Any], needed: int, *, config: Config, now: datetime) -> None:
-    await conn.execute("select pg_advisory_xact_lock(%s)", (_FIRE_CAP_LOCK,))
-    count, oldest = await _fires_in_last_hour(conn, now)
-    await conn.rollback()  # releases the lock; the inserts below take it again only through unique indexes
-    if count + needed > await get_fire_cap(conn, config):
-        wait = 60 if oldest is None else max(1, int((oldest + timedelta(hours=1) - now).total_seconds()) + 1)
-        raise ApiError(429, "fire_limit", "Too many Claude runs this hour", headers={"Retry-After": str(wait)})
-
-
-async def _start_chunk(
+async def _queue_chunk(
     conn: AsyncConnection[Any],
-    runner: SkillRunner,
     *,
     kind: RunKind,
     action: ActionDef | None,
     chunk: list[str],
     inputs: Sequence[JobThread],
     args: JobArgs | None,
-    rules: ClassificationRules | None,
-    config: Config,
     now: datetime,
-    label_names: Sequence[str] | None = None,
-) -> list[Run]:
-    """Insert one run as ``firing`` (and its thread rows), commit, fire once, record the outcome."""
-    fired_at = now if runner.name == "routine" else None
+) -> tuple[str | None, list[Run]]:
+    """Insert one ``queued`` run (and its thread rows) and commit. Returns its ID, and the runs that already
+    held some of the threads."""
     pending = list(chunk)
     subjects_by_id = {t.id: t.subject for t in inputs}
     others: list[Run] = []
-    run_id = nonce = ""
     for _attempt in range(_MAX_ATTEMPTS):
-        run_id, nonce = new_run_id(), make_nonce()
+        run_id = new_run_id()
         try:
             await conn.execute(
-                "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash, fired_at,"
-                " created_at, updated_at) values (%s, %s, %s, 'firing', %s, %s, %s, %s, %s, %s, %s)",
+                "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
+                " created_at, updated_at) values (%s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s)",
                 (run_id, None if action is None else action.id, kind, pending,
                  [subjects_by_id.get(t, "") for t in pending], Jsonb(args_to_dict(args)),
-                 hash_nonce(nonce), fired_at, now, now),
+                 hash_nonce(make_nonce()), now, now),
             )  # fmt: skip
             if action is not None:
                 for thread_id in sorted(pending):  # sorted: overlapping bulk requests lock in one order
@@ -282,7 +288,7 @@ async def _start_chunk(
                         (run_id, thread_id, action.id),
                     )
             await conn.commit()
-            break
+            return run_id, others
         except UniqueViolation:
             # Another request got an active run on one of these threads first: return that run instead.
             await conn.rollback()
@@ -295,145 +301,21 @@ async def _start_chunk(
                     others.append(other)
             pending = [t for t in pending if t not in taken]
             if not pending:
-                return others
-    else:
-        return others
-
-    by_id = {t.id: t for t in inputs}
-    threads = [by_id.get(t) or JobThread(id=t, subject="", last_message_from_owner=False) for t in pending]
-    handler = action.handler if action is not None else None
-    on_multiple = (
-        "stop_and_ask"
-        if handler == "apply_to_jobs" and args is not None and not args.jobs and args.threshold is None
-        else None
-    )
-    spec = build_job_spec(
-        run_id=run_id, nonce=nonce, kind=kind, action=action, args=args, threads=threads,
-        rules=None if rules is None else JobRules(version=rules.version, text=render_rules_text(rules, label_names)),
-        delivery=config.runner_delivery, public_base_url=config.public_base_url, on_multiple=on_multiple,
-    )  # fmt: skip
-    await _fire(conn, runner, spec, now)
-    run = await fetch_run(conn, run_id)
-    await conn.commit()
-    assert run is not None
-    return [*others, run]
-
-
-async def _fire(conn: AsyncConnection[Any], runner: SkillRunner, spec: JobSpec, now: datetime) -> None:
-    """Send the fire request once and record what happened. Never retries."""
-    try:
-        started = await runner.start(spec)
-    except RunnerRateLimited as exc:
-        await _fail_fire(conn, spec.run_id, now, exc.code)
-        wait = exc.retry_after or 60
-        raise ApiError(
-            429, "fire_limit", "Too many Claude runs this hour", headers={"Retry-After": str(wait)}
-        ) from None
-    except RunnerTimeout as exc:
-        # A session may have started. The run is `unknown`; it is not retried and not failed.
-        await transition(
-            conn, spec.run_id, from_statuses=("firing",), to_status="unknown", now=now, error_code=exc.code, finish=True
-        )
-        await conn.commit()
-        return
-    except RunnerError as exc:
-        await _fail_fire(conn, spec.run_id, now, exc.code)
-        raise ApiError(502, "runner_unavailable", "Claude is not connected or refused the request") from None
-    except BaseException:
-        # Unexpected: whether a session started is unknown. Leave a trace that times out to `unknown`.
-        await conn.rollback()
-        await transition(
-            conn,
-            spec.run_id,
-            from_statuses=("firing",),
-            to_status="unknown",
-            now=now,
-            error_code="start_interrupted",
-            finish=True,
-        )
-        await conn.commit()
-        raise
-    # If the session already reported (status moved on), this does nothing but fill in the link.
-    moved = await transition(
-        conn, spec.run_id, from_statuses=("firing",), to_status=started.status, now=now, session_url=started.session_url
-    )
-    if moved is None and started.session_url is not None:
-        await conn.execute("update runs set session_url = %s where id = %s", (started.session_url, spec.run_id))
-    await conn.commit()
-
-
-async def _fail_fire(conn: AsyncConnection[Any], run_id: str, now: datetime, code: str) -> None:
-    """Nothing was started: the run fails, frees its claim and does not count toward the hourly cap."""
-    await transition(conn, run_id, from_statuses=("firing",), to_status="failed", now=now, error_code=code, finish=True)
-    await conn.execute("update runs set fired_at = null where id = %s", (run_id,))
-    await conn.commit()
+                break
+    return None, others
 
 
 # ---------------------------------------------------------------- local runner queue
 
 
 async def next_queued_job(conn: AsyncConnection[Any], *, config: Config, now: datetime) -> JobSpec | None:
-    """The oldest ``queued`` run as a job spec, marked ``running`` (local runner only).
-
-    Job specs are never stored, so this one is rebuilt: it gets a fresh nonce (its hash replaces the
-    stored one), thread text is omitted (the local session reads each thread by ID through its Gmail
-    connector) and subjects come from the header cache. ``on_multiple`` is ``stop_and_ask`` for
-    apply-to-jobs without chosen jobs or a threshold."""
+    """The oldest ``queued`` run as a job spec, marked ``running`` (local runner only), while fewer than the
+    "runs at once" limit are in flight. It gets a fresh nonce (see ``dispatch.rebuild_spec``)."""
     if config.runner_mode != "local":
         return None
-    nonce = make_nonce()
-    cur = await conn.execute(
-        "update runs set status = 'running', nonce_hash = %s, updated_at = %s where id = ("
-        " select id from runs where status = 'queued' order by created_at, id limit 1 for update skip locked"
-        ") returning id",
-        (hash_nonce(nonce), now),
-    )
-    claimed = await cur.fetchone()
+    claimed = await claim_next(conn, config=config, now=now, to_status="running", fired=False)
     if claimed is None:
         return None
-    run = await fetch_run(conn, claimed["id"])
+    run = await fetch_run(conn, claimed[0])
     assert run is not None
-    cur = await conn.execute(
-        "select id, subject, last_from_owner from threads_cache where id = any(%s)", (list(run.thread_ids),)
-    )
-    cached = {r["id"]: r for r in await cur.fetchall()}
-    threads = [
-        JobThread(
-            id=t,
-            subject=cached[t]["subject"] if t in cached else "",
-            last_message_from_owner=bool(cached[t]["last_from_owner"]) if t in cached else False,
-        )
-        for t in run.thread_ids
-    ]
-    cur = await conn.execute("select handler from actions where id = %s", (run.action_id,))
-    arow = await cur.fetchone()
-    handler = None if arow is None else arow["handler"]
-    rules: JobRules | None = None
-    if expected_result_kind(run.kind, handler, run.skill) == "classify":
-        stored = await get_classification_rules(conn)
-        rules = JobRules(version=stored.version, text=render_rules_text(stored, await cached_classify_labels(conn)))
-    raw: dict[str, Any] = dict(run.args)
-    job_args = (
-        JobArgs(
-            mode="step" if raw.get("mode") == "step" else "full",
-            step=str(raw["step"]) if raw.get("step") is not None else None,
-            jobs=tuple(str(j) for j in raw["jobs"]) if isinstance(raw.get("jobs"), list) else None,
-            threshold=int(raw["threshold"]) if isinstance(raw.get("threshold"), int) else None,
-        )
-        if raw
-        else None
-    )
-    on_multiple = (
-        "stop_and_ask"
-        if handler == "apply_to_jobs" and job_args is not None and not job_args.jobs and job_args.threshold is None
-        else None
-    )
-    cur = await conn.execute("select extra_prompt from actions where id = %s", (run.action_id,))
-    erow = await cur.fetchone()
-    spec = build_job_spec(
-        run_id=run.id, nonce=nonce, kind=run.kind, action=None, args=job_args, threads=threads, rules=rules,
-        delivery=config.runner_delivery, public_base_url=config.public_base_url, on_multiple=on_multiple,
-    )  # fmt: skip
-    from dataclasses import replace
-
-    return replace(spec, skill=run.skill, extra_prompt="" if erow is None else erow["extra_prompt"])
+    return await rebuild_spec(conn, run, nonce=claimed[1], config=config)

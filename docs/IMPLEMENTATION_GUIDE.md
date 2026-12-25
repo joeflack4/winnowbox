@@ -311,7 +311,8 @@ block that holds one JSON job spec made by the app.
 
 ### 4.5 Limits the app enforces
 
-- At most 600 fires per hour by default. The owner sets it in Settings (**Claude runs per hour**, 1 to 10000, saved as the `runner_max_fires_per_hour` setting and read at every check); until one is saved, `RUNNER_MAX_FIRES_PER_HOUR` is the fallback. Over the limit, the API answers 429 with the time to retry. Each user brings their own Claude account and skills, so the cap stays per owner.
+- At most 600 fires per hour by default. The owner sets it in Settings (**Claude runs per hour**, 1 to 10000, saved as the `runner_max_fires_per_hour` setting and read at every check); until one is saved, `RUNNER_MAX_FIRES_PER_HOUR` is the fallback. Over the limit, runs stay `queued` until the hour has room. Each user brings their own Claude account and skills, so the cap stays per owner.
+- At most 5 runs in flight (`firing`, `running`, `needs_input`, `applying`) at once by default, per account (**Claude runs at once** in Settings, 1 to 100; fallback `RUNNER_MAX_CONCURRENT_RUNS`). Runs start as `queued` and `app/runner/dispatch.py` fires the oldest while there is room, under a per-account advisory lock. There is no background worker: the queue moves on a new request, a result callback, a cancel and the app's run polling. With the app closed, callbacks keep it moving; if no callback arrives (a silent session, connector delivery) or the hourly cap is what holds it, it waits until the app is next opened. A run that waited is sent without thread text (the session reads each thread by ID). If the provider answers 429, the run goes back to the queue until its `Retry-After`. `queued` runs never time out; the time-out counts from when a run is fired.
 - One active run per thread and action. A second click returns the existing run.
 - The fire request is sent once. If it times out with no answer, the run becomes `unknown` and is not retried automatically, because a retry could start a second session.
 
@@ -502,7 +503,7 @@ First deploy: `GMAIL_MODE=demo`, `RUNNER_MODE=demo`. After the Gmail step: `real
 - What is locked about a built-in action (its handler and where it shows) lives in code, so a code change never needs to overwrite a row.
 - A new seed in a later release is added by its new `seed_key`, at the end of the order.
 
-Seeded settings: non-group label prefixes `["priority:"]`; non-group label names (the six in R25); label order `[]`; AI label prefix `?`; buttons on each row (`row_buttons`) `5`. Claude runs per hour (`runner_max_fires_per_hour`) is not seeded: unset means the `RUNNER_MAX_FIRES_PER_HOUR` fallback, default 600.
+Seeded settings: non-group label prefixes `["priority:"]`; non-group label names (the six in R25); label order `[]`; AI label prefix `?`; buttons on each row (`row_buttons`) `5`. Claude runs per hour (`runner_max_fires_per_hour`) is not seeded: unset means the `RUNNER_MAX_FIRES_PER_HOUR` fallback, default 600. Claude runs at once (`runner_max_concurrent_runs`) is the same, with `RUNNER_MAX_CONCURRENT_RUNS`, default 5.
 
 Seeded actions are listed in §10.2.
 
@@ -1037,8 +1038,8 @@ type JobArgs = { mode: "full" | "step"; step?: string; jobs?: string[]; threshol
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /api/settings` | | `{label_order: string[], non_group_prefixes: string[], non_group_names: string[], ai_prefix: string, row_buttons: number, runner_max_fires_per_hour: number}` |
-| `PATCH /api/settings` | any of those except `ai_prefix`; `row_buttons` is a whole number from 1 to 10 and `runner_max_fires_per_hour` one from 1 to 10000 (422 otherwise) | the same |
+| `GET /api/settings` | | `{label_order: string[], non_group_prefixes: string[], non_group_names: string[], ai_prefix: string, row_buttons: number, runner_max_fires_per_hour: number, runner_max_concurrent_runs: number}` |
+| `PATCH /api/settings` | any of those except `ai_prefix`; `row_buttons` is a whole number from 1 to 10 `runner_max_fires_per_hour` one from 1 to 10000 and `runner_max_concurrent_runs` one from 1 to 100 (422 otherwise) | the same |
 | `GET /api/classification` | | `{version, skill_synced_version, general, categories, archive_done, allow_new_labels, preview}` |
 | `PUT /api/classification` | the editable fields | the same, with `version` raised |
 | `POST /api/classification/send-to-claude` | | 202 `Run` |

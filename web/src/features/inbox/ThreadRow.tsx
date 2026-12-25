@@ -148,11 +148,11 @@ export function ThreadRow({
             <button
               type="button"
               onClick={() => onOpenRun(run.id)}
-              aria-label="Working: show run details"
+              aria-label={run.status === "queued" ? "Queued: show run details" : "Working: show run details"}
               className="mt-1.5 inline-flex shrink-0 items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[0.6875rem] font-medium text-accent hover:bg-accent/25 max-sm:min-h-8"
             >
-              <Spinner className="size-3 text-current" />
-              {run.status === "needs_input" ? "Needs input" : "Working"}
+              {run.status === "queued" ? null : <Spinner className="size-3 text-current" />}
+              {run.status === "needs_input" ? "Needs input" : run.status === "queued" ? "Queued" : "Working"}
             </button>
           ) : null}
         </div>

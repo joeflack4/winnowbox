@@ -201,12 +201,13 @@ describe("action order", () => {
     renderWithApp(<SettingsPage />);
     const field = await screen.findByLabelText("Runs per hour");
     expect(field).toHaveValue("600");
+    const card = within(screen.getByRole("region", { name: "Claude runs per hour" }));
     await user.clear(field);
     await user.type(field, "0");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
     await user.clear(field);
     await user.type(field, "900");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(card.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mocks.settings.runner_max_fires_per_hour).toBe(900));
   });
 
