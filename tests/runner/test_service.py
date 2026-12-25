@@ -436,6 +436,7 @@ async def test_next_queued_job_hands_out_one_job_and_marks_it_running(
         " values (%s, 'Cached subject', 'a@example.com', %s, 'm1', true, '{}', '1')",
         (T1, NOW),
     )
+    await conn.execute("insert into settings (key, value) values ('keep_mail_on_server', 'true')")
     await conn.commit()
     [run] = await start(conn, StubRunner(status="queued"), config)
     first_hash = run.nonce_hash

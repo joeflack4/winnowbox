@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, newIdempotencyKey, request } from "@/api/client";
+import { ApiError, newIdempotencyKey, request, type ApiResult } from "@/api/client";
 import { inboxQuery } from "@/api/hooks";
 import { nextSeq, storeFetchedInbox } from "@/api/inbox-cache";
 import { queryKeys } from "@/api/keys";
@@ -50,18 +50,30 @@ export function SyncProvider({ children, enabled = true }: { children: ReactNode
       setSyncing(true);
       const epoch = mailEpoch();
       try {
+        let from: { checkpoint?: string } = {};
         for (let round = 0; round < MAX_SYNC_ROUNDS; round++) {
           const seq = nextSeq();
-          const result = await request<Inbox | SyncProgress>("POST", "/api/sync", {
-            body: { full: options?.full ?? false },
-            idempotencyKey: newIdempotencyKey(),
-          });
+          let result: ApiResult<Inbox | SyncProgress>;
+          try {
+            result = await request<Inbox | SyncProgress>("POST", "/api/sync", {
+              body: { full: options?.full ?? false, ...from },
+              idempotencyKey: newIdempotencyKey(),
+            });
+          } catch (error) {
+            if (!(error instanceof ApiError && error.code === "mail_not_loaded") || from.checkpoint !== undefined) throw error;
+            // The server has just started and keeps no copy: it goes on from where this browser was.
+            from = { checkpoint: client.getQueryData<string>(queryKeys.checkpoint) ?? "" };
+            continue;
+          }
+          from = {};
           if (result.status === 202) {
             setProgress((result.data as SyncProgress).progress);
             continue;
           }
           if (epoch !== mailEpoch()) break; // signed out meanwhile: this may be somebody else's inbox now
-          storeFetchedInbox(client, result.data as Inbox, seq);
+          const { checkpoint, ...inbox } = result.data as Inbox;
+          storeFetchedInbox(client, inbox, seq);
+          if (checkpoint) client.setQueryData<string>(queryKeys.checkpoint, checkpoint);
           synced();
           reloadOutdated(client);
           void saveAhead(client);

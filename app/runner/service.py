@@ -110,7 +110,7 @@ async def advance_queue(
         cur = await conn.execute(RUN_SELECT + " where r.status in ('applying', 'firing', 'running')")
         for row in await cur.fetchall():
             await _refresh(conn, run_from_row(row), config=config, now=now, gmail=gmail)
-        await drain(conn, runner, config=config, now=now)
+        await drain(conn, runner, config=config, now=now, gmail=gmail)
         await conn.commit()
     except Exception as exc:
         logger.warning("the run queue did not advance: %s", type(exc).__name__)
@@ -308,7 +308,9 @@ async def _queue_chunk(
 # ---------------------------------------------------------------- local runner queue
 
 
-async def next_queued_job(conn: AsyncConnection[Any], *, config: Config, now: datetime) -> JobSpec | None:
+async def next_queued_job(
+    conn: AsyncConnection[Any], *, config: Config, now: datetime, gmail: GmailClient | None = None
+) -> JobSpec | None:
     """The oldest ``queued`` run as a job spec, marked ``running`` (local runner only), while fewer than the
     "runs at once" limit are in flight. It gets a fresh nonce (see ``dispatch.rebuild_spec``)."""
     if config.runner_mode != "local":
@@ -318,4 +320,4 @@ async def next_queued_job(conn: AsyncConnection[Any], *, config: Config, now: da
         return None
     run = await fetch_run(conn, claimed[0])
     assert run is not None
-    return await rebuild_spec(conn, run, nonce=claimed[1], config=config)
+    return await rebuild_spec(conn, run, nonce=claimed[1], config=config, gmail=gmail)

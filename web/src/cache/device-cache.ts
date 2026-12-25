@@ -26,6 +26,7 @@ const AHEAD_PAUSE_MS = 400;
 /** The lists that are saved, by the first part of their query key. */
 const SAVED_PAGES: ReadonlySet<string> = new Set([
   queryKeys.inbox[0],
+  queryKeys.checkpoint[0],
   queryKeys.labels[0],
   queryKeys.actions[0],
   queryKeys.settings[0],

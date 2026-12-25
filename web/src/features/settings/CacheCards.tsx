@@ -1,12 +1,13 @@
 import { useId, useState, useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSession } from "@/api/hooks";
+import { useSession, useSettings } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
 import { Button } from "@/components/ui/button";
 import { usage, type Usage } from "@/cache/db";
 import { eraseSavedMail } from "@/cache/device-cache";
 import { CACHE_CHOICES, knowsDataSaver, updateCacheSettings, useCacheSettings, type Keep } from "@/cache/settings";
 import { formatBytes } from "@/features/thread/MessageCard";
+import { useUpdateSettings } from "./hooks";
 import { Card } from "./parts";
 import { Switch } from "./Switch";
 
@@ -49,7 +50,13 @@ function Choice({ label, hint, value, options, text, onChange }: {
   );
 }
 
-function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
+function Toggle({ label, hint, checked, disabled, onChange }: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
   const id = useId();
   return (
     <div className="flex items-center justify-between gap-4">
@@ -57,7 +64,7 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
         <p id={id} className="text-sm text-text">{label}</p>
         {hint ? <p id={`${id}-hint`} className="text-xs text-muted">{hint}</p> : null}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} labelledBy={id} describedBy={hint ? `${id}-hint` : undefined} />
+      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} labelledBy={id} describedBy={hint ? `${id}-hint` : undefined} />
     </div>
   );
 }
@@ -133,10 +140,28 @@ function SavedNow() {
   );
 }
 
-/** What this browser keeps, and when it syncs. Device choices: they are never sent to the server. */
+/** The one choice here that is the account's and not the device's. */
+function ServerCopy({ keeps }: { keeps: boolean | undefined }) {
+  const update = useUpdateSettings();
+  return (
+    <div className="border-t border-border pt-4">
+      <Toggle
+        label="Also keep subjects and labels in Winnowbox's database"
+        hint="For all your devices: one that has nothing saved then opens faster. Never the text. Off, the server forgets your inbox soon after you stop using it."
+        checked={keeps ?? false}
+        disabled={keeps === undefined || update.isPending}
+        onChange={(on) => void update.mutateAsync({ keep_mail_on_server: on }).catch(() => undefined)}
+      />
+    </div>
+  );
+}
+
+/** What this browser keeps, and when it syncs. Device choices, never sent to the server, except `ServerCopy`. */
 export function CacheCards() {
   const settings = useCacheSettings();
   const auto = settings.sync === "auto";
+  const account = useSettings();
+  const owner = useSession().data?.user.is_owner ?? false;
   return (
     <>
       <Card
@@ -174,6 +199,7 @@ export function CacheCards() {
               />
             </Indented>
           ) : null}
+          {owner ? <ServerCopy keeps={account.data?.keep_mail_on_server} /> : null}
           <SavedNow />
         </div>
       </Card>

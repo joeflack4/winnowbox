@@ -56,9 +56,9 @@ async def post_run_result(id: str, body: s.AgentResultRequest, request: Request,
     responses={204: {"description": "No queued job."}},
     dependencies=[Depends(require_agent)],
 )
-async def get_next_job(conn: Conn, config: Cfg) -> Response:
+async def get_next_job(request: Request, conn: Conn, config: Cfg) -> Response:
     """The next queued job for the local runner, or 204."""
-    job = await next_queued_job(conn, config=config, now=clock.now())
+    job = await next_queued_job(conn, config=config, now=clock.now(), gmail=gmail_of(request))
     if job is None:
         return Response(status_code=204)
     return JSONResponse(job.to_dict())

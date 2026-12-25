@@ -116,7 +116,7 @@ async def test_classify_all_refuses_a_partial_sync_and_disabled_runner_archives_
     assert error_code(r) == (502, "runner_unavailable")
     assert INBOX in {x for m in wb.gmail._threads[T["done"]] for x in m.label_ids}  # type: ignore[union-attr]
     real = await make_wb(gmail_mode="real", real_fake_gmail=True)
-    assert error_code(await real.post("/api/classify-all"))[1] == "validation_error"  # never synced
+    assert error_code(await real.post("/api/classify-all"))[1] == "mail_not_loaded"  # never synced
 
 
 # ---------------------------------------------------------------- the server re-checks the request

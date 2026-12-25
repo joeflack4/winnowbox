@@ -35,6 +35,7 @@ from app.domain.models import (
     GroupingSettings,
     Visibility,
 )
+from app.gmail.base import GmailClient
 
 __all__ = [
     "create_action",
@@ -429,12 +430,14 @@ async def list_pipeline_steps(conn: AsyncConnection[Any]) -> list[PipelineStep]:
     return [PipelineStep(**row) for row in await cur.fetchall()]
 
 
-async def cached_classify_labels(conn: AsyncConnection[Any]) -> list[str]:
-    """The labels Claude may choose, from ``labels_cache`` (real mode). Reads only; does not commit."""
+async def cached_classify_labels(conn: AsyncConnection[Any], gmail: GmailClient | None = None) -> list[str]:
+    """The labels Claude may choose, as last synced (real mode). With nothing synced in this process yet, Gmail is
+    asked, when ``gmail`` is given. Does not commit."""
     from app.domain.classify import classify_label_names
-    from app.gmail.base import GmailLabel
+    from app.gmail.headerstore import store_for
 
     settings = await get_grouping_settings(conn)
-    cur = await conn.execute("select id, name, type from labels_cache")
-    labels = [GmailLabel(r["id"], r["name"], "user" if r["type"] == "user" else "system") for r in await cur.fetchall()]
+    labels = await (await store_for(conn)).labels()
+    if not labels and gmail is not None:
+        labels = await gmail.list_labels()
     return classify_label_names(labels, settings)

@@ -18,6 +18,7 @@ from app.api.common import (
     Conn,
     Gm,
     IdemKey,
+    LoadedGm,
     answer,
     gmail_guard,
     idempotent,
@@ -41,6 +42,7 @@ from app.domain.models import GmailLabel, GroupingSettings, header_from_thread
 from app.domain.organize import organize_info
 from app.domain.text import message_text
 from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, LabelExists
+from app.gmail.headerstore import store_for
 from app.gmail.sync import mailbox_address
 
 logger = logging.getLogger("winnowbox.threads")
@@ -126,7 +128,7 @@ def _label_error(by_id: dict[str, GmailLabel], ids: list[str], settings: Groupin
 
 @router.post("/threads/labels", operation_id="changeThreadLabels", tags=["threads"], response_model=s.ThreadChanges)
 async def change_labels(
-    request: Request, body: s.ChangeLabelsRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
+    request: Request, body: s.ChangeLabelsRequest, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None
 ) -> Response:
     """Add and remove labels on threads. AI labels cannot be added by hand; removing one is allowed."""
 
@@ -152,7 +154,7 @@ async def change_labels(
 
 @router.post("/threads/move", operation_id="moveThreads", tags=["threads"], response_model=s.ThreadChanges)
 async def move_threads(
-    request: Request, body: s.MoveRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
+    request: Request, body: s.MoveRequest, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None
 ) -> Response:
     """Replace each thread's groupable labels with one label (or with none: ``label_id`` null is Uncategorized)."""
 
@@ -190,7 +192,7 @@ async def move_threads(
 
 @router.post("/threads/confirm", operation_id="confirmClassification", tags=["threads"], response_model=s.ThreadChanges)
 async def confirm(
-    request: Request, body: s.ConfirmRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
+    request: Request, body: s.ConfirmRequest, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None
 ) -> Response:
     """Confirm AI labels: add the base label and remove only that AI label, in one Gmail call per thread."""
 
@@ -262,7 +264,7 @@ async def confirm(
 
 @router.post("/threads/archive", operation_id="archiveThreads", tags=["threads"], response_model=s.ThreadChanges)
 async def archive(
-    request: Request, body: s.ThreadIdsRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
+    request: Request, body: s.ThreadIdsRequest, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None
 ) -> Response:
     """Take threads out of the inbox (Gmail's archive)."""
 
@@ -279,7 +281,7 @@ async def archive(
 
 @router.post("/threads/trash", operation_id="trashThreads", tags=["threads"], response_model=s.ThreadChanges)
 async def trash(
-    request: Request, body: s.ThreadIdsRequest, conn: Conn, config: Cfg, gmail: Gm, key: IdemKey = None
+    request: Request, body: s.ThreadIdsRequest, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None
 ) -> Response:
     """Move threads to Gmail's Trash. Never deletes permanently."""
 
@@ -307,7 +309,7 @@ async def trash(
                 changes.removed.append(thread_id)
                 changes.skip(thread_id, "ok")
         if trashed and config.gmail_mode == "real":
-            await conn.execute("delete from threads_cache where id = any(%s::text[])", (trashed,))
+            await (await store_for(conn)).drop(trashed)
             await conn.commit()
         return await _finish(request, conn, config, changes, order=order)
 

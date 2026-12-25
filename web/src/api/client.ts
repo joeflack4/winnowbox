@@ -37,6 +37,7 @@ export interface ApiResult<T> {
 
 let csrfToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
+let mailLoader: (() => Promise<void>) | null = null;
 let sessionWaiter: (() => Promise<boolean>) | null = null;
 let retryDelaysMs: number[] = [250, 750];
 
@@ -61,6 +62,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
  */
 export function setSessionWaiter(waiter: (() => Promise<boolean>) | null): void {
   sessionWaiter = waiter;
+}
+
+/**
+ * How to load the mail into a server that has just started and keeps no copy of it (`mail_not_loaded`): it refuses
+ * a change before doing anything, so the change is sent again after this, once.
+ */
+export function setMailLoader(loader: (() => Promise<void>) | null): void {
+  mailLoader = loader;
 }
 
 /** Tests shorten the pause between network retries. */
@@ -98,6 +107,19 @@ async function parseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, code, message, Number.isFinite(retry) && retry > 0 ? retry : null);
 }
 
+async function fetchWithRetries(path: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(path, init);
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+      const delay = retryDelaysMs[attempt];
+      if (delay === undefined) throw new ApiError(0, "network", "Can't reach the server. Check your connection.");
+      await sleep(delay);
+    }
+  }
+}
+
 /**
  * Make one API call. State-changing calls carry the CSRF token and an Idempotency-Key. A network
  * error is retried with the SAME key (the server answers a repeat with the first answer); an HTTP
@@ -122,21 +144,15 @@ export async function request<T>(method: Method, path: string, options: RequestO
     signal: options.signal,
   };
 
-  let response: Response | null = null;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      response = await fetch(path, init);
-      break;
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      const delay = retryDelaysMs[attempt];
-      if (delay === undefined) throw new ApiError(0, "network", "Can't reach the server. Check your connection.");
-      await sleep(delay);
-    }
+  let response = await fetchWithRetries(path, init);
+  let error = response.ok ? null : await parseError(response);
+  if (error?.code === "mail_not_loaded" && mailLoader && method !== "GET" && path !== "/api/sync") {
+    await mailLoader();
+    response = await fetchWithRetries(path, init);
+    error = response.ok ? null : await parseError(response);
   }
 
-  if (!response.ok) {
-    const error = await parseError(response);
+  if (error) {
     const signedOut = response.status === 401 && error.code !== "invalid_credentials" && !NO_401_HANDLER.has(path);
     if (signedOut || error.code === "password_change_required" || error.code === "csrf_failed") unauthorizedHandler?.();
     throw error;

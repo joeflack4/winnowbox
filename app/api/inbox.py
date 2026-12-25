@@ -16,6 +16,7 @@ from app.api.common import (
     answer,
     gmail_guard,
     idempotent_stored,
+    mail_not_loaded,
     mark_connected,
     session_router,
     stored,
@@ -24,6 +25,7 @@ from app.api.inboxdata import build_inbox
 from app.core import clock
 from app.core.idempotency import KEY_RETENTION, StoredResponse
 from app.gmail.base import GmailClient
+from app.gmail.headerstore import MemoryStore, store_for
 from app.gmail.sync import sync_inbox
 
 router = session_router()
@@ -61,11 +63,12 @@ async def sync(
     """
 
     async def handler() -> StoredResponse:
-        return await _sync(request, conn, config, gmail, full=bool(body and body.full))
+        return await _sync(request, conn, config, gmail, body or s.SyncRequest())
 
     result = await idempotent_stored(request, conn, key, handler)
     if result.status_code == 200 and result.body == SYNCED:
-        return answer(await build_inbox(request, conn, config))
+        inbox = await build_inbox(request, conn, config)
+        return answer(inbox.model_copy(update={"checkpoint": await _checkpoint(conn, config)}))
     return JSONResponse(result.body, status_code=result.status_code)
 
 
@@ -78,11 +81,32 @@ async def _purge_old_keys(conn: Any) -> None:
     await conn.commit()
 
 
-async def _sync(request: Request, conn: Any, config: Any, gmail: GmailClient, *, full: bool) -> StoredResponse:
+def _signing(conn: Any, config: Any) -> tuple[str, Any]:
+    return config.core.session_key or "", getattr(conn, "user_id", None)
+
+
+async def _checkpoint(conn: Any, config: Any) -> str | None:
+    """For the browser to keep, when the server's own copy is only in memory."""
+    if config.gmail_mode == "demo":
+        return None
+    store = await store_for(conn)
+    await conn.commit()
+    return store.checkpoint(*_signing(conn, config)) if isinstance(store, MemoryStore) else None
+
+
+async def _sync(request: Request, conn: Any, config: Any, gmail: GmailClient, body: s.SyncRequest) -> StoredResponse:
     await _purge_old_keys(conn)
+    if config.gmail_mode == "real":
+        store = await store_for(conn)
+        await conn.commit()
+        if isinstance(store, MemoryStore) and store.empty:
+            if body.checkpoint is not None:
+                store.restore(body.checkpoint, *_signing(conn, config))  # unusable: the sync reads everything
+            elif not body.full:
+                raise mail_not_loaded()
     with gmail_guard(request):
         outcome = await sync_inbox(
-            conn, gmail, full=full, mode=config.gmail_mode, now=clock.now(), limit=config.inbox_max_threads
+            conn, gmail, full=body.full, mode=config.gmail_mode, now=clock.now(), limit=config.inbox_max_threads
         )
     mark_connected(request)
     if not outcome.complete:
