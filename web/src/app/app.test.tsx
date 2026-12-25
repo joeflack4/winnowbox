@@ -105,7 +105,7 @@ describe("signed out", () => {
     server.use(
       http.get("/api/session", ({ request }) =>
         signedIn
-          ? HttpResponse.json({ csrf_token: "c", mode: mockDb.mode, app_version: "t", user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample" } })
+          ? HttpResponse.json({ csrf_token: "c", mode: mockDb.mode, app_version: "t", user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample", has_password: true } })
           : (void request, unauthorized()),
       ),
       http.post("/api/login", async ({ request }) => {

@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.joeflack4.winnowbox",
+  "appName": "Winnowbox",
+  "webDir": "www",
+  "loggingBehavior": "none",
+  "plugins": {
+    "SystemBars": { "style": "DARK" }
+  }
+}

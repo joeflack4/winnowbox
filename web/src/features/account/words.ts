@@ -11,6 +11,7 @@ export const FEATURE_CHOICES: readonly { key: Feature; name: string; about: stri
 ];
 
 export const PRIVACY_URL = "https://github.com/joeflack4/winnowbox/blob/main/docs/PRIVACY.md";
+export const TERMS_URL = "https://github.com/joeflack4/winnowbox/blob/main/docs/TERMS.md";
 
 /** Where the Plans page lives in `app/router.tsx`; null hides the links to it. */
 export const PLANS_PATH: string | null = "/plans";

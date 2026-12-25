@@ -49,6 +49,8 @@ ErrorCode = Literal[
     "account_disabled",
     "bot_check_failed",
     "email_taken",
+    "account_protected",
+    "plan_active",
     "payments_closed",
     "payments_unavailable",
     "csrf_failed",
@@ -170,6 +172,20 @@ class AccountUser(Model):
     features: list[Feature]
     must_change_password: bool
     mailbox: Mailbox
+    has_password: bool
+
+
+class AccountDelete(StrictModel):
+    """``password`` for an account that has one, else ``confirm_email``."""
+
+    password: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None
+    confirm_email: Annotated[str, StringConstraints(min_length=1, max_length=254)] | None = None
+
+
+class AccountExport(Model):
+    exported_at: datetime
+    has_password: bool
+    tables: dict[str, list[dict[str, Any]]]
 
 
 class PublicConfig(Model):

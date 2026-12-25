@@ -1,0 +1,65 @@
+name: Desktop app
+
+# Builds the desktop app (apps/desktop). Only by hand or on a desktop-v* tag: it is not part of CI, never deploys,
+# and nothing waits for it. A run leaves the installer as an artifact; a tag also puts it on a GitHub release.
+# A Windows job goes beside `mac`, uploading its own artifact, and is added to `release`'s `needs`.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+      - run: npm ci --no-fund --no-audit
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # Universal (Apple silicon and Intel), ad-hoc signed only: Apple signing and notarization are issue #81.
+      - run: npm run build -- --target universal-apple-darwin --bundles dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winnowbox-mac-dmg
+          path: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: [mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Attach the installers to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --latest=false \
+            --title "Winnowbox desktop ${TAG#desktop-v}" \
+            --notes "Unsigned build. How to open it: apps/desktop/README.md."
+          gh release upload "$TAG" installers/* --clobber

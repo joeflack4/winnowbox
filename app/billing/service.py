@@ -129,12 +129,8 @@ class Billing:
                 )
             customer = {"customer_id": made["id"], "open_checkout_id": None}
         customer_id = customer["customer_id"]
-        if customer["open_checkout_id"]:  # close the earlier page first; if it was paid just now, the list shows it
-            try:
-                await api.post(f"checkout/sessions/{customer['open_checkout_id']}/expire", {})
-            except StripeError as exc:
-                if exc.status != 400:  # 400: already expired or paid
-                    raise
+        # Close the earlier page first; if it was paid just now, the list shows it.
+        await self._expire_checkout(api, customer["open_checkout_id"])
         # Ask Stripe, not our table: a payment's message may not have arrived yet.
         existing = await api.get("subscriptions", {"customer": customer_id, "status": "all", "limit": "100"})
         if any(s["status"] in ONGOING for s in existing["data"]):
@@ -171,6 +167,54 @@ class Billing:
             "billing_portal/sessions", {"customer": customer_id, "return_url": f"{self._app_url}/plans"}
         )
         return str(made["url"])
+
+    @asynccontextmanager
+    async def closing(self, user: User) -> AsyncIterator[None]:
+        """Held while an account is deleted: no checkout can start meanwhile, and nothing may be left that would go
+        on charging. 409 ``plan_active`` while a plan renews."""
+        async with self._lease(f"checkout:{self.mode}:{user.id}"):
+            await self._refuse_if_charging(user.id)
+            yield
+
+    async def _refuse_if_charging(self, user_id: UUID) -> None:
+        running = ApiError(
+            409, "plan_active", "You have a paid plan. End it on the Plans page first, then delete your account."
+        )
+        async with self._db.system() as conn:  # real money taken in a mode we can't ask Stripe about now
+            cur = await conn.execute(
+                "select 1 from subscriptions s join payment_customers c using (user_id, customer_id) "
+                "where s.user_id = %s and c.mode = 'live' and c.mode <> %s and s.status = any(%s) "
+                "and s.ends_at is null",
+                (user_id, self.mode, list(ONGOING)),
+            )
+            if await cur.fetchone() is not None:
+                raise running
+        api = self._api
+        if api is None or self.mode == "standin":  # off, or no money at all
+            return
+        customer = await self._customer(user_id)
+        if customer is None:
+            return
+        try:  # ask Stripe, not our table, and close a payment page that is still open
+            await self._expire_checkout(api, customer["open_checkout_id"])
+            found = await api.get(
+                "subscriptions", {"customer": customer["customer_id"], "status": "all", "limit": "100"}
+            )
+        except StripeError as exc:
+            raise ApiError(502, "payments_unavailable", "Payment isn't available right now. Try again later.") from exc
+        for sub in found["data"]:
+            ending = sub.get("cancel_at") or sub.get("cancel_at_period_end")
+            if sub["status"] in ONGOING | {"incomplete"} and not ending:
+                raise running
+
+    async def _expire_checkout(self, api: BillingApi, checkout_id: str | None) -> None:
+        if not checkout_id:
+            return
+        try:
+            await api.post(f"checkout/sessions/{checkout_id}/expire", {})
+        except StripeError as exc:
+            if exc.status != 400:  # 400: already expired or paid
+                raise
 
     async def portal(self, user: User) -> str:
         """Stripe's page for changing or ending a plan."""

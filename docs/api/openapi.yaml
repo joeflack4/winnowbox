@@ -231,6 +231,46 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
+  /api/account/export:
+    get:
+      tags: [session]
+      operationId: exportAccount
+      summary: A copy of everything stored for this account, as a file.
+      description: Every row of the account that the database holds, without secrets or their hashes. Nothing is read from Gmail.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The file (`Content-Disposition` attachment).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountExport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/account/delete:
+    post:
+      tags: [session]
+      operationId: deleteAccount
+      summary: Delete this account and everything of it, for good.
+      description: >
+        CSRF token and Origin, no idempotency key. Needs `password`, or `confirm_email` for an account without one.
+        403 `account_protected` for the owner, 403 `invalid_credentials` for a wrong password, 409 `plan_active`
+        while a paid plan renews.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountDelete'}
+      responses:
+        '204':
+          description: Deleted. The cookies are cleared.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
   /api/account/password:
     post:
       tags: [session]
@@ -1556,6 +1596,8 @@ components:
         - account_disabled
         - bot_check_failed
         - email_taken
+        - account_protected
+        - plan_active
         - payments_closed
         - payments_unavailable
         - csrf_failed
@@ -1633,13 +1675,29 @@ components:
         features: {type: array, minItems: 1, maxItems: 2, items: {$ref: '#/components/schemas/Feature'}}
     AccountUser:
       type: object
-      required: [email, is_owner, features, must_change_password, mailbox]
+      required: [email, is_owner, features, must_change_password, mailbox, has_password]
       properties:
         email: {type: string}
         is_owner: {type: boolean}
         features: {type: array, items: {$ref: '#/components/schemas/Feature'}}
         must_change_password: {type: boolean}
         mailbox: {$ref: '#/components/schemas/Mailbox'}
+        has_password: {type: boolean}
+    AccountDelete:
+      type: object
+      additionalProperties: false
+      properties:
+        password: {type: string, nullable: true, minLength: 1, maxLength: 256}
+        confirm_email: {type: string, nullable: true, minLength: 1, maxLength: 254}
+    AccountExport:
+      type: object
+      required: [exported_at, has_password, tables]
+      properties:
+        exported_at: {type: string, format: date-time}
+        has_password: {type: boolean}
+        tables:
+          type: object
+          additionalProperties: {type: array, items: {type: object, additionalProperties: true}}
     PublicConfig:
       type: object
       required: [signups_open, google_sign_in, turnstile_site_key]

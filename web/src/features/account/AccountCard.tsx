@@ -9,8 +9,9 @@ import { Card } from "@/features/settings/parts";
 import { Switch } from "@/features/settings/Switch";
 import { PasswordForm } from "./PasswordForm";
 import { FEATURE_CHOICES, PLANS_PATH } from "./words";
+import { YourData } from "./YourData";
 
-/** Who is signed in, which parts of the app they use, and their password. */
+/** Who is signed in, which parts of the app they use, their password and their data. */
 export function AccountCard() {
   const session = useSession();
   const client = useQueryClient();
@@ -77,6 +78,7 @@ export function AccountCard() {
             Plans
           </Link>
         ) : null}
+        <YourData user={user} />
       </div>
     </Card>
   );

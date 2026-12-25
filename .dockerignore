@@ -20,3 +20,6 @@ client_secret*.json
 *.private.md
 test-results
 playwright-report
+
+# The desktop app is not part of the server image.
+apps

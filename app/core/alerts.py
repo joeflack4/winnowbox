@@ -14,11 +14,13 @@ from datetime import datetime, timedelta
 from app.core.db import Database
 from app.core.errors import report_logger
 
-__all__ = ["SIGNUP_WINDOW", "daily_limit", "owner_alert", "signup_jump"]
+__all__ = ["DELETED_SIGNUP", "SIGNUP_WINDOW", "daily_limit", "owner_alert", "signup_jump"]
 
 logger = logging.getLogger("winnowbox.alerts")
 
 SIGNUP_WINDOW = timedelta(hours=1)
+#: In ``signup_attempts``, in place of an address: an account made that day and deleted since. It still counts.
+DELETED_SIGNUP = "deleted-account"
 
 
 def owner_alert(message: str, *, path: str = "app/core/alerts.py", function: str) -> None:
@@ -63,7 +65,11 @@ async def signup_jump(db: Database, *, threshold: int, now: datetime) -> None:
         claimed = False
         async with db.admin() as conn:
             await conn.execute("select pg_advisory_xact_lock(hashtextextended('signup-alert', 0))")
-            cur = await conn.execute("select count(*) as n from users where created_at > %s and not is_owner", (since,))
+            cur = await conn.execute(
+                "select (select count(*) from users where created_at > %(s)s and not is_owner) + "
+                "(select count(*) from signup_attempts where addr_hash = %(x)s and attempted_at > %(s)s) as n",
+                {"s": since, "x": DELETED_SIGNUP},
+            )
             row = await cur.fetchone()
             count = row["n"] if row else 0
             if count > threshold:

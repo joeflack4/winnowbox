@@ -48,6 +48,7 @@ from fastapi import Request, Response
 from psycopg import AsyncConnection
 
 from app.core import alerts, clock, turnstile
+from app.core.alerts import DELETED_SIGNUP
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.errors import ApiError
@@ -55,7 +56,9 @@ from app.core.seed import seed
 
 __all__ = [
     "AGENT_TOKEN_PREFIX",
+    "CONFIRM_PER_ACCOUNT_LIMIT",
     "COOKIE_MAX_AGE",
+    "DELETED_SIGNUP",
     "FEATURES",
     "LOGIN_PER_ADDRESS_LIMIT",
     "LOGIN_PER_EMAIL_LIMIT",
@@ -68,8 +71,11 @@ __all__ = [
     "change_password",
     "clear_session_cookie",
     "client_address",
+    "confirm_identity",
+    "confirm_key",
     "count_address_try",
     "device_cookie_name",
+    "email_key",
     "end_session",
     "forget_try",
     "hash_agent_token",
@@ -110,6 +116,8 @@ SIGNUP_PER_ADDRESS_LIMIT = 5
 SIGNUP_ADDRESS_WINDOW = timedelta(hours=1)
 SIGNUP_OVERALL_LIMIT = 200
 SIGNUP_OVERALL_WINDOW = timedelta(days=1)
+#: Tries at one's own password (changing it, deleting the account) in ``LOGIN_WINDOW``, from any address.
+CONFIRM_PER_ACCOUNT_LIMIT = 10
 SWITCHED_OFF = "This account is switched off."
 AGENT_TOKEN_PREFIX = "Bearer "  # noqa: S105 (an HTTP scheme, not a secret)
 PLACEHOLDER_OWNER_EMAIL = "owner@localhost"
@@ -205,6 +213,7 @@ class User:
     is_owner: bool
     must_change_password: bool
     features: tuple[str, ...]
+    has_password: bool = True
 
 
 @dataclass(frozen=True)
@@ -215,12 +224,19 @@ class SessionData:
     user: User
 
 
-_USER_COLUMNS = "id, email, is_owner, must_change_password, features"
+_USER_COLUMNS = "id, email, is_owner, must_change_password, features, password_hash is not null as has_password"
 _EMAIL = re.compile(r"[^\s@<>\"(),:;\\\x00-\x1f\x7f]{1,64}@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 
 def _user(row: dict[str, Any]) -> User:
-    return User(row["id"], row["email"], row["is_owner"], row["must_change_password"], tuple(row["features"]))
+    return User(
+        row["id"],
+        row["email"],
+        row["is_owner"],
+        row["must_change_password"],
+        tuple(row["features"]),
+        row["has_password"],
+    )
 
 
 def normalize_email(email: str) -> str | None:
@@ -510,9 +526,12 @@ async def _count_login_try(
     email: str | None,
     device: str | None,
     now: datetime,
-    known: bool = False,
+    own: bool = False,
 ) -> tuple[int, dict[str, Any] | None]:
     """Record a try before the password is checked, so tries at the same moment can't pass the limit together.
+
+    ``own``: a signed-in person typing their password again. ``email_hash`` is then ``confirm_key``, and the limit
+    for the account holds from every address and browser, so a stolen session can't be used to guess.
 
     Returns the try's id (deleted again when the password was right) and the account's row."""
     since = now - LOGIN_WINDOW
@@ -542,7 +561,9 @@ async def _count_login_try(
         try_id = 0
         if counts["by_addr"] >= LOGIN_PER_ADDRESS_LIMIT:
             refused = _too_many(counts["oldest_addr"], LOGIN_WINDOW, now, "sign-in")
-        elif counts["by_email"] >= LOGIN_PER_EMAIL_LIMIT and not (known or (account and account["known"])):
+        elif own and counts["by_email"] >= CONFIRM_PER_ACCOUNT_LIMIT:
+            refused = _too_many(counts["oldest_email"], LOGIN_WINDOW, now, "password")
+        elif counts["by_email"] >= LOGIN_PER_EMAIL_LIMIT and not (own or (account and account["known"])):
             refused = _too_many(counts["oldest_email"], LOGIN_WINDOW, now, "sign-in")
         elif account and account["new_sessions"] >= SESSIONS_PER_HOUR:  # right passwords cost work too
             refused = _too_many(account["oldest_session"], SESSION_WINDOW, now, "sign-in")
@@ -566,11 +587,13 @@ async def _count_signup_try(db: Database, *, addr: str, now: datetime) -> None:
         await _lock(conn, ["signup"])
         await conn.execute("delete from signup_attempts where attempted_at <= %s", (now - SIGNUP_OVERALL_WINDOW,))
         cur = await conn.execute(
-            "select (select count(*) from users where created_at > %(d)s and not is_owner) as total, "
-            "(select min(created_at) from users where created_at > %(d)s and not is_owner) as oldest, "
-            "count(*) as mine, min(attempted_at) as oldest_mine "
+            "select (select count(*) from users where created_at > %(d)s and not is_owner) "
+            "+ (select count(*) from signup_attempts where addr_hash = %(x)s and attempted_at > %(d)s) as total, "
+            "least((select min(created_at) from users where created_at > %(d)s and not is_owner), "
+            "(select min(attempted_at) from signup_attempts where addr_hash = %(x)s and attempted_at > %(d)s)) "
+            "as oldest, count(*) as mine, min(attempted_at) as oldest_mine "
             "from signup_attempts where addr_hash = %(a)s and attempted_at > %(s)s",
-            {"a": addr, "s": now - SIGNUP_ADDRESS_WINDOW, "d": now - SIGNUP_OVERALL_WINDOW},
+            {"a": addr, "s": now - SIGNUP_ADDRESS_WINDOW, "d": now - SIGNUP_OVERALL_WINDOW, "x": DELETED_SIGNUP},
         )
         row = await cur.fetchone()
         assert row is not None
@@ -672,6 +695,17 @@ async def sign_up(
     async with db.connection(user_id) as conn:  # if this fails, the next sign-in does it
         await seed(conn, owner=False)
     return SignedIn(token, device)
+
+
+def email_key(config: Config, email: str) -> str:
+    """An email address as the limits store it: a keyed hash."""
+    return _keyed(config, "email", email)
+
+
+def confirm_key(config: Config, email: str) -> str:
+    """What tries at one's own password are counted under. Apart from sign-in tries, so that a stranger's wrong
+    sign-ins can't stop a signed-in person changing the password or deleting the account."""
+    return _keyed(config, "confirm", email)
 
 
 def address_key(config: Config, address: str) -> str:
@@ -802,9 +836,8 @@ async def change_password(
     if new.strip().lower() == user.email:
         raise ApiError(422, "validation_error", "Choose a password that isn't your email address")
     addr = _keyed(config, "addr", address)
-    email_hash = _keyed(config, "email", user.email)
     try_id, account = await _count_login_try(
-        db, addr=addr, email_hash=email_hash, email=user.email, device=None, now=now, known=True
+        db, addr=addr, email_hash=confirm_key(config, user.email), email=user.email, device=None, now=now, own=True
     )
     stored = account["password_hash"] if account else None
     try:
@@ -831,6 +864,47 @@ async def change_password(
     return token
 
 
+async def confirm_identity(
+    db: Database, config: Config, user: User, *, address: str, password: str | None, email: str | None, now: datetime
+) -> str | None:
+    """Ask again who this is, before something that can't be undone. An account with a password needs it (tries are
+    limited as at sign-in). One made with Google has none, so its email address is typed instead.
+
+    Returns the password hash that was checked, or ``None``. Raises ``invalid_credentials`` (403),
+    ``validation_error`` (422) or ``rate_limited`` (429)."""
+    async with db.system() as conn:
+        cur = await conn.execute("select password_hash from users where id = %s and disabled_at is null", (user.id,))
+        row = await cur.fetchone()
+    if row is None:
+        raise ApiError(401, "unauthorized", "Sign in required")
+    if row["password_hash"] is None:
+        if normalize_email(email or "") != user.email:
+            raise ApiError(422, "validation_error", "Type your email address exactly as it is shown")
+        return None
+    wrong = ApiError(403, "invalid_credentials", "The password isn't right")
+    if not password:
+        raise wrong
+    try_id, account = await _count_login_try(
+        db,
+        addr=_keyed(config, "addr", address),
+        email_hash=confirm_key(config, user.email),
+        email=user.email,
+        device=None,
+        now=now,
+        own=True,
+    )
+    stored: str | None = account["password_hash"] if account else None
+    try:
+        right = stored is not None and await _gate.run(verify_password, password, stored)
+    except ApiError:  # busy: the password wasn't looked at, so it doesn't count
+        await forget_try(db, try_id)
+        raise
+    if not right:
+        raise wrong
+    await forget_try(db, try_id)
+    return stored
+
+
 async def set_features(db: Database, user: User, features: Sequence[str]) -> User:
     """Choose which parts of the app this person uses."""
     async with db.auth() as conn:
@@ -842,6 +916,11 @@ async def set_features(db: Database, user: User, features: Sequence[str]) -> Use
     session_cache(db).drop_user(user.id)
     if row is None:
         raise ApiError(401, "unauthorized", "Sign in required")
+    async with db.connection(user.id) as conn:  # a trace that something was changed: the account was used
+        await conn.execute(
+            "insert into settings (key, value) values ('features_changed', 'true') "
+            "on conflict (user_id, key) do update set updated_at = now()"
+        )
     return _user(row)
 
 

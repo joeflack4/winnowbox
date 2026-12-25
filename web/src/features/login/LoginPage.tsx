@@ -67,6 +67,11 @@ export function LoginPage() {
 
   return (
     <AuthFrame>
+      {new URLSearchParams(location.search).get("deleted") === "1" ? (
+        <p role="status" className="mb-4 text-center text-sm text-ok">
+          Your account was deleted.
+        </p>
+      ) : null}
       <form onSubmit={(event) => void submit(event)} className="space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-pop">
         <div className="space-y-1.5">
           <label htmlFor={emailId} className="text-sm font-medium text-text">

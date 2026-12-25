@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The app icon: the leaf of docs/media/logo.svg on a Mac-style tile. `npm run tauri icon icon.svg` rebuilds icons/. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#211d18"/>
+  <svg x="192" y="172" width="640" height="680" viewBox="4 1.5 16 17">
+    <mask id="veins" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <path fill="#fff" d="M0 0h24v24H0z"/>
+      <g fill="none" stroke="#000" stroke-linecap="round">
+        <path d="M12 7v13.5" stroke-width="1.4"/>
+        <path d="M12 11.5 9.4 9.6M12 14.8l-3-2.2M12 11.5l2.6-1.9M12 14.8l3-2.2" stroke-width="1.2"/>
+      </g>
+    </mask>
+    <path mask="url(#veins)" fill="#e0a73c" d="M12 2.5c3.6 3.2 5.4 6.4 5.4 9.6a5.4 5.4 0 0 1-10.8 0c0-3.2 1.8-6.4 5.4-9.6Z"/>
+  </svg>
+</svg>
