@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Forward } from "lucide-react";
+import { ChevronDown, ChevronRight, Forward, Paperclip } from "lucide-react";
 import { useId, useState } from "react";
 import type { ThreadMessage } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,13 @@ export function formatMessageDate(iso: string): string {
 export function snippet(text: string, max = 90): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat || "(no text)";
+}
+
+/** "180 KB", "2.4 MB": how big a file is. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export interface MessageCardProps {
@@ -90,6 +97,17 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
         <div className="mt-2.5">
           {message.text.trim() ? <LinkedText text={message.text} /> : <p className="text-sm text-muted italic">(no text)</p>}
         </div>
+        {message.attachments.length > 0 ? (
+          <ul aria-label="Attachments" className="mt-2.5 flex list-none flex-wrap gap-1.5 p-0">
+            {message.attachments.map((file, index) => (
+              <li key={index} className="flex max-w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1 text-xs">
+                <Paperclip aria-hidden className="size-3.5 shrink-0 text-muted" />
+                <span className="truncate text-text">{file.name}</span>
+                <span className="shrink-0 text-muted tabular-nums">{formatBytes(file.size)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {message.quoted_text.trim() ? (
           <div className="mt-2">
             <button

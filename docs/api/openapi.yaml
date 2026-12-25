@@ -1990,9 +1990,17 @@ components:
         title: {type: string, maxLength: 1000}
         company: {type: string, nullable: true, maxLength: 1000}
         url: {type: string, nullable: true, maxLength: 4096}
+    Attachment:
+      type: object
+      required: [name, mime_type, size]
+      description: What an attached file is called. Its content is never read.
+      properties:
+        name: {type: string}
+        mime_type: {type: string}
+        size: {type: integer, minimum: 0, description: 'Bytes, as Gmail reports them.'}
     ThreadMessage:
       type: object
-      required: [id, from, to, cc, date, from_owner, text, quoted_text]
+      required: [id, from, to, cc, date, from_owner, text, quoted_text, attachments]
       properties:
         id: {type: string}
         from: {type: string}
@@ -2002,6 +2010,7 @@ components:
         from_owner: {type: boolean, description: 'The message has Gmail''s SENT label.'}
         text: {type: string, description: 'Plain text with quoted history and signature separated out.'}
         quoted_text: {type: string}
+        attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
     ReplyDefaults:
       type: object
       required: [to, cc, subject]

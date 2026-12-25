@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
+import { checkForNewer } from "@/cache/freshness";
 import { ApiError, api, newIdempotencyKey } from "./client";
 import { addActiveRuns, applyInboxPatch, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
@@ -81,9 +82,10 @@ export function useThreadMutation<TVars, TData>(config: ThreadMutationConfig<TVa
     ...config,
     send: async (vars, ctx) => {
       const ids = config.threadIds(vars);
-      const seq = nextSeq();
       beginPending(ids);
       try {
+        await checkForNewer(client, ids);
+        const seq = nextSeq();
         const data = await config.send(vars, ctx);
         if (config.apply) config.apply(client, data, seq);
         else {
@@ -297,7 +299,10 @@ function applySendResult(client: QueryClient, threadId: string, result: SendResu
 export function useSendReply(threadId: string) {
   const client = useQueryClient();
   return useApiMutation<SendVars & { in_reply_to_message_id: string }, SendResult>({
-    send: (vars, ctx) => api.post(`/api/threads/${encodeURIComponent(threadId)}/reply`, vars, { idempotencyKey: ctx.key }),
+    send: async (vars, ctx) => {
+      await checkForNewer(client, [threadId]);
+      return api.post(`/api/threads/${encodeURIComponent(threadId)}/reply`, vars, { idempotencyKey: ctx.key });
+    },
     onSuccess: (data) => applySendResult(client, threadId, data),
     errorTitle: "Couldn't send the reply",
   });

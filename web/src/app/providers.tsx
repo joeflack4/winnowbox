@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { setUnauthorizedHandler } from "@/api/client";
+import { setSessionWaiter, setUnauthorizedHandler } from "@/api/client";
+import { sessionQuery } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
+import { attachDeviceCache } from "@/cache/device-cache";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -16,6 +18,8 @@ export function Providers({ children }: { children: ReactNode }) {
       defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } },
     });
     setUnauthorizedHandler(() => void created.invalidateQueries({ queryKey: queryKeys.session }));
+    setSessionWaiter(() => created.ensureQueryData(sessionQuery(created)));
+    attachDeviceCache(created);
     return created;
   });
   return (
