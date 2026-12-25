@@ -262,3 +262,12 @@ def test_hierarchified_to_archive_is_excluded_by_default_and_skipped() -> None:
     assert "hierarchified-to-archive" in SKIP_CLASSIFY_LABELS
     labels = [label("news"), label("hierarchified-to-archive")]
     assert classify_label_names(labels, GroupingSettings()) == ["news"]
+
+
+def test_the_ignored_label_is_never_a_label_to_classify_into() -> None:
+    from app.domain.classify import SKIP_CLASSIFY_LABELS
+
+    assert "ignored" in SKIP_CLASSIFY_LABELS
+    # Even with every saved exclusion removed, and as an AI label.
+    settings = GroupingSettings(non_group_names=(), non_group_prefixes=())
+    assert classify_label_names([label("news"), label("Ignored"), label("?ignored")], settings) == ["news"]
