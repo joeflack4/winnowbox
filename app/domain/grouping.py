@@ -16,14 +16,24 @@ from app.domain.models import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["build_sections", "chips_for", "is_groupable", "move_labels", "to_label_view"]
+__all__ = ["IGNORED_LABEL", "build_sections", "chips_for", "is_groupable", "is_ignored", "move_labels", "to_label_view"]
 
 UNCATEGORIZED_KEY = "uncategorized"
 UNCATEGORIZED_TITLE = "Uncategorized"
+#: The Gmail label of an ignored email. Never a group or a label to classify into, whatever the settings say.
+IGNORED_LABEL = "ignored"
+IGNORED_KEY = "ignored"
+IGNORED_TITLE = "Ignored"
+
+
+def is_ignored(name: str) -> bool:
+    return name.casefold() == IGNORED_LABEL
 
 
 def _excluded(name: str, settings: GroupingSettings) -> bool:
     folded = name.casefold()
+    if is_ignored(name):
+        return True
     if any(p and folded.startswith(p.casefold()) for p in settings.non_group_prefixes):
         return True
     return folded in {n.casefold() for n in settings.non_group_names}
@@ -68,7 +78,9 @@ def build_sections(
     settings: GroupingSettings,
     actions: Sequence[ActionDef],
 ) -> list[Section]:
-    """Uncategorized first (always), then each base label's section and its ``?`` section, empty ones hidden."""
+    """Uncategorized first (always), then each base label's section and its ``?`` section, empty ones hidden.
+
+    An email with the ignored label is in the Ignored section only, which comes last."""
     from app.domain.actions import resolve_actions  # local import: actions needs only the models
 
     views = {label.id: (label, *to_label_view(label, settings)) for label in labels}
@@ -78,7 +90,12 @@ def build_sections(
 
     members: dict[str, list[str]] = {}  # label id -> thread ids, newest first
     uncategorized: list[str] = []
+    ignored_ids = {label.id for label in labels if label.type == "user" and is_ignored(label.name)}
+    ignored: list[str] = []
     for thread_id in by_thread:
+        if ignored_ids & header_by_id[thread_id].label_ids:
+            ignored.append(thread_id)
+            continue
         groups = [
             lid
             for lid in sorted(header_by_id[thread_id].label_ids)
@@ -121,6 +138,16 @@ def build_sections(
                     base_name=base,
                 )
             )
+    if ignored:
+        sections.append(
+            Section(
+                key=IGNORED_KEY,
+                kind="ignored",
+                label_id=min(ignored_ids),
+                title=IGNORED_TITLE,
+                thread_ids=tuple(ignored),
+            )
+        )
     return [replace(s, action_ids=tuple(a.id for a in resolve_actions(s, actions, settings))) for s in sections]
 
 
@@ -129,7 +156,10 @@ def chips_for(header: ThreadHeader, labels: Sequence[GmailLabel], settings: Grou
     names = [
         label.name
         for label in labels
-        if label.id in header.label_ids and label.type == "user" and not is_groupable(label, settings)
+        if label.id in header.label_ids
+        and label.type == "user"
+        and not is_ignored(label.name)  # the Ignored section already says so
+        and not is_groupable(label, settings)
     ]
     return sorted(names, key=lambda n: (n.casefold(), n))
 
@@ -143,10 +173,12 @@ def move_labels(
     """``(add, remove)`` label IDs that move a thread to one group: every other groupable label goes.
 
     ``None`` moves it to Uncategorized: nothing is added and every groupable label goes. Priority and other
-    non-group labels are never touched."""
+    non-group labels are never touched, except that moving an ignored email stops ignoring it."""
     remove = sorted(
         label.id
         for label in labels
-        if label.id in header.label_ids and label.id != target_label_id and is_groupable(label, settings)
+        if label.id in header.label_ids
+        and label.id != target_label_id
+        and (is_groupable(label, settings) or (label.type == "user" and is_ignored(label.name)))
     )
     return ([] if target_label_id is None else [target_label_id]), remove

@@ -34,6 +34,7 @@ export interface ThreadRowProps {
   onDelete: () => void;
   onMove: (label: Label | null) => void;
   onToggleLabels: () => void;
+  onStopIgnoring?: () => void;
 }
 
 /** One row (guide 9.2): checkbox, subject, sender, chips, working badge, action buttons; the thread opens under it. */
@@ -57,6 +58,7 @@ export function ThreadRow({
   onDelete,
   onMove,
   onToggleLabels,
+  onStopIgnoring,
 }: ThreadRowProps) {
   const subject = thread.subject.trim() || "(no subject)";
   const sender = senderView(thread);
@@ -168,6 +170,7 @@ export function ThreadRow({
             onDelete={onDelete}
             onMove={onMove}
             onToggleLabels={onToggleLabels}
+            onStopIgnoring={onStopIgnoring}
           />
         </div>
       </div>
