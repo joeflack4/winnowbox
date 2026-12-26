@@ -120,6 +120,24 @@ jobs:
           path: ${{ runner.temp }}/smoke
           if-no-files-found: ignore
 
+      # The same app as a Microsoft Store package (apps/desktop/store). The Store signs it, so it needs no certificate;
+      # until the secrets hold the app's Store identity, it is packed with a test one.
+      - name: Pack the Microsoft Store package
+        env:
+          WINDOWS_STORE_NAME: ${{ secrets.WINDOWS_STORE_NAME }}
+          WINDOWS_STORE_PUBLISHER: ${{ secrets.WINDOWS_STORE_PUBLISHER }}
+          WINDOWS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.WINDOWS_STORE_PUBLISHER_DISPLAY_NAME }}
+        shell: powershell
+        run: ./store/package.ps1 "$env:RUNNER_TEMP/store"
+      - name: Install, open and remove the Store package
+        shell: powershell
+        run: ./store/test.ps1 (Get-ChildItem "$env:RUNNER_TEMP/store/*.msix").FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winnowbox-windows-store-msix
+          path: ${{ runner.temp }}/store/*.msix
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: [mac, windows]
@@ -129,6 +147,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          # Not the Store package, which Windows won't install by hand, nor the smoke test's files.
+          pattern: "winnowbox-{mac-dmg,windows-setup}"
           path: installers
           merge-multiple: true
       - name: Attach the installers to the tag's release

@@ -58,3 +58,13 @@ and page cache.
 
 The window showing Winnowbox gets no Tauri commands and can only load your address's origin. Only the bundled
 address screen can save an address (`src-tauri/capabilities/setup.json`).
+
+## Microsoft Store package
+
+`store/package.ps1` packs the built `Winnowbox.exe` as an `.msix`, and the "Desktop app" workflow installs, opens and
+removes it on every run. The Store signs an `.msix` itself, so this route needs no paid certificate; an `.exe` or `.msi`
+sent to the Store would. Windows won't install the unsigned `.msix` by hand: it is only for uploading to Partner Center.
+
+The package needs the app's identity from Partner Center (**Product management → View app identity details**), as three
+repository secrets: `WINDOWS_STORE_NAME`, `WINDOWS_STORE_PUBLISHER` and `WINDOWS_STORE_PUBLISHER_DISPLAY_NAME`. Without
+them it gets a test identity. The Store refuses a version that starts with 0, so app version 0.1.0 is package 1.1.0.0.
