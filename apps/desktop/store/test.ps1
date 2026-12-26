@@ -15,8 +15,8 @@ $reader.Dispose(); $zip.Dispose()
 $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature `
   -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
 $public = Join-Path ([IO.Path]::GetTempPath()) "winnowbox-test.cer"
-Export-Certificate $cert -FilePath $public | Out-Null
-$trusted = Import-Certificate $public -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+Export-Certificate -Cert $cert -FilePath $public | Out-Null
+$trusted = Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 try {
   $signtool = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.*/x64/signtool.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty FullName
