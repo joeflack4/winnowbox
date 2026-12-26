@@ -67,4 +67,5 @@ sent to the Store would. Windows won't install the unsigned `.msix` by hand: it 
 
 The package needs the app's identity from Partner Center (**Product management → View app identity details**), as three
 repository secrets: `WINDOWS_STORE_NAME`, `WINDOWS_STORE_PUBLISHER` and `WINDOWS_STORE_PUBLISHER_DISPLAY_NAME`. Without
-them it gets a test identity. The Store refuses a version that starts with 0, so app version 0.1.0 is package 1.1.0.0.
+them it gets a test identity. They aren't credentials: the package holds them, anyone can download it from the run for
+3 days, and the Store shows them once the app is listed. The Store refuses a version that starts with 0, so app version 0.1.0 is package 1.1.0.0.

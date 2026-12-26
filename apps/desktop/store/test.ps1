@@ -37,7 +37,7 @@ try {
   if (-not $window.Path.StartsWith($app.InstallLocation)) { throw "The window belongs to another copy: $($window.Path)" }
   Start-Sleep 5
   if ($window.HasExited) { throw "The installed app closed by itself" }
-  Write-Host "Installed $($app.PackageFullName) and it opened: '$($window.MainWindowTitle)'"
+  Write-Host "Installed package $($app.Version) and it opened: '$($window.MainWindowTitle)'"
   Stop-Process -Id $window.Id -Force
   Remove-AppxPackage $app.PackageFullName
   if (Get-AppxPackage $identity.Name) { throw "The package is still installed" }

@@ -7,7 +7,9 @@ $ErrorActionPreference = "Stop"
 $tauri = Join-Path $PSScriptRoot "../src-tauri"
 
 $name, $publisher, $display = $env:WINDOWS_STORE_NAME, $env:WINDOWS_STORE_PUBLISHER, $env:WINDOWS_STORE_PUBLISHER_DISPLAY_NAME
-if (-not ($name -and $publisher -and $display)) {
+$set = @($name, $publisher, $display | Where-Object { $_ }).Count
+if ($set -in 1, 2) { throw "Only $set of the 3 Store identity values are set" }
+if (-not $set) {
   Write-Host "No Store identity set: packing with the test identity."
   $name, $publisher, $display = "Winnowbox.Test", "CN=Winnowbox Test", "Winnowbox Test"
 }
@@ -50,7 +52,8 @@ $sdk = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.*/x64/make
   Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty DirectoryName
 if (-not $sdk) { throw "The Windows SDK (makeappx.exe) isn't installed" }
 function Invoke-Tool([string]$tool, [string[]]$arguments) {
-  & "$sdk/$tool.exe" @arguments | Out-Host
+  # Quiet, because makepri prints the Store name in a form that GitHub's log masking misses.
+  & "$sdk/$tool.exe" @arguments | Out-Null
   if ($LASTEXITCODE) { throw "$tool failed ($LASTEXITCODE)" }
 }
 Invoke-Tool makepri @("createconfig", "/cf", "$work/priconfig.xml", "/dq", "en-US", "/o")
