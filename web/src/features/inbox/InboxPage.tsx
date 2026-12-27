@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { BulkBar } from "@/features/bulk";
+import { useBottomBar } from "@/features/help/useBottomBar";
 import { JobPanel } from "@/features/jobs";
 import { useCollapsedSections } from "./collapse";
 import { useInboxCommands, type RowContext } from "./commands";
@@ -39,6 +40,7 @@ export function InboxPage() {
   const settings = useSettings();
   const places = useRowPlaces(settings.data?.row_buttons);
   const wide = useWide();
+  const bottomBar = useBottomBar();
   const [labelMenu, setLabelMenu] = useState<OpenLabelMenu | null>(null);
 
   // Which copies of a thread are open. `null` means open without a focus request.
@@ -215,7 +217,7 @@ export function InboxPage() {
       )}
 
       {!wide && selection.items.length > 0 ? (
-        <div className="sticky bottom-3 z-30">
+        <div ref={bottomBar} className="sticky bottom-3 z-30">
           <BulkBar
             items={selection.items}
             sections={data.sections}

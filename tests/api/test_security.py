@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
+from app.api.help import help_session
 from app.api.owner import require_owner
 from app.core.auth import require_agent, require_session, signed_message
 from app.core.config import get_config
@@ -118,6 +119,8 @@ def kind(route: Found) -> str:
         return "login"
     if route.path == "/api/billing/webhook":
         return "signed"
+    if route.path.startswith("/api/help/"):
+        return "help"  # a session and, for a change, the Origin, but no CSRF token: tests/api/test_help.py
     if route.path.startswith("/api/owner/"):
         return "owner"  # its own check, which answers 404 and not 401: tests/api/test_owner.py
     if route.path.startswith("/api/agent/"):
@@ -136,6 +139,9 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
     """By introspection: session first, CSRF on every state-changing route, agent token on agent routes."""
     seen = 0
     for route, method, _ in api_routes(hooked):
+        if kind(route) == "help":
+            assert require_session not in calls(route.dependant) and help_session in calls(route.dependant)
+            continue
         seen += 1
         used = calls(route.dependant)
         k = kind(route)

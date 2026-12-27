@@ -147,3 +147,6 @@ tests/scripts/test_owner_account.py
 
 # --- the database keeps none of the inbox by default ---
 tests/api/test_no_mail_on_server.py
+
+# --- the help assistant: nothing private goes out, the owner's things are the owner's, off without its settings ---
+tests/api/test_help.py

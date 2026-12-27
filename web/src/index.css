@@ -133,3 +133,15 @@
     }
   }
 }
+
+/*
+ * The help assistant's robot (features/help): under dialogs, sheets and toasts, above a bar along the bottom, and with
+ * room at the end of the page so that the last buttons can be scrolled clear of it.
+ */
+multipaas-help {
+  --offset: calc(18px + var(--bottom-bar, 0px));
+  z-index: 45;
+}
+:root:has(multipaas-help) #main {
+  padding-bottom: 5rem;
+}

@@ -4,6 +4,7 @@ import { ActionsPage } from "@/features/actions";
 import { PlansPage } from "@/features/billing";
 import { ClassificationPage } from "@/features/classification";
 import { FreshStartPage } from "@/features/fresh-start";
+import { HelpDeskPage, HelpPage } from "@/features/help";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
 import { OwnerPage } from "@/features/owner";
@@ -36,6 +37,10 @@ export const routes: RouteObject[] = [
       { path: "/settings", element: <SettingsPage /> },
       { path: "/plans", element: <PlansPage /> },
       { path: "/owner", element: <OwnerPage /> },
+      { path: "/help", element: <HelpPage /> },
+      { path: "/help/:slug", element: <HelpPage /> },
+      { path: "/help/:slug/:anchor", element: <HelpPage /> },
+      { path: "/help-desk", element: <HelpDeskPage /> },
     ],
   },
 ];

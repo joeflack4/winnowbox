@@ -47,6 +47,8 @@ Name                   Meaning
 ``PAYMENTS_MODE``      ``off`` (default), ``standin`` (no money, never on Cloud Run), ``test`` or ``live``.
                        ``live`` also needs ``ALLOW_LIVE_PAYMENTS=1``.
 ``WINNOWBOX_STRIPE``   JSON: ``secret_key`` and ``webhook_secret``. Needed for ``test`` and ``live`` only.
+``HELP_URL``           The help assistant's service (``app/help``), ``https`` (``http`` only for localhost).
+``HELP_APP_KEY``       Its app key, the value alone. Without both there is no help assistant.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -58,6 +60,7 @@ secret value in an error message or in a ``repr``.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,6 +85,8 @@ __all__ = [
     "get_config",
     "load_config",
 ]
+
+logger = logging.getLogger("winnowbox.config")
 
 DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -211,6 +216,8 @@ class Config(BaseSettings):
     hf_token: str | None = Field(default=None, repr=False)
     google_secrets: GoogleSecrets | None = Field(default=None, repr=False)
     turnstile_secrets: TurnstileSecrets | None = Field(default=None, repr=False)
+    help_url: str = ""
+    help_app_key: str | None = Field(default=None, repr=False)
 
     @classmethod
     def settings_customise_sources(
@@ -302,6 +309,20 @@ def _stripe_secrets(env: Mapping[str, str], mode: str) -> StripeSecrets | None:
     if not secrets.secret_key.startswith((f"sk_{mode}_", f"rk_{mode}_")):
         raise ConfigError(f"WINNOWBOX_STRIPE.secret_key isn't a key for the {mode} mode")
     return secrets
+
+
+def _help_settings(env: Mapping[str, str]) -> tuple[str, str | None]:
+    """The help assistant's address and key, or ``("", None)``: it is off. A wrong address never stops the app."""
+    url = (env.get("HELP_URL") or "").strip().rstrip("/")
+    key = (env.get("HELP_APP_KEY") or "").strip()
+    if not url or not key:
+        return "", None
+    parts = urlsplit(url)
+    local = parts.hostname in LOCAL_HOSTS or (parts.hostname or "").endswith(".localhost")
+    if not parts.hostname or parts.username or not (parts.scheme == "https" or (parts.scheme == "http" and local)):
+        logger.warning("HELP_URL must be an https address (http only for localhost): the help assistant is off")
+        return "", None
+    return url, key
 
 
 def _check_public_url(url: str, *, on_cloud_run: bool) -> str:
@@ -400,6 +421,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "google_secrets": google,
         "turnstile_secrets": turnstile,
     }
+    values["help_url"], values["help_app_key"] = _help_settings(env)
     for field, name in (
         ("runner_delivery", "RUNNER_DELIVERY"),
         ("inbox_max_threads", "INBOX_MAX_THREADS"),
@@ -448,6 +470,8 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "hf_token": None,
             "google_secrets": None,
             "turnstile_secrets": None,
+            "help_url": "",
+            "help_app_key": None,
         }
     )
 

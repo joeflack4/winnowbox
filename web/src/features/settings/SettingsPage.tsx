@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { AccountCard } from "@/features/account/AccountCard";
 import { AiAccountsCard } from "@/features/account/AiAccountsCard";
+import { HelpCard } from "@/features/help/HelpCard";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { MAX_ROW_BUTTONS, MIN_ROW_BUTTONS } from "@/features/inbox/rowlayout";
 import { ActionOrder } from "./ActionOrder";
@@ -43,6 +44,7 @@ export function SettingsPage() {
         }
       />
       <AccountCard />
+      <HelpCard />
       {inbox ? <CacheCards /> : null}
       {inbox ? (
         <Card
