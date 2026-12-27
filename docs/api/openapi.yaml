@@ -440,6 +440,7 @@ paths:
         chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
         Answers 502 `gmail_unavailable` when Gmail is not connected, and 409 `mail_not_loaded` when it needs a
         `checkpoint` (or `full`) to start from.
+        A mailbox the person connected themselves and whose access has ended answers 409 `gmail_unavailable`.
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -482,6 +483,7 @@ paths:
               schema: {$ref: '#/components/schemas/ThreadDetail'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
   /api/threads/labels:
@@ -679,6 +681,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/Label'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '502': {$ref: '#/components/responses/BadGateway'}
     post:
       tags: [labels]
@@ -1326,6 +1329,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
@@ -1724,7 +1728,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     Conflict:
-      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), or an unfinished Fresh Start run (`run_active`).
+      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), an unfinished Fresh Start run (`run_active`), or a mailbox the person connected themselves and whose access has ended, so that they have to reconnect it (`gmail_unavailable`).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}

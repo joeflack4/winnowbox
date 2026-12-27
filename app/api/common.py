@@ -1,7 +1,7 @@
 """Helpers every route module shares: the router class, dependencies, JSON answers and Gmail error mapping.
 
 ``WbRoute`` is the safety net: a Gmail error nobody handled becomes 502 ``gmail_unavailable`` (or
-429, 404) and any other unexpected exception becomes 500 ``internal_error``. Only the exception's
+409, 429, 404) and any other unexpected exception becomes 500 ``internal_error``. Only the exception's
 type is logged, because messages can hold mail content.
 """
 
@@ -127,13 +127,21 @@ def gmail_state(request: Request, config: Config) -> GmailState:
     return "disconnected" if getattr(request.app.state, "gmail_disconnected", False) else "connected"
 
 
+def _disconnected(request: Request) -> ApiError:
+    """Google refused our token. Somebody who connected their own mailbox only has to reconnect it, so that is a 409:
+    they can end the access at any time, and a 5xx would set off the error alert. For the deployed (owner's) mailbox
+    it stays a 502, because only the person running the app can fix that."""
+    own = not _user_of(request).is_owner and mailbox_of(request) is not None
+    return ApiError(409 if own else 502, "gmail_unavailable", "Gmail is disconnected")
+
+
 def require_gmail(request: Request, config: Cfg) -> GmailClient:
-    """Dependency: the Gmail client, or 502 ``gmail_unavailable`` when it is missing or disconnected."""
+    """Dependency: the Gmail client, or ``gmail_unavailable`` when it is missing (502) or disconnected."""
     client = gmail_of(request)
     if client is None:
         raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
     if gmail_state(request, config) == "disconnected":
-        raise ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+        raise _disconnected(request)
     return client
 
 
@@ -166,7 +174,7 @@ def gmail_api_error(request: Request, exc: GmailError) -> ApiError:
         return ApiError(502, "gmail_unavailable", "Gmail applied the change but could not be re-read. Sync to refresh.")
     if isinstance(exc, GmailAuthError):
         mark_disconnected(request)
-        return ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+        return _disconnected(request)
     if isinstance(exc, GmailRateLimited):
         wait = max(1, math.ceil(exc.retry_after)) if exc.retry_after else 30
         return ApiError(429, "rate_limited", "Gmail is busy. Try again shortly.", headers={"Retry-After": str(wait)})

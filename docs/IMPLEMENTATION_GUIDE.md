@@ -928,7 +928,7 @@ Conventions:
 - JSON in and out. Times are ISO 8601 in UTC.
 - Errors: `{"error": {"code": "snake_case", "message": "short text"}}` with a matching HTTP status.
 - Session routes need the cookie. State-changing ones also need `X-CSRF-Token` and `Idempotency-Key`.
-- 401 without a session, 403 for a failed CSRF or Origin check, 409 for a repeat in flight, 422 for invalid input, 429 with `Retry-After` for limits, 502 with `gmail_unavailable` or `runner_unavailable`.
+- 401 without a session, 403 for a failed CSRF or Origin check, 409 for a repeat in flight, 422 for invalid input, 429 with `Retry-After` for limits, 502 with `gmail_unavailable` or `runner_unavailable`. A mailbox somebody connected themselves and whose access has ended is 409 `gmail_unavailable`: only they can fix it, and a 5xx sets off the error alert.
 
 ### 13.1 Session
 
