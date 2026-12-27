@@ -35,6 +35,8 @@ RETRY_SECONDS = 30.0
 RETRY_MAX_SECONDS = 600.0
 #: How long the robot's scripts and its settings are kept.
 KEEP_SECONDS = 600.0
+#: How long a failed try for the settings is remembered, so that a service that is down isn't asked on every page.
+FAILED_SECONDS = 30.0
 
 
 class Unavailable(Exception):
@@ -70,6 +72,7 @@ class HelpService:
         )
         self._sending: asyncio.Task[None] | None = None
         self._config: tuple[float, dict[str, Any]] | None = None
+        self._config_failed: float | None = None
         self._static: dict[str, tuple[float, bytes]] = {}
 
     async def close(self) -> None:
@@ -113,11 +116,14 @@ class HelpService:
 
     async def config(self) -> dict[str, Any]:
         """What the robot shows. Also notices that the service's documentation isn't this version's."""
-        if self._config is None or time.monotonic() - self._config[0] > KEEP_SECONDS:
+        stale = self._config is None or time.monotonic() - self._config[0] > KEEP_SECONDS
+        failed = self._config_failed is not None and time.monotonic() - self._config_failed < FAILED_SECONDS
+        if stale and not failed:
             try:
                 status, found = await self.call("GET", "config")
             except Unavailable:
                 status, found = 0, None
+            self._config_failed = None if status == 200 and isinstance(found, dict) else time.monotonic()
             if status == 200 and isinstance(found, dict):
                 self._config = (time.monotonic(), found)
                 there = found.get("docs")

@@ -12,7 +12,7 @@ They are a pass-through of another contract, so they are not in ``docs/api/opena
   about mail, labels or the page does. A question may carry the robot's own earlier turns of the same chat: what the
   person typed to it and what it answered.
 
-This module and ``app/help`` import nothing from the Gmail, Claude or mail parts of the app (``tests/help``).
+This module and ``app/help`` import nothing from the Gmail, Claude or mail parts of the app (``tests/api/test_help.py``).
 """
 
 from __future__ import annotations
@@ -30,13 +30,14 @@ from app.core.auth import SessionData, address_key, client_address, require_sess
 from app.core.config import Config
 from app.core.csrf import require_origin
 from app.core.errors import ApiError
-from app.help.limits import take_daily
+from app.help.limits import DAILY_PER_ACCOUNT, DAILY_QUESTIONS, EVERYONE, take_daily
 from app.help.service import STATIC_FILES, TIMEOUT_SECONDS, HelpService, Unavailable
 
 #: Who the service records as having decided about a draft, or closed a question.
 STAFF = "owner"
-#: The largest request these routes read (``app/main.py`` refuses larger ones).
-MAX_BODY_BYTES = 32 * 1024
+#: The largest request these routes read (``app/main.py`` refuses larger ones). Room for what the fields allow in
+#: three-byte characters: the whole history, or a thousand ids.
+MAX_BODY_BYTES = 128 * 1024
 MAX_WAIT = 25
 #: The contract's limits on the earlier turns sent with a question: how many, and their characters together.
 MAX_TURNS = 20
@@ -85,7 +86,7 @@ def _limit(request: Request, session: SessionData, kind: str) -> None:
 
 def user_id(config: Config, session: SessionData) -> str:
     """The id the service knows a person by: a keyed hash of the account's number, which can't be turned back."""
-    key = (config.core.session_key or config.help_app_key or "").encode()
+    key = (config.core.session_key or "").encode()  # there is no assistant without one (app/core/lifecycle.py)
     return hmac.new(key, f"winnowbox-help-user:{session.user.id}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
@@ -111,19 +112,26 @@ async def _pass_on(request: Request, method: str, path: str, **more: Any) -> Res
 
 
 @router.get("/config")
-async def get_config(request: Request) -> Response:
+async def get_config(request: Request, session: SessionData = Depends(help_session)) -> Response:  # noqa: B008
     """What the robot shows. ``enabled`` false: no help assistant, so the page has no robot and no switch."""
     service: HelpService | None = getattr(request.app.state, "help", None)
+    if service:
+        _limit(request, session, "read")
     found = await service.config() if service else {}
     return JSONResponse({**found, "enabled": service is not None}, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/static/{name}")
-async def get_static(request: Request, name: str) -> Response:
+async def get_static(
+    request: Request,
+    name: str,
+    session: SessionData = Depends(help_session),  # noqa: B008
+) -> Response:
     """The service's browser scripts, served as this app's own so that the Content Security Policy holds."""
     service = _service(request)
     if name not in STATIC_FILES:
         raise _no_route()
+    _limit(request, session, "read")
     try:
         content = await service.static(name)
     except Unavailable:
@@ -215,11 +223,16 @@ async def ask(
     if body.kind == "answer" and len(body.question) > 2000:
         raise ApiError(422, "validation_error", "That question is too long")
     _limit(request, session, "ask")
+    asker = user_id(request.app.state.config, session)
+    today = clock.now().date()
     async with request.app.state.pool.system() as conn:
-        allowed = await take_daily(conn, clock.now().date())
+        # One's own share first, so that someone who has used it up takes nothing from the others. The owner is never
+        # refused because others have asked a lot.
+        allowed = await take_daily(conn, today, asker, DAILY_PER_ACCOUNT) and (
+            session.user.is_owner or await take_daily(conn, today, EVERYONE, DAILY_QUESTIONS)
+        )
     if not allowed:
         raise ApiError(429, "rate_limited", "The assistant has answered all it can for today. Try again tomorrow.")
-    asker = user_id(request.app.state.config, session)
     sent = {
         # The service answers a repeated request_id with the same question, so each person's are kept apart.
         "request_id": hashlib.sha256(f"{asker}|{body.request_id}".encode()).hexdigest()[:40],
@@ -269,7 +282,7 @@ async def rate(
 
 class Decision(BaseModel):
     decision: Literal["used", "edited", "discarded"]
-    text: str | None = Field(None, max_length=10_000)
+    text: str | None = Field(None, max_length=16_000)
 
 
 @router.post("/questions/{id}/decision")

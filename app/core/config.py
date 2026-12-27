@@ -317,9 +317,13 @@ def _help_settings(env: Mapping[str, str]) -> tuple[str, str | None]:
     key = (env.get("HELP_APP_KEY") or "").strip()
     if not url or not key:
         return "", None
-    parts = urlsplit(url)
-    local = parts.hostname in LOCAL_HOSTS or (parts.hostname or "").endswith(".localhost")
-    if not parts.hostname or parts.username or not (parts.scheme == "https" or (parts.scheme == "http" and local)):
+    try:
+        parts = urlsplit(url)
+        host, user, _ = parts.hostname or "", parts.username, parts.port  # reading the port checks it
+    except ValueError:
+        host, user = "", None
+    local = host in LOCAL_HOSTS or host.endswith(".localhost")
+    if not host or user or not (parts.scheme == "https" or (parts.scheme == "http" and local)):
         logger.warning("HELP_URL must be an https address (http only for localhost): the help assistant is off")
         return "", None
     return url, key

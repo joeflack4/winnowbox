@@ -40,6 +40,7 @@ export function sessionQuery(client: QueryClient) {
         forgetHelpChat();
         await eraseSavedMail();
         epoch = mailEpoch();
+        forgetHelpChat(); // again: the robot may have saved the old chat while the mail was being erased
         void client.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       }
       sessionConfirmed(epoch);

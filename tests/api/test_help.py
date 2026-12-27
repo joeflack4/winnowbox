@@ -19,9 +19,11 @@ import httpx
 import psycopg
 import pytest
 
+from app.core.config import load_config
 from app.core.db import OWNER_ID
+from app.core.lifecycle import _make_help
 from app.help import pages
-from app.help.limits import DAILY_QUESTIONS, Limiter
+from app.help.limits import DAILY_PER_ACCOUNT, DAILY_QUESTIONS, EVERYONE, Limiter
 from app.help.service import STATIC_FILES, HelpService, read_checksums
 from tests.api.test_isolation import sign_up
 from tests.conftest import ORIGIN, OWNER_EMAIL, Wb, WbFactory
@@ -104,6 +106,25 @@ async def test_without_the_settings_there_is_no_help_assistant(
     assert (await tell(wb, "questions", question())).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [("https://[bad", KEY), ("https://help.example.com:abc", KEY), (SERVICE, "k\u00e9y-" + KEY)],
+    ids=["brackets", "port", "key"],
+)
+async def test_a_malformed_setting_leaves_the_assistant_off_and_the_app_running(
+    make_wb: WbFactory, caplog: pytest.LogCaptureFixture, url: str, key: str
+) -> None:
+    wb = await make_wb(env={"HELP_URL": url, "HELP_APP_KEY": key})
+    assert wb.app.state.help is None
+    assert (await wb.get("/api/help/config")).json() == {"enabled": False}
+    assert KEY not in caplog.text and url not in caplog.text
+
+
+def test_without_a_session_key_there_is_no_help_assistant() -> None:
+    env = {"DATABASE_URL": "postgresql://db.example.com/app", "HELP_URL": SERVICE, "HELP_APP_KEY": KEY}
+    assert _make_help(load_config(env)) is None
+
+
 async def test_only_what_was_typed_to_the_robot_and_a_made_up_id_go_out(make_wb: WbFactory) -> None:
     wb, fake = await helped(make_wb)
     history = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "said"}]
@@ -161,6 +182,22 @@ async def test_who_may_ask_what(make_wb: WbFactory) -> None:
     for path, body in staff:
         assert (await tell(wb, path, body)).status_code == 200, path
     assert [fake.sent("questions/q1/decision")[0]["by"], fake.sent("unanswered/close")[0]["by"]] == ["owner", "owner"]
+    # The largest requests the fields allow are read, also in characters of three bytes.
+    largest: tuple[tuple[str, Any], ...] = (
+        ("questions/q1/decision", {"decision": "edited", "text": "\u3042" * 16_000}),
+        ("unanswered/close", {"ids": ["i" * 64] * 1000}),
+        (
+            "questions",
+            question(
+                history=[
+                    {"role": "user", "content": "\u3042" * 12_000},
+                    {"role": "assistant", "content": "\u3042" * 12_000},
+                ]
+            ),
+        ),
+    )
+    for path, body in largest:
+        assert (await tell(wb, path, body)).status_code == 200, path
 
     # Only the listed routes, and nothing that climbs out of them.
     for path in ("docs", "static/other.js", "questions/..%2Fdocs", "articles/..%2F..%2Fdocs"):
@@ -168,7 +205,7 @@ async def test_who_may_ask_what(make_wb: WbFactory) -> None:
     assert (await wb.client.put("/api/help/docs", json={}, headers={"Origin": ORIGIN})).status_code in (404, 405)
     script = await wb.get("/api/help/static/widget.js")
     assert script.headers["content-type"].startswith("text/javascript")
-    assert (await tell(wb, "questions", question("x" * 40_000))).status_code == 413
+    assert (await tell(wb, "questions", question("x" * 140_000))).status_code == 413
     assert (await tell(wb, "questions", question("x" * 2001))).status_code == 422
     fake.status = 401  # about our key: not the person's business, and not a reason to sign them out
     r = await wb.get("/api/help/articles")
@@ -191,14 +228,41 @@ async def test_a_script_is_passed_on_only_with_its_reviewed_checksum(
 
 async def test_limits_for_a_person_and_for_the_day(make_wb: WbFactory) -> None:
     wb, fake = await helped(make_wb)
-    codes = [(await tell(wb, "questions", question())).status_code for _ in range(11)]
+    bea = await sign_up(wb)
+    codes = [(await tell(bea, "questions", question())).status_code for _ in range(11)]
     assert codes == [200] * 10 + [429]
-    wb.app.state.help_limiter = Limiter()
-    with psycopg.connect(wb.dsn) as conn:
-        conn.execute("update help_daily set questions = %s", (DAILY_QUESTIONS,))
-    r = await tell(wb, "questions", question())
-    assert r.status_code == 429 and "today" in r.json()["error"]["message"]
-    assert len(fake.sent("questions")) == 10
+
+    def count(who: str, questions: int) -> None:
+        wb.app.state.help_limiter = Limiter()
+        with psycopg.connect(wb.dsn) as conn:
+            conn.execute("update help_daily set questions = %s where who = %s", (questions, who))
+
+    async def refused(who: Wb) -> bool:
+        r = await tell(who, "questions", question())
+        assert r.status_code in (200, 429)
+        return r.status_code == 429 and "today" in r.json()["error"]["message"]
+
+    # One account's share of the day, which takes nothing from everyone's.
+    asker = fake.sent("questions")[0]["user_id"]
+    count(asker, DAILY_PER_ACCOUNT)
+    assert await refused(bea)
+    assert not await refused(wb)
+    # Everyone's share, which doesn't stop the owner.
+    count(asker, 0)
+    assert not await refused(bea)
+    count(EVERYONE, DAILY_QUESTIONS)
+    assert await refused(bea)
+    assert not await refused(wb)
+
+
+async def test_a_service_that_is_down_is_not_asked_on_every_page(make_wb: WbFactory) -> None:
+    wb, fake = await helped(make_wb)
+    fake.status = 500
+    for _ in range(3):
+        assert (await wb.get("/api/help/config")).json() == {"enabled": True}
+    assert len([r for r in fake.seen if r.url.path == "/v1/help/config"]) == 1
+    codes = [(await wb.get(f"/api/help/{path}")).status_code for path in ["config", "static/widget.js"] * 60]
+    assert codes[-2:] == [429, 429]
 
 
 async def test_the_switch_is_saved_for_each_person(make_wb: WbFactory) -> None:
