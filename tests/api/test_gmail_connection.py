@@ -262,7 +262,10 @@ async def test_removed_at_google_then_connected_again(app: Wb, google: Google) -
     assert (await connect(ann, google, ROBIN)).status_code == 200
     await synced(ann)
     google.ended.add(ROBIN)  # removed on Google's account page, or expired
-    assert (await ann.post("/api/sync", {"full": True})).status_code == 502
+    # A 409, not a 5xx: only she can fix it, and a 5xx sets off the error alert. First Google's refusal, then the
+    # answer while it is known.
+    for r in (await ann.post("/api/sync", {"full": True}), await ann.get("/api/labels")):
+        assert (r.status_code, r.json()["error"]["code"]) == (409, "gmail_unavailable")
     assert await state_of(ann) == "needs_reconnect"
     inbox = await ann.get("/api/inbox")  # never the sample mail instead
     assert inbox.json()["threads"] == {} and (await ann.get("/api/session")).json()["mode"]["gmail"] == "real"

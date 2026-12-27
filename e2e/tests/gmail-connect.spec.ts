@@ -79,9 +79,9 @@ test.describe("connect your own Gmail", () => {
     await context.close();
 
     // Access is taken away at Google: the app says so, and reconnecting brings the mail back.
-    allowConsole(httpError(502, "/api/sync"));
-    allowConsole(httpError(502, "/api/inbox"));
-    allowConsole(httpError(502, "/api/labels"));
+    allowConsole(httpError(409, "/api/sync"));
+    allowConsole(httpError(409, "/api/inbox"));
+    allowConsole(httpError(409, "/api/labels"));
     await page.goto(`${GOOGLE_URL}/connections`);
     await page.getByRole("region", { name: ROBIN }).getByRole("button", { name: "Remove access" }).click();
     await page.goto("/");

@@ -393,6 +393,7 @@ export type paths = {
          *     chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
          *     Answers 502 `gmail_unavailable` when Gmail is not connected, and 409 `mail_not_loaded` when it needs a
          *     `checkpoint` (or `full`) to start from.
+         *     A mailbox the person connected themselves and whose access has ended answers 409 `gmail_unavailable`.
          */
         post: operations["syncInbox"];
         delete?: never;
@@ -2291,7 +2292,7 @@ export type components = {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), or an unfinished Fresh Start run (`run_active`). */
+        /** @description A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), an unfinished Fresh Start run (`run_active`), or a mailbox the person connected themselves and whose access has ended, so that they have to reconnect it (`gmail_unavailable`). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -2956,6 +2957,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             502: components["responses"]["BadGateway"];
         };
     };
@@ -3173,6 +3175,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             502: components["responses"]["BadGateway"];
         };
     };
@@ -4034,6 +4037,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
             502: components["responses"]["BadGateway"];
         };
