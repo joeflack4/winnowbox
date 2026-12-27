@@ -63,6 +63,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "fresh_start_usage": ("emails",),
     "sample_mailboxes": ("state", "updated_at"),
     "gmail_connections": ("connected_at",),
+    "gmail_connect_states": ("expires_at",),
     "payment_customers": ("mode", "customer_id", "created_at"),
     "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
 }  # fmt: skip
@@ -81,7 +82,7 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "fresh_start_runs": ("lease_token", "lease_until"),
     "payment_customers": ("open_checkout_id",),
     "gmail_connections": ("id", "sealed", "mailbox_hash"),
-    "gmail_connect_states": ("state_hash", "verifier", "expires_at"),
+    "gmail_connect_states": ("state_hash", "verifier"),
 }
 
 #: Tables the role of a request can't read. They are read by a system connection, always for one person's id.

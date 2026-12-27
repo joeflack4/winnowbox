@@ -95,6 +95,14 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
             "insert into pipeline_steps (user_id, position, key, label) values (%s, 99, 'k', %s) on conflict do nothing",
             (user_id, mark),
         )
+        await conn.execute(
+            "insert into gmail_connections (user_id, sealed, mailbox_hash, connected_at) values (%s, 'x', %s, now())",
+            (user_id, f"{mark}-hash"),
+        )
+        await conn.execute(
+            "insert into gmail_connect_states (user_id, state_hash, verifier, expires_at) values (%s, %s, 'v', now())",
+            (user_id, f"{mark}-state"),
+        )
         cur = await conn.execute("select 1 from fresh_start_batches where user_id = %s", (user_id,))
         assert await cur.fetchone(), "Fresh Start read nothing"
 
