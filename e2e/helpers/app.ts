@@ -15,6 +15,8 @@ export function httpError(status: number, path: string): RegExp {
 
 export const PASSWORD = process.env.E2E_PASSWORD ?? "";
 export const EMAIL = "owner@example.com";
+/** The stand-in for Google (fake_google.py). */
+export const GOOGLE_URL = `http://127.0.0.1:${process.env.E2E_GOOGLE_PORT}`;
 
 type GmailOp =
   | "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids"
@@ -66,6 +68,8 @@ interface Guard {
 interface Fixtures {
   /** False for the login tests: the browser starts with no session. */
   signedIn: boolean;
+  /** Other origins the page may visit: only the stand-in for Google, and only where a test says so. */
+  otherOrigins: string[];
   hooks: Hooks;
   guard: Guard;
   /** Declare a console error that this test provokes on purpose (matched against "text @ url"). */
@@ -83,7 +87,7 @@ interface Collected {
   foreign: string[];
 }
 
-function collect(page: Page, origin: string): Collected {
+function collect(page: Page, origin: string, others: string[]): Collected {
   const found: Collected = { console: [], errors: [], foreign: [] };
   page.on("console", (message) => {
     if (message.type() === "error") found.console.push(`${message.text()} @ ${message.location().url}`);
@@ -91,13 +95,14 @@ function collect(page: Page, origin: string): Collected {
   page.on("pageerror", (error) => found.errors.push(error.message));
   page.on("request", (request) => {
     const url = request.url();
-    if (!url.startsWith(origin) && !url.startsWith("data:") && !url.startsWith("blob:")) found.foreign.push(url);
+    if (!url.startsWith(origin) && !others.some((other) => url.startsWith(other)) && !url.startsWith("data:") && !url.startsWith("blob:")) found.foreign.push(url);
   });
   return found;
 }
 
 export const test = base.extend<Fixtures>({
   signedIn: [true, { option: true }],
+  otherOrigins: [[], { option: true }],
 
   hooks: async ({ playwright, baseURL }, use) => {
     const api = await playwright.request.newContext({ baseURL });
@@ -116,7 +121,7 @@ export const test = base.extend<Fixtures>({
     await use((pattern) => guard.allowed.push(pattern));
   },
 
-  page: async ({ page, hooks, guard, baseURL, signedIn, context }, use) => {
+  page: async ({ page, hooks, guard, baseURL, signedIn, context, otherOrigins }, use) => {
     void hooks; // resets the app before the browser signs in
     const origin = new URL(baseURL ?? "").origin;
     if (signedIn) {
@@ -130,7 +135,7 @@ export const test = base.extend<Fixtures>({
         store.__csp.push(`${event.violatedDirective} ${event.blockedURI}`);
       });
     });
-    const found = collect(page, origin);
+    const found = collect(page, origin, otherOrigins);
 
     await use(page);
 

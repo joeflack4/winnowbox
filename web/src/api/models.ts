@@ -41,6 +41,7 @@ export type SettingsPatch = S["SettingsPatch"];
 export type Classification = S["Classification"];
 export type ClassificationInput = S["ClassificationInput"];
 export type AccountUser = S["AccountUser"];
+export type GmailConnection = S["GmailConnection"];
 export type Feature = AccountUser["features"][number];
 export type PublicConfig = S["PublicConfig"];
 export type AiProviderList = S["AiProviderList"];

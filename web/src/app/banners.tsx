@@ -10,6 +10,10 @@ export function StatusBanners() {
   const runner = status.data?.runner.state;
   const user = session.data?.user;
   const sample = user?.mailbox === "sample";
+  // Somebody else's own Gmail (not the owner's): they reconnect it in Settings, and AI is off for it.
+  const ownGmail = user !== undefined && !user.is_owner && !sample;
+  // Either answer can be the newer one.
+  const lost = ownGmail && (user.mailbox === "not_connected" || gmail === "disconnected");
   const demo = !sample && (gmail === "demo" || runner === "demo" || session.data?.mode.gmail === "demo");
 
   return (
@@ -24,17 +28,23 @@ export function StatusBanners() {
           <strong className="font-medium">Demo mode.</strong> You&rsquo;re looking at made-up mail. Nothing here touches a real mailbox.
         </Banner>
       ) : null}
-      {gmail === "not_connected" ? (
+      {lost ? (
+        <Banner tone="danger" action={<Link to="/settings" className="font-medium text-accent hover:underline">Settings</Link>}>
+          Google no longer accepts the connection to your Gmail. Reconnect it in Settings.
+        </Banner>
+      ) : null}
+      {gmail === "not_connected" && !lost ? (
         <Banner tone="warn" action={<Link to="/settings" className="font-medium text-accent hover:underline">Connections</Link>}>
           Gmail isn&rsquo;t connected yet, so there is no mail to show.
         </Banner>
       ) : null}
-      {gmail === "disconnected" ? (
+      {gmail === "disconnected" && !lost ? (
         <Banner tone="danger" action={<Link to="/settings" className="font-medium text-accent hover:underline">Reconnect steps</Link>}>
           Gmail is disconnected. Reconnect it to see your mail.
         </Banner>
       ) : null}
-      {user?.features.includes("inbox") !== false && (runner === "not_connected" || runner === "disabled") ? (
+      {ownGmail && !lost && runner === "disabled" ? <Banner tone="info">AI features are off for connected Gmail.</Banner> : null}
+      {!ownGmail && user?.features.includes("inbox") !== false && (runner === "not_connected" || runner === "disabled") ? (
         <Banner tone="warn" action={<Link to="/settings" className="font-medium text-accent hover:underline">Connections</Link>}>
           Claude isn&rsquo;t connected. Actions that need Claude are turned off; the rest still work.
         </Banner>

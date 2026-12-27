@@ -12,7 +12,8 @@
     "signing up for Fresh Start only shows Fresh Start and Settings",
     "ignore two emails, Classify all leaves them, stop ignoring one",
     "signing out erases saved mail",
-    "switching an account off blocks its sign-in, and switching it on lets it back"
+    "switching an account off blocks its sign-in, and switching it on lets it back",
+    "a person connects their Gmail, loses access, reconnects and disconnects"
   ],
   "phone-390": [
     "tapping the subject opens the email in place and a second tap closes it"

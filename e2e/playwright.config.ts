@@ -9,7 +9,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_PORT);
 if (!PORT || !process.env.E2E_PASSWORD) {
-  throw new Error("Run the tests with `npm test` in e2e/ (it sets E2E_PORT and E2E_PASSWORD).");
+  throw new Error("Run the tests with `npm test` in e2e/ (it sets E2E_PORT, E2E_GOOGLE_PORT and E2E_PASSWORD).");
 }
 const venvPython = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".venv", "bin", "python");
 const PYTHON = process.env.E2E_PYTHON ?? (existsSync(venvPython) ? venvPython : "python");
@@ -77,7 +77,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: false, // never an existing server or database
     gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
-    env: { E2E_PORT: String(PORT), E2E_PASSWORD: process.env.E2E_PASSWORD },
+    env: { E2E_PORT: String(PORT), E2E_GOOGLE_PORT: process.env.E2E_GOOGLE_PORT ?? "", E2E_PASSWORD: process.env.E2E_PASSWORD },
     stdout: "ignore",
     stderr: "pipe",
     timeout: 90_000,

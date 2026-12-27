@@ -182,6 +182,8 @@ function InboxTools() {
   const classifyAll = useClassifyAll();
   const { toast } = useToast();
   const runnerReady = isRunnerReady(status.data);
+  const user = useSession().data?.user;
+  const offReason = user && !user.is_owner && user.mailbox !== "sample" ? "AI features are off for connected Gmail" : "Claude is not connected";
   const classifyLabel = actions.data?.find((action) => action.handler === "classify_all")?.label ?? "Classify all";
 
   const startClassifyAll = () =>
@@ -198,7 +200,7 @@ function InboxTools() {
               <span className="hidden md:inline">Sync</span>
             </Button>
           </Tooltip>
-          <Tooltip content={runnerReady ? "Ask Claude to label every Uncategorized email" : "Claude is not connected"}>
+          <Tooltip content={runnerReady ? "Ask Claude to label every Uncategorized email" : offReason}>
             <Button
               variant="primary"
               size="sm"
