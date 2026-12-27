@@ -28,10 +28,12 @@ from app.core.idempotency import purge_old_keys
 from app.core.isolation import verify_isolation
 from app.core.migrate import migrate
 from app.core.seed import seed
+from app.gmail.connections import GmailConnections
 from app.gmail.tenants import SampleMailboxes
 from app.help import pages as help_pages
 from app.help.limits import Limiter
 from app.help.service import HelpService
+from app.runner.disabled import DisabledRunner
 
 __all__ = ["purge_expired", "shutdown", "startup"]
 
@@ -61,6 +63,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute("delete from signup_attempts where attempted_at < %s", (now - LOGIN_FAILURE_RETENTION,))
     await conn.execute("delete from known_devices where seen_at < %s", (now - KNOWN_DEVICE_FOR,))
     await conn.execute("delete from google_sign_in_states where expires_at < %s", (now,))
+    await conn.execute("delete from gmail_connect_states where expires_at < %s", (now,))
     await conn.execute("delete from owner_alerts where sent_at < %s", (now - RUN_RETENTION,))
     await conn.commit()
 
@@ -111,6 +114,8 @@ async def startup(app: FastAPI) -> None:
     app.state.gmail = make_gmail(config, config.gmail_secrets) if make_gmail else None
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
     app.state.samples = SampleMailboxes(db)  # for everyone but the owner, whatever the deployed modes are
+    app.state.gmail_connections = GmailConnections(db, config) if config.gmail_connect_secrets else None
+    app.state.no_runner = DisabledRunner()  # for connected mailboxes: no AI reads them
     app.state.sample_runner = make_runner(config_for(config, is_owner=False), None) if make_runner else None
     app.state.billing = _make_billing(config, db)
     app.state.help = _make_help(config)
@@ -135,5 +140,11 @@ async def shutdown(app: FastAPI) -> None:
             await aclose()
         except Exception:
             logger.warning("closing the Gmail client failed")
+    connections: GmailConnections | None = getattr(app.state, "gmail_connections", None)
+    if connections is not None:
+        try:
+            await connections.aclose()
+        except Exception:
+            logger.warning("closing the connected mailboxes failed")
     app.state.gmail = None
     app.state.runner = None

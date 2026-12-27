@@ -62,6 +62,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
                            "archived", "picked", "turned_down", "decided_at", "learned"),
     "fresh_start_usage": ("emails",),
     "sample_mailboxes": ("state", "updated_at"),
+    "gmail_connections": ("connected_at",),
     "payment_customers": ("mode", "customer_id", "created_at"),
     "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
 }  # fmt: skip
@@ -79,6 +80,8 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "sync_state": ("mailbox_hash",),
     "fresh_start_runs": ("lease_token", "lease_until"),
     "payment_customers": ("open_checkout_id",),
+    "gmail_connections": ("id", "sealed", "mailbox_hash"),
+    "gmail_connect_states": ("state_hash", "verifier", "expires_at"),
 }
 
 #: Tables the role of a request can't read. They are read by a system connection, always for one person's id.
@@ -153,6 +156,7 @@ _UNUSED = f"""
   and not exists (select 1 from runs x where x.user_id = u.id)
   and not exists (select 1 from fresh_start_runs x where x.user_id = u.id)
   and not exists (select 1 from fresh_start_usage x where x.user_id = u.id and x.emails > 0)
+  and not exists (select 1 from gmail_connections x where x.user_id = u.id)
   and not exists (select 1 from sample_mailboxes x where x.user_id = u.id)
   and not exists (select 1 from payment_customers x where x.user_id = u.id)
   and not exists (select 1 from idempotency_keys x where x.user_id = u.id)

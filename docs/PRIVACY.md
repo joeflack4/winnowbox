@@ -2,7 +2,7 @@
 
 > **DRAFT. Not in force.** The owner has not approved this text, and no lawyer has checked it. It describes what the code does today. Text in [square brackets] is still to be decided.
 
-Winnowbox helps people sort their email. This page is about a hosted copy of it: one that somebody, the **owner**, runs on the internet, and that other people can make accounts on when the owner allows it. The owner's own Gmail is connected. Other accounts work on a **sample mailbox of made-up emails**: connecting your own Gmail isn't possible yet.
+Winnowbox helps people sort their email. This page is about a hosted copy of it: one that somebody, the **owner**, runs on the internet, and that other people can make accounts on when the owner allows it. The owner's own Gmail is connected. Other accounts work on a **sample mailbox of made-up emails**, unless the owner allows people to connect their own Gmail and you do so.
 
 ## What is kept, and for how long
 
@@ -35,11 +35,21 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
 | If paid plans are on: the payment provider's number for you, your plan, its state and dates. Never card details | Until you delete your account |
 
-**For the owner's own Gmail**, the server reads mail from Gmail and passes it to your browser. To show the inbox it holds the subject, sender name, the other person in the conversation, date and labels of inbox emails **in its memory only**. They are gone when the server stops, which it does by itself soon after nobody uses it. Your browser keeps a signed copy of the same data and gives it back when the server has started again.
+**If you connect your own Gmail**
 
-In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
+| What | How long |
+| --- | --- |
+| The key Google gives us for your mailbox, and the mailbox's address. Both are encrypted, with a key that is not in the database | Until you disconnect or delete your account |
+| A keyed hash of the mailbox's address, so that one mailbox isn't connected to two accounts | The same |
+| While you are at Google's page: a random value for that one trip | Ten minutes at most |
 
-Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
+What the next paragraphs say about the owner's Gmail then goes for yours as well, except that no AI reads it. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history and any saved subjects of that mailbox.
+
+**For a connected Gmail**, the server reads mail from Gmail and passes it to your browser. To show the inbox it holds the subject, sender name, the other person in the conversation, date and labels of inbox emails **in its memory only**. They are gone when the server stops, which it does by itself soon after nobody uses it. Your browser keeps a signed copy of the same data and gives it back when the server has started again.
+
+In Settings you can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
+
+Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
 
 **To stop abuse**
 
@@ -75,7 +85,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Neon (database) | Stores everything in the tables above | Always |
 | Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
-| Google (Gmail) | The changes the owner makes to the owner's own mailbox | The owner's account only |
+| Google (Gmail) | The changes you make to your own mailbox | Only for a connected Gmail |
 | Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |
 | The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
@@ -131,6 +141,8 @@ In your browser, the robot keeps your conversation until you close the tab or si
 - the records a payment provider keeps if you ever paid.
 
 If you have a paid plan, end it first. The owner's account can't be deleted this way.
+
+**Your own Gmail.** You can disconnect it at any time in Settings, or at [myaccount.google.com/connections](https://myaccount.google.com/connections). Winnowbox asks for one permission. With it, it shows your inbox, and labels, archives, trashes and sends when you ask for it. It can't delete email permanently.
 
 **The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can end this access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections). Ending it does not delete what was already stored: today that means deleting the database. [A step that disconnects Gmail and deletes what was stored.]
 

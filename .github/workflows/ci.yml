@@ -232,6 +232,7 @@ jobs:
       LLM_MODEL: ${{ vars.LLM_MODEL }}
       GOOGLE_SIGN_IN: ${{ vars.GOOGLE_SIGN_IN }}
       TURNSTILE: ${{ vars.TURNSTILE }}
+      GMAIL_CONNECT: ${{ vars.GMAIL_CONNECT }}
       SIGNUP_ALERT_PER_HOUR: ${{ vars.SIGNUP_ALERT_PER_HOUR }}
     steps:
       - name: Hide the project number from the log

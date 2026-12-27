@@ -21,7 +21,14 @@ Name                   Meaning
 ``WINNOWBOX_TURNSTILE``  JSON of secret ``winnowbox-turnstile``: ``site_key``, ``secret_key`` of a Cloudflare
                        Turnstile widget, the bot check on sign-up. ``{}`` or unset means it is off: no
                        widget and no call to Cloudflare.
-``<NAME>_FILE``        For each of the five names above, a path to a file holding the same JSON
+``WINNOWBOX_GMAIL_CONNECT``  JSON of secret ``winnowbox-gmail-connect``: ``client_id``, ``client_secret`` of the OAuth
+                       client people connect their own Gmail with, and ``token_key``, the key their tokens are
+                       encrypted with (base64url of 32 random bytes). ``{}`` or unset means it is off.
+``GMAIL_CONNECT``      ``1`` lets people connect and use their own Gmail. Default: off. With the secret but not this,
+                       connected mailboxes are paused and can still be disconnected.
+``GOOGLE_STANDIN_URL``  A local stand-in for Google, for tests and demos (``e2e/fake_google.py``). Only on localhost,
+                       and refused on Cloud Run.
+``<NAME>_FILE``        For each of the names above, a path to a file holding the same JSON
                        (a mounted secret). Used only when ``<NAME>`` itself is not set.
 ``DATABASE_URL``       Postgres address. Wins over ``database_url`` in the core secret (CI, tests).
 ``PUBLIC_BASE_URL``    The app's public origin, for example ``https://app.example.com``. Builds the
@@ -59,6 +66,8 @@ secret value in an error message or in a ``repr``.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 from collections.abc import Mapping
@@ -76,6 +85,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "CoreSecrets",
+    "GmailConnectSecrets",
     "GmailSecrets",
     "GoogleSecrets",
     "PaymentsMode",
@@ -100,6 +110,7 @@ SECRET_ENV_NAMES = {
     "hf": "WINNOWBOX_HF",
     "google": "WINNOWBOX_GOOGLE",
     "turnstile": "WINNOWBOX_TURNSTILE",
+    "gmail_connect": "WINNOWBOX_GMAIL_CONNECT",
 }
 DEFAULT_LLM_MODEL = (
     "openai/gpt-oss-20b:deepinfra"  # one named host, so it is known who reads the emails (docs/research/providers.md)
@@ -174,6 +185,18 @@ class GoogleSecrets:
 
 
 @dataclass(frozen=True, repr=False)
+class GmailConnectSecrets:
+    """The ``winnowbox-gmail-connect`` secret (``app/gmail/connections.py``). Not the owner's ``GmailSecrets``."""
+
+    client_id: str
+    client_secret: str
+    token_key: str
+
+    def __repr__(self) -> str:
+        return "GmailConnectSecrets(<redacted>)"
+
+
+@dataclass(frozen=True, repr=False)
 class TurnstileSecrets:
     """The ``winnowbox-turnstile`` secret (``app/core/turnstile.py``). ``site_key`` is public: the page needs it."""
 
@@ -218,6 +241,9 @@ class Config(BaseSettings):
     turnstile_secrets: TurnstileSecrets | None = Field(default=None, repr=False)
     help_url: str = ""
     help_app_key: str | None = Field(default=None, repr=False)
+    gmail_connect: bool = False
+    gmail_connect_secrets: GmailConnectSecrets | None = Field(default=None, repr=False)
+    google_standin_url: str | None = None
 
     @classmethod
     def settings_customise_sources(
@@ -329,6 +355,34 @@ def _help_settings(env: Mapping[str, str]) -> tuple[str, str | None]:
     return url, key
 
 
+def _gmail_connect_secrets(env: Mapping[str, str]) -> GmailConnectSecrets | None:
+    from app.core.token_box import decode_key
+
+    name = SECRET_ENV_NAMES["gmail_connect"]
+    raw = _read_secret_json(env, name)
+    if raw is None:
+        return None
+    secrets = GmailConnectSecrets(**_required_keys(raw, name, ("client_id", "client_secret", "token_key")))
+    try:
+        decode_key(secrets.token_key)
+    except ValueError:
+        raise ConfigError(f"{name}.token_key must be base64url of 32 bytes") from None
+    return secrets
+
+
+def _standin_url(env: Mapping[str, str]) -> str | None:
+    """The local stand-in for Google. People's codes and tokens go there, so it can only be this computer."""
+    raw = env.get("GOOGLE_STANDIN_URL")
+    if not raw:
+        return None
+    if env.get("K_SERVICE"):
+        raise ConfigError("GOOGLE_STANDIN_URL is refused on Cloud Run")
+    parts = urlsplit(raw)
+    if parts.scheme != "http" or parts.hostname not in LOCAL_HOSTS or parts.path.strip("/") or parts.query:
+        raise ConfigError("GOOGLE_STANDIN_URL must be http://localhost:PORT")
+    return f"http://{parts.netloc}"
+
+
 def _check_public_url(url: str, *, on_cloud_run: bool) -> str:
     parts = urlsplit(url.strip())
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -424,6 +478,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
         "google_secrets": google,
         "turnstile_secrets": turnstile,
+        "gmail_connect": _parse_bool("GMAIL_CONNECT", env.get("GMAIL_CONNECT", "")),
+        "gmail_connect_secrets": _gmail_connect_secrets(env),
+        "google_standin_url": _standin_url(env),
     }
     values["help_url"], values["help_app_key"] = _help_settings(env)
     for field, name in (
@@ -451,23 +508,34 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         raise ConfigError("TEST_HOOKS=1 is refused when GMAIL_MODE=real")
     if config.gmail_mode == "real" and config.runner_mode == "demo":
         raise ConfigError("GMAIL_MODE=real is refused with RUNNER_MODE=demo")
+    if config.gmail_connect and config.gmail_connect_secrets is None:
+        raise ConfigError("GMAIL_CONNECT=1 needs WINNOWBOX_GMAIL_CONNECT")
+    if config.gmail_connect and config.test_hooks and config.google_standin_url is None:
+        raise ConfigError("TEST_HOOKS=1 is refused with GMAIL_CONNECT=1 and the real Google")
     if config.gmail_mode == "real" and config.llm_mode == "fake":
         raise ConfigError("GMAIL_MODE=real is refused with LLM_MODE=fake")
     return config
 
 
-def config_for(config: Config, *, is_owner: bool) -> Config:
+def config_for(config: Config, *, is_owner: bool, connected: bool = False) -> Config:
     """What one person's requests may use. The owner gets the deployed settings. Everyone else gets the sample
-    mailbox and the sample runner, and no secrets at all, whatever the deployment is connected to."""
+    mailbox and the sample runner, and no secrets at all, whatever the deployment is connected to.
+
+    ``connected``: somebody who connected their own Gmail. Their mail is real, so nothing made-up may act on it, and no
+    AI reads it: the runner and the model are off. The only key they get is one derived for their checkpoints."""
     if is_owner:
         return config
+    core = CoreSecrets()
+    if connected and config.core.session_key:
+        key = hmac.new(config.core.session_key.encode(), b"connected mailbox checkpoints", hashlib.sha256)
+        core = CoreSecrets(session_key=key.hexdigest())
     return config.model_copy(
         update={
-            "gmail_mode": "demo",
-            "runner_mode": "demo",
+            "gmail_mode": "real" if connected else "demo",
+            "runner_mode": "disabled" if connected else "demo",
             "runner_delivery": "callback",
             "database_url": "",
-            "core": CoreSecrets(),
+            "core": core,
             "gmail_secrets": None,
             "claude_secrets": None,
             "stripe_secrets": None,
@@ -476,6 +544,8 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
             "turnstile_secrets": None,
             "help_url": "",
             "help_app_key": None,
+            "gmail_connect_secrets": None,
+            **({"llm_mode": "off"} if connected else {}),
         }
     )
 
@@ -483,4 +553,5 @@ def config_for(config: Config, *, is_owner: bool) -> Config:
 def get_config(request: Request) -> Config:
     """FastAPI dependency: the signed-in person's config (``config_for``). With nobody signed in, a stranger's."""
     user = getattr(request.state, "user", None)
-    return config_for(request.app.state.config, is_owner=user is not None and user.is_owner)
+    connected = getattr(request.state, "mailbox", None) is not None  # set by app/api/common.py load_mailbox
+    return config_for(request.app.state.config, is_owner=user is not None and user.is_owner, connected=connected)
