@@ -332,7 +332,7 @@ The app logs every unhandled error with its stack frames and exception type only
 
 1. Delete the Cloud Run service: `gcloud run services delete winnowbox --region YOUR_REGION --project YOUR_PROJECT`.
 2. Run `terraform -chdir=terraform destroy -var-file=winnowbox.tfvars`. It removes only what it created, including the three secrets and their stored values. With `create_deployer = false`, the shared deploy accounts and pool stay as they were.
-3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you set up Google sign-in (step 11), delete its project too, and its secret, which Terraform doesn't know: `gcloud secrets delete winnowbox-google --project YOUR_PROJECT`. Likewise `winnowbox-agents-app-key`, if you turned on the help assistant.
+3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you set up Google sign-in (step 11), delete its project too, and its secret, which Terraform doesn't know: `gcloud secrets delete winnowbox-google --project YOUR_PROJECT`. Likewise `winnowbox-agents-app-key`, if you turned on the help assistant (delete the `HELP_URL` variable and deploy first).
 4. Delete the Claude routine.
 5. Delete the Keychain items: `for s in winnowbox-password winnowbox-agent-token winnowbox-neon-url; do security delete-generic-password -s $s; done`.
 6. Delete the GitHub secrets and variables, or the repository.
@@ -367,7 +367,7 @@ It needs a help service that answers the `/v1/help` requests Winnowbox makes. Th
 
    A repository variable can show in the deploy log, so don't use an address that is itself a secret.
 
-When the app starts, it sends the service the pages it answers from: the user parts of the README, this guide, the privacy policy, the terms and a few more (`app/help/pages.py` lists them). It sends them again only when they have changed. To turn the assistant off again, run `gh variable delete HELP_URL` and deploy.
+When the app starts, it sends the service the pages it answers from: the user parts of the README, this guide, the privacy policy, the terms and a few more (`app/help/pages.py` lists them). It sends them again only when they have changed. To turn the assistant off again, run `gh variable delete HELP_URL` and deploy. To remove it for good, do that first, and only then delete the secret: a deploy that still names a missing secret fails.
 
 **When the service's scripts change,** the app stops passing them on (its log says which one, and there is no robot) until you take in the new version. Read the changes to the four scripts, then, from a copy of them that you trust, write their checksums and deploy:
 

@@ -50,7 +50,7 @@ Two other places in the database do hold subjects, as the tables above say: the 
 | When an account is deleted within a day of being made: that time, with no name, so that the daily sign-up limit holds | About a day |
 | A count of how much AI reading everyone did each day. It names nobody | Kept |
 | If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
-| If the help assistant is on: how many questions everyone asked it that day. It names nobody and holds no question | About 30 days |
+| If the help assistant is on: how many questions each account asked it that day, under the made-up id below, and how many everyone did. No question is kept with them | About two days |
 
 Old records are cleared when the app starts, or when the same kind of thing next happens, so some can stay a little longer than shown.
 
@@ -114,6 +114,8 @@ The owner can turn on a help assistant that answers questions about using Winnow
 So **don't put private details, or parts of emails, in a question.** The service keeps questions, answers and drafts, so that the owner can see which questions no page answers. It deletes the text of questions and answers after 90 days, and the rest of each record after 365 days.
 
 The robot, the help desk and the help pages are drawn by scripts that Winnowbox fetches from the help service and serves as its own. They run in the page like the rest of the app, so this copy passes on only the exact versions that were reviewed: it keeps a checksum (SHA-256) of each, and refuses a script that differs. Then there is no robot until the owner has reviewed the new version.
+
+What you type into the search box of the help pages is part of the web address the page asks for, so it is in the hosting company's request log, which keeps it for 30 days. Questions to the robot are not.
 
 In your browser, the robot keeps your conversation until you close the tab or sign out. You can hide it in Settings.
 
