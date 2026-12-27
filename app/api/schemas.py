@@ -583,6 +583,7 @@ class Settings(Model):
     runner_max_fires_per_hour: int
     runner_max_concurrent_runs: int
     keep_mail_on_server: bool
+    help_assistant: bool
 
 
 _Name100 = Annotated[str, StringConstraints(min_length=1, max_length=100)]
@@ -596,6 +597,7 @@ class SettingsPatch(StrictModel):
     runner_max_fires_per_hour: Annotated[int, Field(ge=1, le=10000, strict=True)] | None = None
     runner_max_concurrent_runs: Annotated[int, Field(ge=1, le=100, strict=True)] | None = None
     keep_mail_on_server: Annotated[bool, Field(strict=True)] | None = None
+    help_assistant: Annotated[bool, Field(strict=True)] | None = None
 
 
 class Category(StrictModel):

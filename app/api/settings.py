@@ -9,14 +9,23 @@ from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_route
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
-from app.core.stores import get_concurrency_cap, get_fire_cap, get_grouping_settings, update_grouping_settings
+from app.core.stores import (
+    get_concurrency_cap,
+    get_fire_cap,
+    get_grouping_settings,
+    get_help_assistant,
+    set_help_assistant,
+    update_grouping_settings,
+)
 from app.domain.models import GroupingSettings
 from app.gmail.headerstore import StoreBusy, choose_store, keeps_on_server
 
 router = session_router()
 
 
-def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int, on_server: bool) -> s.Settings:
+def _view(
+    settings: GroupingSettings, fire_cap: int, concurrency_cap: int, on_server: bool, help_assistant: bool
+) -> s.Settings:
     return s.Settings(
         label_order=list(settings.label_order),
         non_group_prefixes=list(settings.non_group_prefixes),
@@ -26,6 +35,7 @@ def _view(settings: GroupingSettings, fire_cap: int, concurrency_cap: int, on_se
         runner_max_fires_per_hour=fire_cap,
         runner_max_concurrent_runs=concurrency_cap,
         keep_mail_on_server=on_server,
+        help_assistant=help_assistant,
     )
 
 
@@ -47,6 +57,7 @@ async def get_settings(conn: Conn, config: Cfg) -> Response:
             await get_fire_cap(conn, config),
             await get_concurrency_cap(conn, config),
             await keeps_on_server(conn),
+            await get_help_assistant(conn),
         )
     )
 
@@ -63,6 +74,8 @@ async def update_settings(
                 raise ApiError(
                     429, "rate_limited", "A sync is running. Try again in a moment.", headers={"Retry-After": "5"}
                 ) from None
+        if body.help_assistant is not None:
+            await set_help_assistant(conn, body.help_assistant)
         updated = await update_grouping_settings(
             conn,
             label_order=_cleaned(body.label_order),
@@ -78,6 +91,7 @@ async def update_settings(
                 await get_fire_cap(conn, config),
                 await get_concurrency_cap(conn, config),
                 await keeps_on_server(conn),
+                await get_help_assistant(conn),
             )
         )
 

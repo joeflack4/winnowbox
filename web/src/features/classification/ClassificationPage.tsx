@@ -18,6 +18,7 @@ import { labelNameProblem, mergeOrder } from "@/features/settings/reorder";
 import { Switch } from "@/features/settings/Switch";
 import { NavigationGuard } from "./NavigationGuard";
 import { EMPTY_CATEGORY, baseLabelNames, categoryNames, draftFrom, problemsIn, toInput, type CategoryDraft, type RulesDraft } from "./rules";
+import { useBottomBar } from "@/features/help/useBottomBar";
 
 /** Classification rules: what each label means, two switches, and the account skill's status. */
 export function ClassificationPage() {
@@ -64,6 +65,7 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
   const [openName, setOpenName] = useState<string | null>(null);
   const toggle = (name: string) => setOpenName((current) => (current === name ? null : name));
   const save = useSaveClassification();
+  const bottomBar = useBottomBar();
   // Keeping the Claude skill in step is the owner's job alone.
   const owner = useSession().data?.user.is_owner ?? true;
   const { toast } = useToast();
@@ -196,7 +198,7 @@ function RulesForm({ data, labelNames, labelsFailed, allLabelNames }: { data: Cl
         </div>
       </Card>
 
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface/95 px-4 py-3 backdrop-blur">
+      <div ref={bottomBar} className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface/95 px-4 py-3 backdrop-blur">
         <Button type="submit" variant="primary" loading={save.isPending} disabled={!dirty}>
           Save rules
         </Button>

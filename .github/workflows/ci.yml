@@ -248,4 +248,7 @@ jobs:
           service_account: ${{ secrets.GCP_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Deploy and check
+        # Here and not above: the address may hold the project number, which is masked only from here on.
+        env:
+          HELP_URL: ${{ vars.HELP_URL }}
         run: bash scripts/deploy.sh

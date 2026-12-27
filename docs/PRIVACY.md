@@ -50,6 +50,7 @@ Two other places in the database do hold subjects, as the tables above say: the 
 | When an account is deleted within a day of being made: that time, with no name, so that the daily sign-up limit holds | About a day |
 | A count of how much AI reading everyone did each day. It names nobody | Kept |
 | If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
+| If the help assistant is on: how many questions everyone asked it that day. It names nobody and holds no question | About 30 days |
 
 Old records are cleared when the app starts, or when the same kind of thing next happens, so some can stay a little longer than shown.
 
@@ -76,6 +77,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes the owner makes to the owner's own mailbox | The owner's account only |
 | Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |
+| The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
 | Stripe (payments) | Your email address and an account number of ours. You type card details on Stripe's own page | Only if paid plans are on and you choose one |
 
@@ -94,6 +96,26 @@ Not sent: your name, address or account, or anything that links the emails to yo
 When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
 
 Winnowbox also marks an email that seems to give the sorting model orders, to warn you. When you ask to see what was read, it is read from the mailbox again: the text is not kept.
+
+### The help assistant
+
+The owner can turn on a help assistant that answers questions about using Winnowbox. It is run by a separate, private help service that Winnowbox calls. The service uses hosted AI models to search the documentation and write the answers.
+
+**It gets nothing from your mail or your account.** Winnowbox never gives it any email content, email address, label, setting, or the page you are on. The part of the server that talks to it is separate from the parts that read mail. What is sent:
+
+- the question you type;
+- with a follow-up question, the earlier turns of that same chat with the assistant: what you typed to it and what it answered;
+- a made-up id for you, computed from your account number with a key that the service doesn't have, so that limits and ratings work without the service knowing who you are;
+- what you type in the search box of the help pages, and which help page you open;
+- whether an answer helped, if you say so;
+- for the owner, in the help desk: the customer's message typed or pasted there, what was done with a draft, and the edited text;
+- the documentation itself, which is public.
+
+So **don't put private details, or parts of emails, in a question.** The service keeps questions, answers and drafts, so that the owner can see which questions no page answers. It deletes the text of questions and answers after 90 days, and the rest of each record after 365 days.
+
+The robot, the help desk and the help pages are drawn by scripts that Winnowbox fetches from the help service and serves as its own. They run in the page like the rest of the app, so this copy passes on only the exact versions that were reviewed: it keeps a checksum (SHA-256) of each, and refuses a script that differs. Then there is no robot until the owner has reviewed the new version.
+
+In your browser, the robot keeps your conversation until you close the tab or sign out. You can hide it in Settings.
 
 ## Your choices
 

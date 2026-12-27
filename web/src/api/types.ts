@@ -1783,6 +1783,8 @@ export type components = {
             runner_max_concurrent_runs: number;
             /** @description Keep the subjects, senders, dates and labels of the inbox in the server's database. Off by default: then they are only in its memory. */
             keep_mail_on_server: boolean;
+            /** @description Show the help assistant's robot, where the copy has one. On until this person switches it off. */
+            help_assistant: boolean;
         };
         SettingsPatch: {
             label_order?: string[];
@@ -1795,6 +1797,7 @@ export type components = {
             /** @description Whole number from 1 to 100. */
             runner_max_concurrent_runs?: number;
             keep_mail_on_server?: boolean;
+            help_assistant?: boolean;
         };
         Category: {
             /** @description A base label name, no AI prefix. */

@@ -12,6 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { signOut } from "@/features/account/signOut";
+import { HelpRobot } from "@/features/help";
+import { forgetHelpChat } from "@/features/help/chat";
 import { Tooltip } from "@/components/ui/tooltip";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
@@ -46,6 +48,7 @@ export function Layout() {
   const location = useLocation();
 
   if (session.isError && session.error instanceof ApiError && session.error.status === 401) {
+    forgetHelpChat(); // whoever signs in next in this tab starts with an empty chat
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   if (session.isPending) {
@@ -102,6 +105,7 @@ function Shell({ inbox }: { inbox: boolean }) {
           <Outlet />
         </main>
       </div>
+      <HelpRobot />
     </div>
   );
 }
