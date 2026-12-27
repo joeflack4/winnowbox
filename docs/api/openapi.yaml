@@ -1954,7 +1954,7 @@ components:
       enum: [demo, disabled, routine, local]
     SessionInfo:
       type: object
-      required: [csrf_token, mode, app_version, user]
+      required: [csrf_token, mode, app_version, mailbox_id, user]
       properties:
         csrf_token: {type: string}
         mode:
@@ -1964,6 +1964,10 @@ components:
             gmail: {$ref: '#/components/schemas/GmailMode'}
             runner: {$ref: '#/components/schemas/RunnerMode'}
         app_version: {type: string}
+        mailbox_id:
+          type: string
+          nullable: true
+          description: Changes when the person connects another mailbox, or disconnects it (null). Drop everything shown or saved of the one before.
         user: {$ref: '#/components/schemas/AccountUser'}
     GmailState:
       type: string

@@ -1447,6 +1447,8 @@ export type components = {
                 runner: components["schemas"]["RunnerMode"];
             };
             app_version: string;
+            /** @description Changes when the person connects another mailbox, or disconnects it (null). Drop everything shown or saved of the one before. */
+            mailbox_id: string | null;
             user: components["schemas"]["AccountUser"];
         };
         /** @enum {string} */

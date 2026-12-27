@@ -28,6 +28,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
+from app.core.db import OWNER_ID
 from app.domain.models import ThreadHeader
 from app.gmail.base import GmailLabel
 
@@ -341,7 +342,10 @@ def forget_memory(user_id: UUID | None = None) -> None:
 
 async def keeps_on_server(conn: Conn) -> bool:
     """The setting. A yes is locked until this transaction ends, so nothing is written to the database's copy after
-    somebody turned it off."""
+    somebody turned it off. Only the owner has the choice: for a mailbox somebody connected, disconnecting must leave
+    nothing behind, also when a sync is just writing."""
+    if getattr(conn, "user_id", OWNER_ID) != OWNER_ID:
+        return False
     cur = await conn.execute("select value from settings where key = %s for share", (SETTING,))
     row = await cur.fetchone()
     return row is not None and row["value"] is True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -146,15 +147,17 @@ async def post_delete(
         now=clock.now(),
     )
     connections: GmailConnections | None = request.app.state.gmail_connections
-    gmail = await connections.key_of(user.id) if connections is not None else None
     billing: Billing = request.app.state.billing
-    async with billing.closing(user):
-        await delete_account(db, config, user.id, checked_hash=checked, now=clock.now())
-    request.app.state.samples.drop(user.id)
-    if connections is not None:
-        connections.drop(user.id)
-        if gmail is not None and not await connections.revoke(gmail[1]):  # the row is gone with the account
-            logger.warning("the gmail permission of a deleted account was not revoked at google")
+    # The lock: a mailbox that is just being connected is either connected before this, and ended here, or not at all.
+    async with connections.lock(user.id) if connections is not None else nullcontext():
+        gmail = await connections.key_of(user.id) if connections is not None else None
+        async with billing.closing(user):
+            await delete_account(db, config, user.id, checked_hash=checked, now=clock.now())
+        request.app.state.samples.drop(user.id)
+        if connections is not None:
+            connections.drop(user.id)
+            if gmail is not None and not await connections.revoke(gmail[1]):  # the row is gone with the account
+                logger.warning("the gmail permission of a deleted account was not revoked at google")
     logger.info("an account was deleted")  # never whose
     response = Response(status_code=204)
     clear_session_cookie(response, config)

@@ -6,7 +6,7 @@ from fastapi import Depends, Request, Response
 
 from app import __version__
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, answer, gmail_state, runner_of, session_router
+from app.api.common import Cfg, Conn, answer, gmail_state, mailbox_of, runner_of, session_router
 from app.core import clock
 from app.core.auth import (
     SessionData,
@@ -75,6 +75,7 @@ async def get_session(request: Request, config: Cfg, session: SessionData = Depe
         csrf_token=session.csrf_token,
         mode=s.SessionMode(gmail=config.gmail_mode, runner=config.runner_mode),
         app_version=__version__,
+        mailbox_id=None if session.user.is_owner or (mailbox := mailbox_of(request)) is None else str(mailbox.id),
         user=account_view(request, config, session.user),
     )
     return answer(info)

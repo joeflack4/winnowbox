@@ -35,7 +35,9 @@ export function sessionQuery(client: QueryClient) {
       const session = await api.get<SessionInfo>("/api/session");
       setCsrfToken(session.csrf_token);
       const before = client.getQueryData<SessionInfo>(queryKeys.session) ?? lastSession();
-      if (before && before.user.email !== session.user.email) {
+      // Another mailbox counts like another person: another tab may have connected or disconnected Gmail.
+      const other = before && (before.user.email !== session.user.email || (before.mailbox_id ?? null) !== session.mailbox_id);
+      if (other) {
         resetDrafts();
         forgetHelpChat();
         await eraseSavedMail();
