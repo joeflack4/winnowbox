@@ -11,6 +11,7 @@ get an error and an offer to reconnect, never the sample mailbox.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import httpx
 from psycopg import AsyncConnection
@@ -96,6 +98,9 @@ class GmailConnections:
         self._box = TokenBox(config.gmail_connect_secrets.token_key)
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0))  # one for everybody: no cookies used
         self._monotonic = monotonic
+        #: Counts every change of a person's connection, so that an answer read before one isn't remembered after it.
+        self._changes: dict[UUID, int] = {}
+        self._locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._known: OrderedDict[UUID, tuple[float, ConnectedMailbox | None]] = OrderedDict()
 
     def __repr__(self) -> str:
@@ -109,24 +114,28 @@ class GmailConnections:
 
     async def current(self, user_id: UUID) -> ConnectedMailbox | None:
         """This person's connected mailbox, or ``None``."""
-        found = self._known.get(user_id)
-        if found is not None and self._monotonic() - found[0] < REMEMBER_SECONDS:
-            self._known.move_to_end(user_id)
-            return found[1]
-        async with self._db.connection(user_id) as conn:
-            cur = await conn.execute(
-                "select id, sealed, connected_at from gmail_connections where user_id = %s", (user_id,)
-            )
-            row = await cur.fetchone()
-        old = found[1] if found is not None else None
-        if row is None:
-            mailbox = None
-        elif old is not None and old.id == row["id"]:
-            mailbox = old  # the same connection: keep its access token, and that Google refused it
-        else:
-            mailbox = self._open(user_id, row)
-        self._remember(user_id, mailbox)
-        return mailbox
+        while True:
+            found = self._known.get(user_id)
+            if found is not None and self._monotonic() - found[0] < REMEMBER_SECONDS:
+                self._known.move_to_end(user_id)
+                return found[1]
+            changes = self._changes.get(user_id, 0)
+            async with self._db.connection(user_id) as conn:
+                cur = await conn.execute(
+                    "select id, sealed, connected_at from gmail_connections where user_id = %s", (user_id,)
+                )
+                row = await cur.fetchone()
+            if self._changes.get(user_id, 0) != changes:
+                continue  # connected or disconnected meanwhile: what was read may be the state before that
+            old = found[1] if found is not None else None
+            if row is None:
+                mailbox = None
+            elif old is not None and old.id == row["id"]:
+                mailbox = old  # the same connection: keep its access token, and that Google refused it
+            else:
+                mailbox = self._open(user_id, row)
+            self._remember(user_id, mailbox)
+            return mailbox
 
     def _remember(self, user_id: UUID, mailbox: ConnectedMailbox | None) -> None:
         self._known[user_id] = (self._monotonic(), mailbox)
@@ -155,8 +164,14 @@ class GmailConnections:
 
     def drop(self, user_id: UUID) -> None:
         """Forget the client and the headers in memory. The next request reads the database again."""
+        self._changes[user_id] = self._changes.get(user_id, 0) + 1
         self._known.pop(user_id, None)
         forget_memory(user_id)
+
+    def lock(self, user_id: UUID) -> asyncio.Lock:
+        """Held while a person's connection is made, ended, or deleted with the account: one of these at a time. (The
+        app runs as one process.)"""
+        return self._locks.setdefault(user_id, asyncio.Lock())
 
     # ------------------------------------------------------------ connecting
 
@@ -197,15 +212,34 @@ class GmailConnections:
         self, user_id: UUID, *, state: str, code: str | None, error: str | None, now: datetime
     ) -> ConnectedMailbox:
         """The browser is back from Google. Connects the mailbox, or raises ``GmailConnectError``."""
+        async with self.lock(user_id):
+            return await self._finish(user_id, state=state, code=code, error=error, now=now)
+
+    async def _finish(
+        self, user_id: UUID, *, state: str, code: str | None, error: str | None, now: datetime
+    ) -> ConnectedMailbox:
         verifier = await self._take_verifier(user_id, state, now)  # used up, whatever follows
         if error or not code:
             raise GmailConnectError("refused")
         tokens = await gmail_oauth.exchange_code(self._config, code=code, verifier=verifier)
-        address = await gmail_oauth.read_address(self._config, tokens.access_token)
+        try:
+            address = await gmail_oauth.read_address(self._config, tokens.access_token)
+        except GmailConnectError:
+            # Not keeping the token means ending it, or the permission would stay at Google with nobody to end it. But
+            # with a mailbox connected already it may be the same one, and that one would be ended too.
+            if await self.key_of(user_id) is None:
+                await gmail_oauth.revoke(self._config, tokens.refresh_token)
+            raise
         owners = self._config.gmail_secrets
         if owners is not None and _same_mailbox(owners.address, address):
             raise GmailConnectError("in_use")
-        replaced = await self._save(user_id, MailboxKey(tokens.refresh_token, address), now)
+        try:
+            replaced = await self._save(user_id, MailboxKey(tokens.refresh_token, address), now)
+        except GmailConnectError:
+            raise
+        except Exception:
+            await gmail_oauth.revoke(self._config, tokens.refresh_token)  # not stored, so nobody could end it later
+            raise
         self.drop(user_id)
         if replaced is not None:  # another mailbox than before: end the permission nobody uses any more
             await gmail_oauth.revoke(self._config, replaced.refresh_token)
@@ -263,17 +297,15 @@ class GmailConnections:
         """Revoke the token at Google, then delete it and what is kept of the mailbox. Google first: if this stops in
         between, the person can simply do it again. When Google can't be reached our copy is deleted all the same,
         and the answer is ``False``. Nothing connected: ``True``."""
+        async with self.lock(user_id):
+            return await self._disconnect(user_id)
+
+    async def _disconnect(self, user_id: UUID) -> bool:
         found = await self.key_of(user_id)
-        if found is None:
-            self.drop(user_id)
-            return True
-        connection_id, key = found
-        revoked = await self.revoke(key)
+        revoked = True if found is None else await self.revoke(found[1])
         async with self._db.connection(user_id) as conn:
-            cur = await conn.execute(
-                "delete from gmail_connections where user_id = %s and id = %s returning id", (user_id, connection_id)
-            )
-            if await cur.fetchone() is not None:
+            if found is not None:
+                await conn.execute("delete from gmail_connections where user_id = %s", (user_id,))
                 await _forget_mail(conn)
             await conn.execute("delete from gmail_connect_states")  # a trip under way must not connect it again
         self.drop(user_id)

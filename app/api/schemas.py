@@ -260,6 +260,8 @@ class SessionInfo(Model):
     csrf_token: str
     mode: SessionMode
     app_version: str
+    #: Changes when another mailbox is connected, or none: what a browser shows of the one before is then dropped.
+    mailbox_id: str | None
     user: AccountUser
 
 

@@ -46,7 +46,7 @@ function changes(results: ThreadResult[], changed: string[], removed: string[]) 
 
 export const handlers: RequestHandler[] = [
   http.get("/api/health", () => HttpResponse.json({ ok: true })),
-  http.get("/api/session", () => HttpResponse.json({ csrf_token: "test-csrf", mode: mockDb.mode, app_version: "test", user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample", has_password: true } })),
+  http.get("/api/session", () => HttpResponse.json({ csrf_token: "test-csrf", mode: mockDb.mode, app_version: "test", mailbox_id: null, user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample", has_password: true } })),
   http.get("/api/status", () => HttpResponse.json(mockDb.status)),
   http.get("/api/help/config", () => HttpResponse.json({ enabled: false })),
   http.get("/api/gmail/connection", () => HttpResponse.json({ available: false, state: "not_connected", address: null, connected_at: null })),

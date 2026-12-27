@@ -313,7 +313,7 @@ Off until you do all of this. Without it, everybody but you works on the sample 
 
 **To turn it off**, set the variable to `paused` and deploy: connected mailboxes are no longer used, people see the sample mailbox, and they can still disconnect. With `0` the app has no key any more, so it can't revoke anything at Google: use that only when nobody is connected.
 
-**What is kept.** One row for each person in `gmail_connections`: Google's refresh token and the mailbox's address, encrypted with AES-256-GCM and tied to that person, plus a keyed hash of the address. The key is only in Secret Manager. If it is lost or replaced, everybody has to connect again. Disconnecting, and deleting the account, revoke the token at Google and delete the row.
+**What is kept.** One row for each person in `gmail_connections`: Google's refresh token and the mailbox's address, encrypted with AES-256-GCM and tied to that person, plus a keyed hash of the address. The key is only in Secret Manager. If it is lost or replaced, everybody has to connect again. Disconnecting, and deleting the account, revoke the token at Google and delete the row (with `GMAIL_CONNECT` at `1` or `paused`).
 
 **No AI on connected mail.** Classify, Claude skills and Fresh Start stay off for these mailboxes, until [Google's rule for AI tools](research/google-ai-tools-rule.md) is settled.
 

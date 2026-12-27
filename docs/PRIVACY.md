@@ -43,11 +43,11 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | A keyed hash of the mailbox's address, so that one mailbox isn't connected to two accounts | The same |
 | While you are at Google's page: a random value for that one trip | Ten minutes at most |
 
-What the next paragraphs say about the owner's Gmail then goes for yours as well, except that no AI reads it. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history and any saved subjects of that mailbox.
+What the next paragraphs say about the owner's Gmail then goes for yours as well, except that no AI reads it. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history of that mailbox. If Google can't be reached, the key is deleted all the same and the app says so: then also remove Winnowbox at [myaccount.google.com/connections](https://myaccount.google.com/connections). Do that too if your account is switched off, because you can't sign in to disconnect then.
 
 **For a connected Gmail**, the server reads mail from Gmail and passes it to your browser. To show the inbox it holds the subject, sender name, the other person in the conversation, date and labels of inbox emails **in its memory only**. They are gone when the server stops, which it does by itself soon after nobody uses it. Your browser keeps a signed copy of the same data and gives it back when the server has started again.
 
-In Settings you can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
+In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
 
 Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
 
@@ -66,7 +66,7 @@ Old records are cleared when the app starts, or when the same kind of thing next
 
 Accounts that are never used are not removed today. [Whether to remove them, and after how long.]
 
-**Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days.
+**Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days. When you come back from Google's page, that address contains Google's one-time code. It is used up at once, and is worth nothing without a secret that only the server has.
 
 **Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
 

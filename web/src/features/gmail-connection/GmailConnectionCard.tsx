@@ -60,6 +60,7 @@ export function GmailConnectionCard() {
               Connected: <strong className="font-medium break-all">{data.address}</strong>
               {data.connected_at ? `, since ${new Date(data.connected_at).toLocaleDateString("en-US", { dateStyle: "long" })}` : ""}.
             </p>
+            {data.available ? null : <p>It is paused for now, so you see the sample mailbox.</p>}
             {disconnectButton}
           </>
         ) : (

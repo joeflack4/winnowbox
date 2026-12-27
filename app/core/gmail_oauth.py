@@ -52,7 +52,7 @@ SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 #: Google's redirect. The page sends the code on with the session and the CSRF token.
 CALLBACK_PATH = "/gmail/callback"
 HTTP_TIMEOUT_SECONDS = 10.0
-REVOKE_TRIES = 3
+TRIES = 3
 MAX_VALUE = 4096
 
 
@@ -214,14 +214,20 @@ def refresher(config: Config, refresh_token: str) -> Callable[[], tuple[str, flo
 
 async def read_address(config: Config, access_token: str) -> str:
     """The mailbox's own address, from Gmail's profile."""
-    try:
-        async with _client() as client:
-            response = await client.get(
-                endpoints(config).gmail + "profile", headers={"Authorization": f"Bearer {access_token}"}
-            )
-        data = response.json() if response.status_code == 200 else None
-    except (httpx.HTTPError, ValueError):
-        raise GmailConnectError("unavailable") from None
+    data = None
+    for attempt in range(TRIES):
+        if attempt:
+            await asyncio.sleep(0.5 * attempt)
+        try:
+            async with _client() as client:
+                response = await client.get(
+                    endpoints(config).gmail + "profile", headers={"Authorization": f"Bearer {access_token}"}
+                )
+            if response.status_code == 200:
+                data = response.json()
+                break
+        except (httpx.HTTPError, ValueError):
+            continue
     found = data.get("emailAddress") if isinstance(data, dict) else None
     address = normalize_email(found) if isinstance(found, str) else None
     if address is None:
@@ -232,7 +238,7 @@ async def read_address(config: Config, access_token: str) -> str:
 async def revoke(config: Config, refresh_token: str) -> bool:
     """End the permission at Google. It ends for every token of this mailbox and this client. ``True`` also when
     Google says that the token was dead already; ``False`` when Google couldn't be reached."""
-    for attempt in range(REVOKE_TRIES):
+    for attempt in range(TRIES):
         if attempt:
             await asyncio.sleep(0.5 * attempt)
         try:

@@ -6,12 +6,14 @@ address and that the verifier matches the S256 challenge. All people and mail ar
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -28,7 +30,7 @@ from app.core.gmail_oauth import GOOGLE, SCOPE
 from app.core.token_box import MailboxKey, TokenBox, TokenBoxError
 from app.gmail.fake import FakeGmail
 from tests.api.test_isolation import sign_up
-from tests.conftest import ORIGIN, Wb, WbFactory
+from tests.conftest import ORIGIN, Wb, WbFactory, patch
 from tests.gmail.gmail_server import GmailServer
 from tests.pgfixtures import system_connect
 
@@ -59,6 +61,8 @@ class Google:
     access: dict[str, str] = field(default_factory=dict)
     ended: set[str] = field(default_factory=set)
     made: int = 0
+    profile_works: bool = True
+    hold: asyncio.Event | None = None
 
     def consent(self, url: str, address: str) -> dict[str, str]:
         """Somebody says yes on the consent page. Returns what Google adds to the callback address."""
@@ -108,7 +112,11 @@ class Google:
         address = self.access.get(request.headers["authorization"].removeprefix("Bearer "), "")
         if not address or address in self.ended:
             return httpx.Response(401, json={"error": {"code": 401, "status": "UNAUTHENTICATED"}})
+        if self.hold is not None:
+            await self.hold.wait()
         if request.url.path.endswith("/profile"):
+            if not self.profile_works:
+                return httpx.Response(503)
             profile = await self.mailboxes[address].backend.profile()
             return httpx.Response(200, json={"emailAddress": address, "historyId": profile.history_id})
         return await self.mailboxes[address].handle(request)
@@ -305,3 +313,71 @@ async def test_switched_off_or_paused(make_wb: WbFactory, google: Google) -> Non
     assert seen["available"] is False and seen["state"] == "connected"
     assert (await ann.send("DELETE", "/api/gmail/connection")).json() == {"revoked": True}
     await ann.client.aclose()
+
+
+async def test_disconnecting_wins_over_whatever_is_under_way(app: Wb, google: Google) -> None:
+    ann = await sign_up(app, "ann@example.com")
+    await connect(ann, google, ROBIN)
+    connections = app.app.state.gmail_connections
+    [row] = await rows(app, "select user_id from gmail_connections")
+    # Another tab reads the row just before the disconnect, and answers after it.
+    connections._known.clear()
+    real, reading, go_on = app.app.state.pool.connection, asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def slow(user_id: Any) -> AsyncIterator[Any]:
+        async with real(user_id) as conn:
+            yield conn
+        if not reading.is_set():
+            reading.set()
+            await go_on.wait()
+
+    patch(app.app.state.pool, "connection", slow)
+    other_tab = asyncio.create_task(connections.current(row["user_id"]))
+    await reading.wait()
+    google.revoke_status = 503
+    trip = await back(ann, google, SAM)
+    gone, late = await asyncio.gather(
+        ann.send("DELETE", "/api/gmail/connection"), ann.post("/api/gmail/connection/finish", trip)
+    )
+    assert gone.json() == {"revoked": False} and late.status_code == 400
+    go_on.set()
+    assert await other_tab is None and await state_of(ann) == "not_connected"
+    assert await rows(app, "select 1 as x from gmail_connections") == []
+
+
+async def test_a_permission_that_is_not_kept_is_ended_at_google(app: Wb, google: Google) -> None:
+    ann = await sign_up(app, "ann@example.com")
+    google.profile_works = False
+    assert (await connect(ann, google, ROBIN)).status_code == 502
+    assert google.ended == {ROBIN}
+    google.profile_works = True
+
+    async def broken(*_: Any) -> None:
+        raise OSError
+
+    patch(app.app.state.gmail_connections, "_save", broken)
+    assert (await connect(ann, google, SAM)).status_code == 500
+    assert google.ended == {ROBIN, SAM}
+
+
+async def test_one_person_waiting_for_gmail_does_not_stop_the_owner(app: Wb, google: Google) -> None:
+    ann = await sign_up(app, "ann@example.com")
+    await connect(ann, google, ROBIN)
+    await synced(ann)
+    google.hold = asyncio.Event()
+    waiting = [asyncio.create_task(ann.get(f"/api/threads/only-{ROBIN[:3]}")) for _ in range(12)]
+    try:
+        await asyncio.sleep(0.5)
+        assert (await asyncio.wait_for(app.get("/api/status"), 5)).status_code == 200
+    finally:
+        google.hold.set()
+    assert {r.status_code for r in await asyncio.gather(*waiting)} == {200}
+
+
+async def test_connected_mail_is_never_kept_in_the_database(app: Wb, google: Google) -> None:
+    ann = await sign_up(app, "ann@example.com")
+    await connect(ann, google, ROBIN)
+    assert (await ann.send("PATCH", "/api/settings", {"keep_mail_on_server": True})).status_code == 422
+    await synced(ann)
+    assert await rows(app, "select 1 as x from threads_cache") == []

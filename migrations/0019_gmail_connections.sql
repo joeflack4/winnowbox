@@ -1,4 +1,4 @@
--- Connecting one's own Gmail in the web app (app/core/gmail_oauth.py, app/core/gmail_connections.py).
+-- Connecting one's own Gmail in the web app (app/core/gmail_oauth.py, app/gmail/connections.py).
 --
 -- One row per person who connected a mailbox. "sealed" is AES-256-GCM: Google's refresh token and the mailbox's
 -- address, encrypted with a key that is only in the secret winnowbox-gmail-connect, and tied to the row's person, so
