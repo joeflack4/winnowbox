@@ -134,7 +134,7 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0019_gmail_connections.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 16}
+        assert await cur.fetchone() == {"n": 17}
     finally:
         for c in conns:
             await c.close()
