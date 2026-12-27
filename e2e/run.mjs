@@ -48,6 +48,7 @@ if (!webIsCurrent()) {
 const env = {
   ...process.env,
   E2E_PORT: String(await freePort()),
+  E2E_GOOGLE_PORT: String(await freePort()),
   E2E_PASSWORD: randomBytes(24).toString("base64url"),
 };
 delete env.DATABASE_URL; // never an existing database

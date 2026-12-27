@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Sparkles } from "lucide-react";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "@/api/client";
+import { useSession } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
 import type { FreshStartOverview, FreshStartRun, FreshStartRunRequest } from "@/api/models";
 import { useApiMutation } from "@/api/mutations";
@@ -68,6 +69,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const validLimit = Number.isInteger(limit) && limit >= 1 && limit <= max;
   const { demo, unlabelled_count: count } = overview;
   const connected = overview.mailbox !== "not_connected";
+  const ownGmail = useSession().data?.user.is_owner === false && overview.mailbox !== "sample";
 
   const start = useApiMutation<FreshStartRunRequest, FreshStartRun>({
     send: async (body, ctx) => {
@@ -199,7 +201,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
         </div>
 
         {demo.remaining === 0 ? <Banner tone="warn">This is a demo version, and you&rsquo;ve used its {demo.limit} emails.</Banner> : null}
-        {!overview.ai_available ? <Banner tone="warn">Unavailable right now. Please check back later.</Banner> : null}
+        {!overview.ai_available ? <Banner tone="warn">{ownGmail ? "AI features are off for connected Gmail, so Fresh Start can't run on it." : "Unavailable right now. Please check back later."}</Banner> : null}
         {!connected ? <Banner tone="warn">No mailbox is connected.</Banner> : null}
 
         <div className="flex flex-wrap gap-2">
