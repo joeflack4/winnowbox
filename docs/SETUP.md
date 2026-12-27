@@ -281,6 +281,44 @@ security delete-generic-password -s winnowbox-agent-token
 .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT
 ```
 
+### Let people connect their own Gmail (optional)
+
+Off until you do all of this. Without it, everybody but you works on the sample mailbox. With it, Settings shows them **Connect Gmail**. Your own connection from step 8 stays as it is and isn't part of this.
+
+**Who can use it.** `gmail.modify` is one of Google's restricted permissions, and Google hasn't verified this app. So only people you put on a test list (100 at most) can connect, Google shows them a warning first, and each connection ends after 7 days. Then the app says so and offers **Reconnect**. Verification for everybody costs money and a yearly outside check ([issue #49](https://github.com/joeflack4/winnowbox/issues/49)).
+
+1. [Create a Google Cloud project](https://console.cloud.google.com/projectcreate) for it, for example "Winnowbox Gmail". Not the sign-in one: the test list and the warning belong to a whole project. It needs no billing.
+2. In that project, [enable the Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com).
+3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), choose **Get started**: app name "Winnowbox", a support email, audience **External**, a contact email, and agree to the policy.
+4. On [Audience](https://console.cloud.google.com/auth/audience), leave the status on **Testing** and add each person's Google address under **Test users**.
+5. On [Data access](https://console.cloud.google.com/auth/scopes), choose **Add or remove scopes**, add only `https://www.googleapis.com/auth/gmail.modify`, and save.
+6. On [Clients](https://console.cloud.google.com/auth/clients), create a client of type **Web application** with this **Authorised redirect URI**, and keep the page open:
+
+   ```
+   https://YOUR-ADDRESS/gmail/callback
+   ```
+
+7. Make the secret and let the app's account read it, as in step 6 of the sign-in above, but with the name `winnowbox-gmail-connect`. Then store the client. The script asks with hidden input, and makes the key that people's tokens are encrypted with:
+
+   ```bash
+   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --gmail-connect
+   ```
+
+8. Turn it on and deploy:
+
+   ```bash
+   gh variable set GMAIL_CONNECT --body 1
+   git commit --allow-empty -m "Let people connect their Gmail" && git push
+   ```
+
+**To turn it off**, set the variable to `paused` and deploy: connected mailboxes are no longer used, people see the sample mailbox, and they can still disconnect. With `0` the app has no key any more, so it can't revoke anything at Google: use that only when nobody is connected.
+
+**What is kept.** One row for each person in `gmail_connections`: Google's refresh token and the mailbox's address, encrypted with AES-256-GCM and tied to that person, plus a keyed hash of the address. The key is only in Secret Manager. If it is lost or replaced, everybody has to connect again. Disconnecting, and deleting the account, revoke the token at Google and delete the row (with `GMAIL_CONNECT` at `1` or `paused`).
+
+**No AI on connected mail.** Classify, Claude skills and Fresh Start stay off for these mailboxes, until [Google's rule for AI tools](research/google-ai-tools-rule.md) is settled.
+
+**Try it on your computer** without Google: `e2e/fake_google.py` stands in for it, with made-up people and mail (`npm test -- gmail-connect` in `e2e/`).
+
 ### Bot check on sign-up (optional)
 
 Off until you do all of this. With it off, the sign-up page shows nothing extra and the app never contacts Cloudflare. With it on, making an account with a password needs a passed [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check. Signing up with Google doesn't, because Google does its own checks. Turnstile is free; you need a Cloudflare account, but your app doesn't have to be hosted there.

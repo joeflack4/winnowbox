@@ -143,6 +143,7 @@ class RealGmail:
         refresh_token: str,
         address: str,
         http: httpx.AsyncClient | None = None,
+        base_url: str = BASE_URL,
         token_refresher: TokenRefresher | None = None,
         bucket: TokenBucket | None = None,
         clock: Callable[[], float] = time.time,
@@ -153,6 +154,7 @@ class RealGmail:
         self._owns_http = http is None
         self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0))
         self._refresher = token_refresher or _google_refresher(client_id, client_secret, refresh_token)
+        self._base_url = base_url
         self._bucket = bucket or TokenBucket(clock=time.monotonic)
         self._clock = clock
         self._sleep = sleep
@@ -219,7 +221,11 @@ class RealGmail:
             retry_after: float | None = None
             try:
                 response = await self._http.request(
-                    method, BASE_URL + path, params=params, json=json, headers={"Authorization": f"Bearer {token}"}
+                    method,
+                    self._base_url + path,
+                    params=params,
+                    json=json,
+                    headers={"Authorization": f"Bearer {token}"},
                 )
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 last: GmailError = GmailUnavailable("could not connect to Gmail")  # never sent: safe to retry

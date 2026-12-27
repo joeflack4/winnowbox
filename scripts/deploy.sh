@@ -8,6 +8,8 @@
 # RUNNER_DELIVERY (callback|connector, default callback), SIGNUPS_OPEN (1 lets anyone make an account, default 0),
 # LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL,
 # GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0),
+# GMAIL_CONNECT (1 lets people connect their own Gmail and needs the secret winnowbox-gmail-connect; paused keeps the
+# secret, so that people can still disconnect, but uses no connected mailbox; default 0),
 # TURNSTILE (1 turns on the bot check on sign-up and needs the secret winnowbox-turnstile, default 0),
 # SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10),
 # DB_LOGINS (single|split, default single; split means the database has separate logins: the migrations run here,
@@ -29,6 +31,7 @@ LLM_MODEL="${LLM_MODEL:-}"
 GOOGLE_SIGN_IN="${GOOGLE_SIGN_IN:-0}"
 DB_LOGINS="${DB_LOGINS:-single}"
 TURNSTILE="${TURNSTILE:-0}"
+GMAIL_CONNECT="${GMAIL_CONNECT:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
 HELP_URL="${HELP_URL:-}"
 SERVICE="winnowbox"
@@ -40,6 +43,7 @@ case "$SIGNUPS_OPEN" in 0 | 1) ;; *) echo "SIGNUPS_OPEN must be 0 or 1." >&2; ex
 case "$GOOGLE_SIGN_IN" in 0 | 1) ;; *) echo "GOOGLE_SIGN_IN must be 0 or 1." >&2; exit 2 ;; esac
 case "$DB_LOGINS" in single) ;; split) : "${DATABASE_OWNER_URL:?DB_LOGINS=split needs DATABASE_OWNER_URL}" ;; *) echo "DB_LOGINS must be single or split." >&2; exit 2 ;; esac
 case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;; esac
+case "$GMAIL_CONNECT" in 0 | 1 | paused) ;; *) echo "GMAIL_CONNECT must be 0, 1 or paused." >&2; exit 2 ;; esac
 [[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
 [[ "$HELP_URL" =~ ^(https://[A-Za-z0-9.-]+(:[0-9]+)?/?)?$ ]] || { echo "HELP_URL must be an https address without a path." >&2; exit 2; }
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
@@ -68,6 +72,10 @@ ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${
 if [ -n "$HELP_URL" ]; then
   ENV_VARS="$ENV_VARS,HELP_URL=$HELP_URL"
   SECRETS="$SECRETS,HELP_APP_KEY=winnowbox-agents-app-key:latest"
+fi
+if [ "$GMAIL_CONNECT" != 0 ]; then
+  SECRETS="$SECRETS,WINNOWBOX_GMAIL_CONNECT=winnowbox-gmail-connect:latest"
+  [ "$GMAIL_CONNECT" = 1 ] && ENV_VARS="$ENV_VARS,GMAIL_CONNECT=1"
 fi
 
 # With separate logins the app can't migrate, so it happens here, before the new version starts. The owner's address

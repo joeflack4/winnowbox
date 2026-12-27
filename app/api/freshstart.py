@@ -41,7 +41,7 @@ from app.fresh_start import store
 from app.fresh_start.ai_providers import AI_PROVIDERS
 from app.fresh_start.engine import MAX_PER_RUN, Worker, read_excerpt, step
 from app.fresh_start.labels import PRESETS, match_presets, run_labels, unknown_presets
-from app.fresh_start.llm import FakeProvider, LlmProvider, make_provider
+from app.fresh_start.llm import FakeProvider, LlmProvider, OffProvider, make_provider
 from app.fresh_start.review import Decisions, UnknownProposal, approve, reject, undo
 from app.fresh_start.store import Conn, Db, Limits, RunActive
 from app.gmail.base import GmailClient, GmailError, GmailLabel, GmailNotFound
@@ -122,6 +122,8 @@ def _deployed(request: Request) -> Config:
 
 
 def _provider(request: Request) -> LlmProvider:
+    if getattr(request.state, "mailbox", None) is not None:
+        return OffProvider()  # somebody's own Gmail: no AI reads it, and nothing made-up judges it
     state = request.app.state
     provider: LlmProvider | None = getattr(state, "llm", None)
     if provider is None:

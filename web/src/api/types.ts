@@ -196,6 +196,70 @@ export type paths = {
         patch: operations["updateAccount"];
         trace?: never;
     };
+    "/api/gmail/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The person's own Gmail, if they connected it.
+         * @description `available` is false for the owner, whose mailbox is part of the deployment, and when the feature is off.
+         */
+        get: operations["getGmailConnection"];
+        put?: never;
+        post?: never;
+        /**
+         * Revoke the token at Google and delete it here.
+         * @description CSRF token and Origin, no idempotency key. `revoked` is false when Google could not be reached; the copy here is deleted all the same.
+         */
+        delete: operations["deleteGmailConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gmail/connection/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin connecting a Gmail account (OAuth 2.0, authorization code with PKCE).
+         * @description CSRF token and Origin, no idempotency key. Send the browser to `url`. Google sends it back to the page `/gmail/callback`.
+         */
+        post: operations["startGmailConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gmail/connection/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand over what Google sent the browser back with.
+         * @description CSRF token and Origin, no idempotency key: a state works once, for ten minutes, and only for the person who started. 400 `gmail_connect_refused`, `gmail_connect_expired` or `gmail_permission_missing`, 409 `gmail_in_use`, 502 `gmail_unavailable`.
+         */
+        post: operations["finishGmailConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/export": {
         parameters: {
             query?: never;
@@ -1257,7 +1321,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1317,6 +1381,30 @@ export type components = {
                 }[];
             };
         };
+        /**
+         * @description `needs_reconnect`: Google no longer accepts the connection (it expired, or was removed there).
+         * @enum {string}
+         */
+        GmailConnectionState: "not_connected" | "connected" | "needs_reconnect";
+        GmailConnection: {
+            available: boolean;
+            state: components["schemas"]["GmailConnectionState"];
+            address: string | null;
+            /** Format: date-time */
+            connected_at: string | null;
+        };
+        GmailConnectionStart: {
+            url: string;
+        };
+        /** @description What Google added to the callback address: `code`, or `error` when it was refused. */
+        GmailConnectionFinish: {
+            state: string;
+            code?: string | null;
+            error?: string | null;
+        };
+        GmailDisconnected: {
+            revoked: boolean;
+        };
         PublicConfig: {
             signups_open: boolean;
             google_sign_in: boolean;
@@ -1359,6 +1447,8 @@ export type components = {
                 runner: components["schemas"]["RunnerMode"];
             };
             app_version: string;
+            /** @description Changes when the person connects another mailbox, or disconnects it (null). Drop everything shown or saved of the one before. */
+            mailbox_id: string | null;
             user: components["schemas"]["AccountUser"];
         };
         /** @enum {string} */
@@ -2530,6 +2620,130 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    getGmailConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnection"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteGmailConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailDisconnected"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startGmailConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Google's consent page for this one trip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnectionStart"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    finishGmailConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GmailConnectionFinish"];
+            };
+        };
+        responses: {
+            /** @description Connected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnection"];
+                };
+            };
+            /** @description Not connected. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            /** @description Google could not be reached. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     exportAccount: {

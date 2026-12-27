@@ -27,6 +27,9 @@ tests/test_app.py::test_health_needs_no_session
 tests/test_app.py::test_security_headers_on_every_response
 tests/test_app.py::test_test_hooks_refused_with_real_gmail
 
+# --- connecting one's own Gmail ---
+tests/api/test_gmail_connection.py
+
 # --- sign-in, sessions, lockout, CSRF, idempotency ---
 tests/unit/core/test_csrf.py
 tests/unit/core/test_auth.py::test_hash_and_verify

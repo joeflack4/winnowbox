@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from fastapi import Request
 from psycopg import AsyncConnection, AsyncCursor
@@ -42,6 +43,10 @@ __all__ = ["ADMIN_ROLE", "APP_ROLE", "BILLING_ROLE", "OWNER_ID", "Database", "Us
 #: Most connections one process holds open at once.
 MAX_CONNECTIONS = 10
 SYSTEM_CONNECTIONS = 5
+#: A request can hold its connection while Gmail is slow. So one person has this many such requests at work at a time,
+#: and everybody but the owner together this many; the others wait. The owner always finds a connection.
+REQUESTS_PER_PERSON = 3
+REQUESTS_OF_OTHERS = 7
 CONNECT_TIMEOUT_SECONDS = 15
 #: The role that row-level security applies to (migration 0006).
 APP_ROLE = "winnowbox_app"
@@ -128,6 +133,8 @@ class Database:
         self._slots = asyncio.Semaphore(max_connections)
         # Separate, so a request that holds its own connection and needs a system one can't wait for itself.
         self._system_slots = asyncio.Semaphore(SYSTEM_CONNECTIONS)
+        self._others = asyncio.Semaphore(REQUESTS_OF_OTHERS)
+        self._turns: WeakValueDictionary[UUID, asyncio.Semaphore] = WeakValueDictionary()
 
     def __repr__(self) -> str:
         return "Database(<dsn hidden>)"
@@ -207,6 +214,17 @@ class Database:
         async with self._use(self._system_slots, lambda: self._connect(self._dsn)) as conn:
             yield conn
 
+    @asynccontextmanager
+    async def turn(self, user_id: UUID) -> AsyncIterator[None]:
+        """Wait for one's turn before a request takes its connection. Only for ``get_conn``: a connection opened
+        inside a request must not wait for a turn that the request itself has."""
+        if user_id == OWNER_ID:
+            yield
+            return
+        own = self._turns.setdefault(user_id, asyncio.Semaphore(REQUESTS_PER_PERSON))
+        async with own, self._others:
+            yield
+
     async def close(self) -> None:
         """Nothing is kept open between requests, so there is nothing to close."""
 
@@ -220,5 +238,5 @@ async def get_conn(request: Request) -> AsyncIterator[AsyncConnection[dict[str, 
     if user is None:
         raise ApiError(401, "unauthorized", "Sign in required")
     db: Database = request.app.state.pool
-    async with db.connection(user.id) as conn:
+    async with db.turn(user.id), db.connection(user.id) as conn:
         yield conn

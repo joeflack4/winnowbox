@@ -72,6 +72,10 @@ ErrorCode = Literal[
     "run_active",
     "result_invalid",
     "mail_not_loaded",
+    "gmail_connect_refused",
+    "gmail_connect_expired",
+    "gmail_permission_missing",
+    "gmail_in_use",
     "gmail_unavailable",
     "runner_unavailable",
     "internal_error",
@@ -82,6 +86,7 @@ Mailbox = Literal["gmail", "sample", "not_connected"]
 GmailMode = Literal["demo", "real"]
 RunnerMode = Literal["demo", "disabled", "routine", "local"]
 GmailState = Literal["connected", "demo", "not_connected", "disconnected"]
+GmailConnectionState = Literal["not_connected", "connected", "needs_reconnect"]
 RunnerState = Literal["connected", "demo", "disabled", "not_connected"]
 Delivery = Literal["callback", "connector"]
 SectionKind = Literal["uncategorized", "base", "ai", "ignored"]
@@ -221,6 +226,31 @@ class OwnerAccountPatch(StrictModel):
     enabled: bool
 
 
+class GmailConnection(Model):
+    """A person's own Gmail. ``available``: connecting is possible for them."""
+
+    available: bool
+    state: GmailConnectionState
+    address: str | None
+    connected_at: datetime | None
+
+
+class GmailConnectionStart(Model):
+    url: str
+
+
+class GmailConnectionFinish(StrictModel):
+    """What Google added to the callback address: ``code``, or ``error`` when it was refused."""
+
+    state: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    code: Annotated[str, StringConstraints(min_length=1, max_length=2048)] | None = None
+    error: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
+
+
+class GmailDisconnected(Model):
+    revoked: bool
+
+
 class SessionMode(Model):
     gmail: GmailMode
     runner: RunnerMode
@@ -230,6 +260,8 @@ class SessionInfo(Model):
     csrf_token: str
     mode: SessionMode
     app_version: str
+    #: Changes when another mailbox is connected, or none: what a browser shows of the one before is then dropped.
+    mailbox_id: str | None
     user: AccountUser
 
 

@@ -34,6 +34,7 @@ from app.api import (
     billing,
     classification,
     freshstart,
+    gmail_connection,
     google,
     inbox,
     labels,
@@ -58,6 +59,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     session.router,
     account.router,
     google.router,
+    gmail_connection.router,
     inbox.router,
     threads.router,
     labels.router,
@@ -210,7 +212,10 @@ def _add_static(app: FastAPI, dist: Path) -> None:
             if candidate.is_file() and candidate.is_relative_to(dist):
                 headers = {"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else {}
                 return FileResponse(candidate, headers=headers)
-        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        headers = {"Cache-Control": "no-cache"}
+        if path == "gmail/callback":  # Google's one-time code is in this address: it goes along to nothing
+            headers |= {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        return FileResponse(index, headers=headers)
 
 
 def create_app(*, web_dist: Path | None = None) -> FastAPI:

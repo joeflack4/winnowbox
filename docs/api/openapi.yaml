@@ -231,6 +231,94 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
+  /api/gmail/connection:
+    get:
+      tags: [session]
+      operationId: getGmailConnection
+      summary: The person's own Gmail, if they connected it.
+      description: '`available` is false for the owner, whose mailbox is part of the deployment, and when the feature is off.'
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The connection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailConnection'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [session]
+      operationId: deleteGmailConnection
+      summary: Revoke the token at Google and delete it here.
+      description: CSRF token and Origin, no idempotency key. `revoked` is false when Google could not be reached; the copy here is deleted all the same.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200':
+          description: Disconnected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailDisconnected'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/gmail/connection/start:
+    post:
+      tags: [session]
+      operationId: startGmailConnection
+      summary: Begin connecting a Gmail account (OAuth 2.0, authorization code with PKCE).
+      description: CSRF token and Origin, no idempotency key. Send the browser to `url`. Google sends it back to the page `/gmail/callback`.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200':
+          description: Google's consent page for this one trip.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailConnectionStart'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/gmail/connection/finish:
+    post:
+      tags: [session]
+      operationId: finishGmailConnection
+      summary: Hand over what Google sent the browser back with.
+      description: >
+        CSRF token and Origin, no idempotency key: a state works once, for ten minutes, and only for the person who
+        started. 400 `gmail_connect_refused`, `gmail_connect_expired` or `gmail_permission_missing`, 409 `gmail_in_use`,
+        502 `gmail_unavailable`.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GmailConnectionFinish'}
+      responses:
+        '200':
+          description: Connected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailConnection'}
+        '400':
+          description: Not connected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '502':
+          description: Google could not be reached.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+
   /api/account/export:
     get:
       tags: [session]
@@ -1705,6 +1793,10 @@ components:
         - run_active
         - result_invalid
         - mail_not_loaded
+        - gmail_connect_refused
+        - gmail_connect_expired
+        - gmail_permission_missing
+        - gmail_in_use
         - gmail_unavailable
         - runner_unavailable
         - internal_error
@@ -1785,6 +1877,37 @@ components:
         tables:
           type: object
           additionalProperties: {type: array, items: {type: object, additionalProperties: true}}
+    GmailConnectionState:
+      type: string
+      description: '`needs_reconnect`: Google no longer accepts the connection (it expired, or was removed there).'
+      enum: [not_connected, connected, needs_reconnect]
+    GmailConnection:
+      type: object
+      required: [available, state, address, connected_at]
+      properties:
+        available: {type: boolean}
+        state: {$ref: '#/components/schemas/GmailConnectionState'}
+        address: {type: string, nullable: true}
+        connected_at: {type: string, format: date-time, nullable: true}
+    GmailConnectionStart:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    GmailConnectionFinish:
+      type: object
+      description: 'What Google added to the callback address: `code`, or `error` when it was refused.'
+      required: [state]
+      additionalProperties: false
+      properties:
+        state: {type: string, minLength: 1, maxLength: 200}
+        code: {type: string, minLength: 1, maxLength: 2048, nullable: true}
+        error: {type: string, minLength: 1, maxLength: 200, nullable: true}
+    GmailDisconnected:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: {type: boolean}
     PublicConfig:
       type: object
       required: [signups_open, google_sign_in, turnstile_site_key]
@@ -1831,7 +1954,7 @@ components:
       enum: [demo, disabled, routine, local]
     SessionInfo:
       type: object
-      required: [csrf_token, mode, app_version, user]
+      required: [csrf_token, mode, app_version, mailbox_id, user]
       properties:
         csrf_token: {type: string}
         mode:
@@ -1841,6 +1964,10 @@ components:
             gmail: {$ref: '#/components/schemas/GmailMode'}
             runner: {$ref: '#/components/schemas/RunnerMode'}
         app_version: {type: string}
+        mailbox_id:
+          type: string
+          nullable: true
+          description: Changes when the person connects another mailbox, or disconnects it (null). Drop everything shown or saved of the one before.
         user: {$ref: '#/components/schemas/AccountUser'}
     GmailState:
       type: string

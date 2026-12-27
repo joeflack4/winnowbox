@@ -5,6 +5,7 @@ import { PlansPage } from "@/features/billing";
 import { ClassificationPage } from "@/features/classification";
 import { FreshStartPage } from "@/features/fresh-start";
 import { HelpDeskPage, HelpPage } from "@/features/help";
+import { GmailCallbackPage } from "@/features/gmail-connection";
 import { InboxPage } from "@/features/inbox";
 import { LoginPage } from "@/features/login";
 import { OwnerPage } from "@/features/owner";
@@ -21,6 +22,7 @@ export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
   { path: "/signup", element: <SignupPage /> },
   { path: "/password", element: <NewPasswordPage /> },
+  { path: "/gmail/callback", element: <GmailCallbackPage /> },
   {
     element: <Layout />,
     children: [

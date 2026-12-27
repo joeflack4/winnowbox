@@ -67,6 +67,8 @@ async def update_settings(
     request: Request, body: s.SettingsPatch, conn: Conn, config: Cfg, key: IdemKey = None
 ) -> Response:
     async def handler() -> StoredResponse:
+        if body.keep_mail_on_server and not request.state.user.is_owner:
+            raise ApiError(422, "validation_error", "Only the owner can keep mail on the server")
         if body.keep_mail_on_server is not None:
             try:
                 await choose_store(conn, on_server=body.keep_mail_on_server, now=clock.now())

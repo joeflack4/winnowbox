@@ -16,6 +16,7 @@ export const queryKeys = {
   skills: ["skills"] as const,
   pipelineSteps: ["pipeline-steps"] as const,
   settings: ["settings"] as const,
+  gmailConnection: ["gmail-connection"] as const,
   billing: ["billing"] as const,
   classification: ["classification"] as const,
   publicConfig: ["public-config"] as const,

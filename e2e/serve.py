@@ -8,13 +8,16 @@ Started by Playwright (see ``playwright.config.ts``), never by hand. It:
 - builds the sign-in secret in memory from ``E2E_PASSWORD`` (scrypt hash, random session key), so the
   password exists only in the environment of this process and of the tests;
 - runs uvicorn on ``E2E_PORT`` with the demo mailbox, the demo runner and the test hooks on;
+- runs a stand-in for Google (``fake_google.py``) on ``E2E_GOOGLE_PORT`` and switches "connect your own Gmail" on
+  against it, with a client ID, secret and key made up at start;
 - stops the server and deletes the database when it gets SIGTERM or SIGINT, or when its parent (Playwright) is gone.
 
-Needs ``E2E_PASSWORD`` and ``E2E_PORT``. Run from the repository root.
+Needs ``E2E_PASSWORD``, ``E2E_PORT`` and ``E2E_GOOGLE_PORT``. Run from the repository root.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import secrets
@@ -40,8 +43,9 @@ def _database() -> tuple[str, object]:
 def main() -> int:
     password = os.environ.get("E2E_PASSWORD", "")
     port = int(os.environ.get("E2E_PORT", "0"))
-    if len(password) < 16 or not port:
-        print("E2E_PASSWORD and E2E_PORT are required (run `npm test` in e2e/).", file=sys.stderr)
+    google_port = int(os.environ.get("E2E_GOOGLE_PORT", "0"))
+    if len(password) < 16 or not port or not google_port:
+        print("E2E_PASSWORD, E2E_PORT and E2E_GOOGLE_PORT are required (run `npm test` in e2e/).", file=sys.stderr)
         return 2
 
     from app.core.auth import hash_password
@@ -61,10 +65,29 @@ def main() -> int:
         env["SIGNUPS_OPEN"] = "1"
         env["PUBLIC_BASE_URL"] = f"http://127.0.0.1:{port}"
         env.pop("E2E_PASSWORD", None)  # the server process no longer needs it
+        client = {
+            "client_id": "e2e-client",
+            "client_secret": secrets.token_urlsafe(24),
+            "token_key": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+        }
+        env["GMAIL_CONNECT"] = "1"
+        env["GOOGLE_STANDIN_URL"] = f"http://127.0.0.1:{google_port}"
+        env["WINNOWBOX_GMAIL_CONNECT"] = json.dumps(client)
 
         import uvicorn
 
         from app.main import create_app
+        from e2e.fake_google import create_fake_google
+
+        google = create_fake_google(
+            client_id=client["client_id"],
+            client_secret=client["client_secret"],
+            redirect_uri=f"http://127.0.0.1:{port}/gmail/callback",
+        )
+        google_server = uvicorn.Server(
+            uvicorn.Config(google, host="127.0.0.1", port=google_port, access_log=False, log_level="warning")
+        )
+        threading.Thread(target=google_server.run, daemon=True).start()
 
         # uvicorn handles SIGTERM and SIGINT itself, then sends the signal to the previous handler so that the
         # process dies at once. Leave it a handler that does nothing, so the clean-up below always runs.

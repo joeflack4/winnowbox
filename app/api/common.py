@@ -36,6 +36,7 @@ from app.gmail.base import (
     GmailNotFound,
     GmailRateLimited,
 )
+from app.gmail.connections import ConnectedMailbox, GmailConnections
 from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
 from app.gmail.headerstore import MemoryStore, store_for
 from app.gmail.tenants import SampleMailboxes
@@ -58,21 +59,44 @@ def _user_of(request: Request) -> User:
     return user
 
 
+async def load_mailbox(request: Request) -> None:
+    """Dependency of every session route, right after ``require_session``: finds the Gmail this person connected
+    themselves (``None``: none, or the feature is off) before anything asks for a mailbox or their config."""
+    user = _user_of(request)
+    connections: GmailConnections | None = getattr(request.app.state, "gmail_connections", None)
+    on = connections is not None and request.app.state.config.gmail_connect and not user.is_owner
+    request.state.mailbox = await connections.current(user.id) if connections is not None and on else None
+
+
+def mailbox_of(request: Request) -> ConnectedMailbox | None:
+    """What ``load_mailbox`` found. Not having looked is an error: a guess could be the wrong mailbox."""
+    if not hasattr(request.state, "mailbox"):
+        raise RuntimeError("load_mailbox has not run")
+    mailbox: ConnectedMailbox | None = request.state.mailbox
+    return mailbox
+
+
 def gmail_of(request: Request) -> GmailClient | None:
     """The signed-in person's mailbox, or ``None`` when Gmail is not connected.
 
-    The deployed connection (``app.state.gmail``) is the owner's. Everyone else has a sample mailbox."""
+    The deployed connection (``app.state.gmail``) is the owner's. Everyone else has the mailbox they connected
+    themselves, or else a sample mailbox."""
     user = _user_of(request)
     if user.is_owner:
         client: GmailClient | None = getattr(request.app.state, "gmail", None)
         return client
+    mailbox = mailbox_of(request)
+    if mailbox is not None:
+        return mailbox.client
     samples: SampleMailboxes = request.app.state.samples
     return samples.get(user.id)
 
 
 def runner_of(request: Request) -> SkillRunner:
-    """The signed-in person's runner: the deployed one is the owner's, everyone else has the sample runner."""
-    name = "runner" if _user_of(request).is_owner else "sample_runner"
+    """The signed-in person's runner: the deployed one is the owner's, and none for a mailbox somebody connected:
+    no AI reads it. Everyone else has the sample runner."""
+    own = _user_of(request).is_owner
+    name = "runner" if own else "sample_runner" if mailbox_of(request) is None else "no_runner"
     runner: SkillRunner | None = getattr(request.app.state, name, None)
     if runner is None:
         raise ApiError(502, "runner_unavailable", "Claude is not connected")
@@ -83,6 +107,8 @@ def mark_disconnected(request: Request) -> None:
     """Remember that Gmail refused our token (real mode shows "Gmail is disconnected")."""
     if _user_of(request).is_owner:
         request.app.state.gmail_disconnected = True
+    elif (mailbox := mailbox_of(request)) is not None:
+        mailbox.refused = True  # until they reconnect
 
 
 def mark_connected(request: Request) -> None:
@@ -92,6 +118,8 @@ def mark_connected(request: Request) -> None:
 
 def gmail_state(request: Request, config: Config) -> GmailState:
     """The state ``GET /api/status`` reports for Gmail. ``config`` is the person's own (``get_config``)."""
+    if not _user_of(request).is_owner and (mailbox := mailbox_of(request)) is not None:
+        return "disconnected" if mailbox.refused else "connected"
     if gmail_of(request) is None:
         return "demo" if config.gmail_mode == "demo" else "not_connected"
     if config.gmail_mode == "demo":
@@ -190,7 +218,7 @@ class WbRouter(APIRouter):
         own = any(getattr(d, "dependency", None) in OWN_AUTH for d in deps)
         if not own:
             methods = {m.upper() for m in kwargs.get("methods") or ()}
-            deps = [Depends(require_session), *deps]
+            deps = [Depends(require_session), Depends(load_mailbox), *deps]
             if methods - {"GET", "HEAD", "OPTIONS"}:
                 deps.append(CSRF)
         super().add_api_route(path, endpoint, dependencies=deps, **kwargs)
