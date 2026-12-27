@@ -6,6 +6,7 @@ gcloud, from the project's virtualenv (it imports the app's own password hashing
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --new-password
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --claude     # the Claude routine's fire URL and token
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --google     # the "Sign in with Google" client
+  .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --gmail-connect  # the "Connect your Gmail" client
   .venv/bin/python scripts/set_secrets.py --project YOUR_PROJECT --turnstile  # the bot check on sign-up (Cloudflare)
 
 What it does:
@@ -42,6 +43,7 @@ CORE = "winnowbox-core"
 GMAIL = "winnowbox-gmail"
 CLAUDE = "winnowbox-claude"
 GOOGLE = "winnowbox-google"
+GMAIL_CONNECT = "winnowbox-gmail-connect"
 TURNSTILE = "winnowbox-turnstile"
 TURNSTILE_KEY = re.compile(r"^[A-Za-z0-9_-]{16,100}$")
 GOOGLE_CLIENT_ID = re.compile(r"^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$")
@@ -191,18 +193,32 @@ def set_claude(project: str, *, keep_old: bool) -> None:
     print(f"Saved {CLAUDE} (fields: {', '.join(fields)}).")
 
 
-def set_google(project: str, *, keep_old: bool) -> None:
-    """Store the "Sign in with Google" client's ID and secret, asking with hidden input."""
-    client_id = getpass.getpass("Google sign-in client ID (hidden): ").strip()
+def _ask_client(name: str) -> dict[str, Any]:
+    client_id = getpass.getpass(f"{name} client ID (hidden): ").strip()
     if not GOOGLE_CLIENT_ID.match(client_id):
         raise SecretError(
             "That isn't an OAuth client ID (NUMBER-LETTERS.apps.googleusercontent.com). Nothing was changed."
         )
-    client_secret = getpass.getpass("Google sign-in client secret (hidden): ").strip()
+    client_secret = getpass.getpass(f"{name} client secret (hidden): ").strip()
     if not client_secret or any(ch.isspace() for ch in client_secret):
         raise SecretError("No client secret given. Nothing was changed.")
-    fields = write_secret(project, GOOGLE, {"client_id": client_id, "client_secret": client_secret}, keep_old=keep_old)
+    return {"client_id": client_id, "client_secret": client_secret}
+
+
+def set_google(project: str, *, keep_old: bool) -> None:
+    """Store the "Sign in with Google" client's ID and secret, asking with hidden input."""
+    fields = write_secret(project, GOOGLE, _ask_client("Google sign-in"), keep_old=keep_old)
     print(f"Saved {GOOGLE} (fields: {', '.join(fields)}).")
+
+
+def set_gmail_connect(project: str, *, keep_old: bool) -> None:
+    """Store the "Connect your Gmail" client, asking with hidden input. The key that people's tokens are encrypted with
+    is made the first time and then kept: with another one, everybody would have to connect again."""
+    updates = _ask_client("Gmail connection")
+    if "token_key" not in read_current(project, GMAIL_CONNECT):
+        updates["token_key"] = secrets.token_urlsafe(32)
+    fields = write_secret(project, GMAIL_CONNECT, updates, keep_old=keep_old)
+    print(f"Saved {GMAIL_CONNECT} (fields: {', '.join(fields)}).")
 
 
 def set_turnstile(project: str, *, keep_old: bool) -> None:
@@ -229,6 +245,11 @@ def main(argv: list[str] | None = None) -> int:
         "--google", action="store_true", help='store the "Sign in with Google" client ID and secret (asked, hidden)'
     )
     group.add_argument(
+        "--gmail-connect",
+        action="store_true",
+        help='store the "Connect your Gmail" client ID and secret (asked, hidden)',
+    )
+    group.add_argument(
         "--turnstile",
         action="store_true",
         help="store the Cloudflare Turnstile site key and secret key (asked, hidden)",
@@ -245,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
             set_claude(args.project, keep_old=args.keep_old_versions)
         elif args.google:
             set_google(args.project, keep_old=args.keep_old_versions)
+        elif args.gmail_connect:
+            set_gmail_connect(args.project, keep_old=args.keep_old_versions)
         elif args.turnstile:
             set_turnstile(args.project, keep_old=args.keep_old_versions)
         else:

@@ -1,0 +1,112 @@
+"""Routes: connecting one's own Gmail (``app/gmail/connections.py``), seeing the connection, and ending it.
+
+All need a session, and the changing ones the CSRF token and Origin. Without the secret ``winnowbox-gmail-connect``
+nothing can be connected. With the secret but ``GMAIL_CONNECT`` off, no mailbox can be connected or used, but a
+stored one can still be disconnected. Failures are logged as a fixed word, never with a value or whose it was.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import Request, Response
+
+from app.api import schemas as s
+from app.api.common import answer, session_router
+from app.core import clock
+from app.core.auth import User
+from app.core.errors import ApiError
+from app.core.gmail_oauth import GmailConnectError
+from app.gmail.connections import ConnectedMailbox, GmailConnections
+
+logger = logging.getLogger("winnowbox.gmail_connect")
+router = session_router()
+
+_ERRORS: dict[str, tuple[int, s.ErrorCode, str]] = {
+    "refused": (400, "gmail_connect_refused", "Google wasn't given permission, so nothing was connected."),
+    "expired": (400, "gmail_connect_expired", "That took too long or was used already. Start again."),
+    "permission_missing": (400, "gmail_permission_missing", "The Gmail permission wasn't ticked at Google."),
+    "in_use": (409, "gmail_in_use", "That Gmail is connected to another Winnowbox account."),
+    "unavailable": (502, "gmail_unavailable", "Google could not be reached. Try again."),
+}
+
+
+def _error(exc: GmailConnectError) -> ApiError:
+    logger.warning("connecting gmail failed: %s", exc.reason)
+    status, code, message = _ERRORS[exc.reason]
+    return ApiError(status, code, message)
+
+
+def _connections(request: Request) -> GmailConnections | None:
+    found: GmailConnections | None = getattr(request.app.state, "gmail_connections", None)
+    return found
+
+
+def _open_to(request: Request) -> bool:
+    user: User = request.state.user
+    return bool(request.app.state.config.gmail_connect) and not user.is_owner
+
+
+def _required(request: Request) -> GmailConnections:
+    connections = _connections(request)
+    if connections is None or not _open_to(request):
+        raise ApiError(404, "not_found", "No such route")
+    return connections
+
+
+def _view(request: Request, mailbox: ConnectedMailbox | None) -> s.GmailConnection:
+    return s.GmailConnection(
+        available=_open_to(request) and _connections(request) is not None,
+        state="not_connected" if mailbox is None else "needs_reconnect" if mailbox.refused else "connected",
+        address=mailbox.address if mailbox else None,
+        connected_at=mailbox.connected_at if mailbox else None,
+    )
+
+
+@router.get("/gmail/connection", operation_id="getGmailConnection", tags=["session"],
+            response_model=s.GmailConnection)  # fmt: skip
+async def get_connection(request: Request) -> Response:
+    user: User = request.state.user
+    connections = _connections(request)
+    mailbox = None if connections is None or user.is_owner else await connections.current(user.id)
+    return answer(_view(request, mailbox), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/gmail/connection/start", operation_id="startGmailConnection", tags=["session"],
+             response_model=s.GmailConnectionStart)  # fmt: skip
+async def start_connection(request: Request) -> Response:
+    """Where to send the browser. No idempotency key: every start is its own."""
+    connections = _required(request)
+    try:
+        url = await connections.start(request.state.user.id, now=clock.now())
+    except GmailConnectError as exc:
+        raise _error(exc) from None
+    return answer(s.GmailConnectionStart(url=url), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/gmail/connection/finish", operation_id="finishGmailConnection", tags=["session"],
+             response_model=s.GmailConnection)  # fmt: skip
+async def finish_connection(request: Request, body: s.GmailConnectionFinish) -> Response:
+    """What Google sent the browser back with. The state works once, and only for the person who started. No
+    idempotency key: a repeat fails because the state is used up."""
+    connections = _required(request)
+    try:
+        mailbox = await connections.finish(
+            request.state.user.id, state=body.state, code=body.code, error=body.error, now=clock.now()
+        )
+    except GmailConnectError as exc:
+        raise _error(exc) from None
+    logger.info("a gmail mailbox was connected")
+    return answer(_view(request, mailbox), headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/gmail/connection", operation_id="deleteGmailConnection", tags=["session"],
+               response_model=s.GmailDisconnected)  # fmt: skip
+async def delete_connection(request: Request) -> Response:
+    """Revoke at Google and delete here. Doing it twice is harmless, so there is no idempotency key."""
+    connections = _connections(request)
+    if connections is None or request.state.user.is_owner:
+        raise ApiError(404, "not_found", "No such route")
+    revoked = await connections.disconnect(request.state.user.id)
+    logger.info("a gmail mailbox was disconnected (revoked at google: %s)", revoked)
+    return answer(s.GmailDisconnected(revoked=revoked))
