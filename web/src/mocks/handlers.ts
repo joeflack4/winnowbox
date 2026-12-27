@@ -48,6 +48,7 @@ export const handlers: RequestHandler[] = [
   http.get("/api/health", () => HttpResponse.json({ ok: true })),
   http.get("/api/session", () => HttpResponse.json({ csrf_token: "test-csrf", mode: mockDb.mode, app_version: "test", user: { email: "owner@example.com", is_owner: true, features: ["inbox", "fresh_start"], must_change_password: false, mailbox: "sample", has_password: true } })),
   http.get("/api/status", () => HttpResponse.json(mockDb.status)),
+  http.get("/api/help/config", () => HttpResponse.json({ enabled: false })),
   http.post("/api/login", () => new HttpResponse(null, { status: 204 })),
   http.get("/api/public-config", () => HttpResponse.json({ signups_open: false, google_sign_in: false, turnstile_site_key: null })),
   http.post("/api/logout", () => new HttpResponse(null, { status: 204 })),
@@ -149,7 +150,7 @@ export const handlers: RequestHandler[] = [
   http.get("/api/pipeline-steps", () => HttpResponse.json(pipelineSteps())),
   http.get("/api/skills", () => HttpResponse.json({ skills: [], refreshed_at: null })),
   http.get("/api/settings", () =>
-    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5, keep_mail_on_server: false }),
+    HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5, keep_mail_on_server: false, help_assistant: true }),
   ),
   http.get("/api/classification", () =>
     HttpResponse.json({

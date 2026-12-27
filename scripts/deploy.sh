@@ -11,7 +11,8 @@
 # TURNSTILE (1 turns on the bot check on sign-up and needs the secret winnowbox-turnstile, default 0),
 # SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10),
 # DB_LOGINS (single|split, default single; split means the database has separate logins: the migrations run here,
-# first, as the owner, and DATABASE_OWNER_URL is needed: docs/runbooks/separate-db-logins.md), SKIP_CHECK=1,
+# first, as the owner, and DATABASE_OWNER_URL is needed: docs/runbooks/separate-db-logins.md),
+# HELP_URL (the help assistant's service; turns it on and needs the secret winnowbox-agents-app-key), SKIP_CHECK=1,
 # CHECK_DELAY (seconds between check tries, default 3).
 #
 # Nothing here prints the service's address: it contains the project number, which must stay out of public logs.
@@ -29,6 +30,7 @@ GOOGLE_SIGN_IN="${GOOGLE_SIGN_IN:-0}"
 DB_LOGINS="${DB_LOGINS:-single}"
 TURNSTILE="${TURNSTILE:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
+HELP_URL="${HELP_URL:-}"
 SERVICE="winnowbox"
 
 case "$GMAIL_MODE" in demo | real) ;; *) echo "GMAIL_MODE must be demo or real." >&2; exit 2 ;; esac
@@ -39,6 +41,7 @@ case "$GOOGLE_SIGN_IN" in 0 | 1) ;; *) echo "GOOGLE_SIGN_IN must be 0 or 1." >&2
 case "$DB_LOGINS" in single) ;; split) : "${DATABASE_OWNER_URL:?DB_LOGINS=split needs DATABASE_OWNER_URL}" ;; *) echo "DB_LOGINS must be single or split." >&2; exit 2 ;; esac
 case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;; esac
 [[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
+[[ "$HELP_URL" =~ ^(https://[A-Za-z0-9.-]+(:[0-9]+)?/?)?$ ]] || { echo "HELP_URL must be an https address without a path." >&2; exit 2; }
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
 [[ "$LLM_MODEL" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "LLM_MODEL has unexpected characters." >&2; exit 2; }
 if [ "$GMAIL_MODE" = real ] && [ "$RUNNER_MODE" = demo ]; then
@@ -62,6 +65,10 @@ ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${
 [ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"
 [ "$GOOGLE_SIGN_IN" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_GOOGLE=winnowbox-google:latest"
 [ "$TURNSTILE" = 1 ] && SECRETS="$SECRETS,WINNOWBOX_TURNSTILE=winnowbox-turnstile:latest"
+if [ -n "$HELP_URL" ]; then
+  ENV_VARS="$ENV_VARS,HELP_URL=$HELP_URL"
+  SECRETS="$SECRETS,HELP_APP_KEY=winnowbox-agents-app-key:latest"
+fi
 
 # With separate logins the app can't migrate, so it happens here, before the new version starts. The owner's address
 # stays in this step: it is never passed to Cloud Run.

@@ -248,8 +248,11 @@ jobs:
           service_account: ${{ secrets.GCP_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Deploy and check
-        # Both are empty unless the database has separate logins (docs/runbooks/separate-db-logins.md).
+        # DB_LOGINS and DATABASE_OWNER_URL are empty unless the database has separate logins
+        # (docs/runbooks/separate-db-logins.md). HELP_URL is here and not above: the address may hold the project number,
+        # which is masked only from here on.
         env:
           DB_LOGINS: ${{ vars.DB_LOGINS }}
           DATABASE_OWNER_URL: ${{ secrets.DATABASE_OWNER_URL }}
+          HELP_URL: ${{ vars.HELP_URL }}
         run: bash scripts/deploy.sh

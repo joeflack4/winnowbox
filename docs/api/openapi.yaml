@@ -2381,7 +2381,7 @@ components:
 
     Settings:
       type: object
-      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs, keep_mail_on_server]
+      required: [label_order, non_group_prefixes, non_group_names, ai_prefix, row_buttons, runner_max_fires_per_hour, runner_max_concurrent_runs, keep_mail_on_server, help_assistant]
       properties:
         label_order: {type: array, items: {type: string}, description: 'Base label names, in order.'}
         non_group_prefixes: {type: array, items: {type: string}}
@@ -2391,6 +2391,7 @@ components:
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'How many AI skill runs Winnowbox may start per hour; runs over the limit stay queued until the hour has room. Default 600 (or RUNNER_MAX_FIRES_PER_HOUR when the owner has not saved a value).'}
         runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'How many AI skill runs may be in flight (firing, running or applying) at once; the rest stay queued. A run waiting for an answer does not count. Default 5 (or RUNNER_MAX_CONCURRENT_RUNS when the owner has not saved a value).'}
         keep_mail_on_server: {type: boolean, description: 'Keep the subjects, senders, dates and labels of the inbox in the server''s database. Off by default: then they are only in its memory.'}
+        help_assistant: {type: boolean, description: 'Show the help assistant''s robot, where the copy has one. On until this person switches it off.'}
     SettingsPatch:
       type: object
       additionalProperties: false
@@ -2402,6 +2403,7 @@ components:
         runner_max_fires_per_hour: {type: integer, minimum: 1, maximum: 10000, description: 'Whole number from 1 to 10000.'}
         runner_max_concurrent_runs: {type: integer, minimum: 1, maximum: 100, description: 'Whole number from 1 to 100.'}
         keep_mail_on_server: {type: boolean}
+        help_assistant: {type: boolean}
     Category:
       type: object
       required: [label, description, keywords, examples]

@@ -135,7 +135,14 @@ async def make_wb(fresh_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             values["DATABASE_REQUEST_URL"], values["DATABASE_AUTH_URL"] = add_db_logins(fresh_db)
             values["DATABASE_OWNER_URL"] = values.pop("DATABASE_URL")  # test hooks and looking at results
             monkeypatch.delenv("DATABASE_URL", raising=False)
-        for name in ("WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "WINNOWBOX_GOOGLE", "K_SERVICE"):
+        for name in (
+            "WINNOWBOX_GMAIL",
+            "WINNOWBOX_CLAUDE",
+            "WINNOWBOX_GOOGLE",
+            "K_SERVICE",
+            "HELP_URL",
+            "HELP_APP_KEY",
+        ):
             monkeypatch.delenv(name, raising=False)
         for k, v in values.items():
             monkeypatch.setenv(k, v)

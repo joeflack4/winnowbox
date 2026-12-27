@@ -23,3 +23,12 @@ playwright-report
 
 # The desktop app is not part of the server image.
 apps
+
+# The help assistant answers from these (app/help/pages.py). Keep in step with the Dockerfile.
+!docs/SETUP.md
+!docs/PRIVACY.md
+!docs/TERMS.md
+!docs/help-assistant.md
+!docs/media/*.webp
+!apps/desktop/README.md
+!apps/mobile/README.md

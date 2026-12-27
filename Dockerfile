@@ -24,6 +24,12 @@ WORKDIR /srv
 COPY --from=deps /opt/venv /opt/venv
 COPY app ./app
 COPY migrations ./migrations
+# The documentation the help assistant answers from (app/help/pages.py): only pages for users, and their pictures.
+COPY README.md ./
+COPY docs/SETUP.md docs/PRIVACY.md docs/TERMS.md docs/help-assistant.md ./docs/
+COPY docs/media/*.webp ./docs/media/
+COPY apps/desktop/README.md ./apps/desktop/
+COPY apps/mobile/README.md ./apps/mobile/
 COPY --from=web /build/web/dist ./web/dist
 USER 10001:10001
 EXPOSE 8080

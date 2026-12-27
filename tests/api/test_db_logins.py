@@ -100,6 +100,8 @@ async def test_the_auth_login_reaches_the_sign_in_tables_only(make_wb: WbFactory
             "delete from users where not is_owner",
         ):
             await refused(conn, statement)
+    async with wb.app.state.pool.auth() as conn:  # the help assistant's counts need the admin role
+        await refused(conn, "select * from help_daily")
     async with wb.app.state.pool.admin() as conn:  # accounts and alerts: no hashes, no mail, no owner
         assert await count(conn, "select count(disabled_at) as n from users") == 0
         await conn.commit()

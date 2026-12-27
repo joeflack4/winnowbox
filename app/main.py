@@ -44,6 +44,7 @@ from app.api import (
     testhooks,
     threads,
 )
+from app.api import help as help_routes
 from app.api.schemas import Health
 from app.core.errors import install_error_handlers
 
@@ -68,6 +69,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     billing.router,
     freshstart.router,
     owner.router,
+    help_routes.router,
 )
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -127,6 +129,10 @@ class SecurityHeadersMiddleware:
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
+#: The largest request to the help assistant: a question, or a customer's message.
+MAX_HELP_BODY_BYTES = help_routes.MAX_BODY_BYTES
+
+
 class BodyLimitMiddleware:
     """Refuses large bodies before anything reads them: routes parse the body before they check who is asking."""
 
@@ -138,7 +144,8 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
         length = dict(scope["headers"]).get(b"content-length", b"0")
-        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+        most = MAX_HELP_BODY_BYTES if scope["path"].startswith("/api/help/") else MAX_BODY_BYTES
+        if not length.isdigit() or int(length) > most:
             await _error(413, "validation_error", "That's too large")(scope, receive, send)
             return
         seen = 0
@@ -148,7 +155,7 @@ class BodyLimitMiddleware:
             nonlocal seen, refused
             message = await receive()
             seen += len(message.get("body", b""))
-            if seen > MAX_BODY_BYTES:  # sent in pieces, without saying how large it is
+            if seen > most:  # sent in pieces, without saying how large it is
                 if not refused:
                     refused = True
                     await _error(413, "validation_error", "That's too large")(scope, receive, send)

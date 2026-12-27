@@ -5,7 +5,7 @@ By default Winnowbox connects to its database with one login, the owner's, and s
 | Login | Used by | Can do |
 |---|---|---|
 | `winnowbox_request` | the running app, for requests | Nothing by itself. It can switch to `winnowbox_app`, where row-level security applies. |
-| `winnowbox_auth` | the running app, for sign-in, sign-up and one's account | The sign-in tables. It can switch to `winnowbox_admin` (the Accounts page and alerts) and, with payments on, to the payment tables. |
+| `winnowbox_auth` | the running app, for sign-in, sign-up and one's account | The sign-in tables. It can switch to `winnowbox_admin` (the Accounts page, alerts and the help assistant's daily counts) and, with payments on, to the payment tables. |
 | the owner | the deploy step, and you | Migrations and scripts run by hand (such as `remove_unused_accounts.py`). The running app no longer has its address. |
 
 Nothing changes until you do these steps. Plan for 20 minutes. Run the commands on your own computer, from a copy of the repository that matches what is deployed. You need `psql` 15 or later, `gcloud` signed in, `gh` signed in and the project's `.venv`.
@@ -96,7 +96,7 @@ gh secret delete DATABASE_OWNER_URL
 Only when going back to an older version of the app. Take a backup, stop the app or deploy the old version first, run `db_logins_undo.sql` if you have separate logins, then go from the newest down. Each script says what data it deletes.
 
 ```
-for n in 0017 0016 0015 0014 0011 0010 0009 0008 0007 0006; do
+for n in 0018 0017 0016 0015 0014 0011 0010 0009 0008 0007 0006; do
   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_$n.sql || break
 done
 ```

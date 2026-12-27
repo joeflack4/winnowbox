@@ -44,12 +44,14 @@ __all__ = [
     "get_classification_rules",
     "get_fire_cap",
     "get_grouping_settings",
+    "get_help_assistant",
     "list_actions",
     "list_pipeline_steps",
     "list_skills",
     "mark_classification_synced",
     "put_classification_rules",
     "reorder_actions",
+    "set_help_assistant",
     "update_action",
     "upsert_skills",
 ]
@@ -181,6 +183,21 @@ async def update_grouping_settings(
                 (key, Jsonb(_unique(value))),
             )
     return await get_grouping_settings(conn)
+
+
+async def get_help_assistant(conn: AsyncConnection[Any]) -> bool:
+    """Whether this person sees the help assistant's robot: yes, until they switch it off."""
+    cur = await conn.execute("select value from settings where key = 'help_assistant'")
+    row = await cur.fetchone()
+    return row is None or row["value"] is not False
+
+
+async def set_help_assistant(conn: AsyncConnection[Any], on: bool) -> None:
+    await conn.execute(
+        "insert into settings (key, value) values ('help_assistant', %s) "
+        "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
+        (Jsonb(on),),
+    )
 
 
 # ---------------------------------------------------------------- actions

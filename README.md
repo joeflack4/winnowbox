@@ -82,6 +82,10 @@ It's the same app in a phone's browser.
   <img src="docs/media/phone-outline.webp" alt="An outline of an email on a phone" width="30%">
 </p>
 
+### Ask how it works
+
+With a help service connected, a small robot answers questions about using Winnowbox from this documentation and links the pages it used. It never sees your mail. [More](docs/help-assistant.md).
+
 ## How it stays safe
 
 Anyone can send you an email, including one that tries to give your AI orders. So the app is built not to trust the AI too much.
@@ -165,7 +169,7 @@ On GitHub, pushes to `main` run the smoke checks and then deploy. The "Full test
 
 `npm run gen:api` regenerates `web/src/api/types.ts` from `docs/api/openapi.yaml`.
 
-More: [implementation guide](docs/IMPLEMENTATION_GUIDE.md) · [API](docs/api/openapi.yaml) · [shared interfaces](docs/INTERNAL_INTERFACES.md) · [open questions](docs/QUESTIONS.md) · [Claude routine prompt](docs/runner/ROUTINE_PROMPT.md)
+More: [implementation guide](docs/IMPLEMENTATION_GUIDE.md) · [API](docs/api/openapi.yaml) · [shared interfaces](docs/INTERNAL_INTERFACES.md) · [help assistant](docs/help-assistant.md) · [open questions](docs/QUESTIONS.md) · [Claude routine prompt](docs/runner/ROUTINE_PROMPT.md)
 
 ## License
 

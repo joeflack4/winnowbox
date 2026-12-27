@@ -4,6 +4,8 @@
 //! web app from the saved address and may call nothing.
 
 mod address;
+#[cfg(windows)]
+mod keys;
 mod menu;
 
 use std::{path::PathBuf, sync::Mutex, time::Duration};
@@ -105,18 +107,25 @@ fn show_main(app: &AppHandle, address: Url) -> tauri::Result<()> {
     }
     let navigation = app.clone();
     let popup = app.clone();
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(address))
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(address))
         .title("Winnowbox")
         .inner_size(1200.0, 800.0)
         .min_inner_size(380.0, 480.0)
         .disable_drag_drop_handler()
+        // WebView2 would otherwise remember what is typed into forms. Windows only; nothing to do elsewhere.
+        .general_autofill_enabled(false)
         .on_navigation(move |url| may_navigate(&navigation, url))
         // Links that ask for a new window never get one: they open in the default browser.
         .on_new_window(move |url, _| {
             open_outside(&popup, &url);
             NewWindowResponse::Deny
-        })
-        .build()?;
+        });
+    // Outside the Mac a menu bar is part of a window: only this one gets it, not the address screen.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.menu(menu::build(app)?);
+    let window = builder.build()?;
+    #[cfg(windows)]
+    keys::forward(&window)?;
     show(&window);
     Ok(())
 }
@@ -131,12 +140,14 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(460.0, 300.0)
         .resizable(false)
         .center()
+        .general_autofill_enabled(false)
         .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
         .build()?;
     Ok(())
 }
 
 /// Brings back whichever window fits: the app, or the address screen when no address is saved.
+#[cfg(any(target_os = "macos", windows))]
 fn reopen(app: &AppHandle) {
     if let Some(window) = app
         .get_webview_window(SETUP)
@@ -175,6 +186,13 @@ fn on_menu(app: &AppHandle, id: &str) {
     let shell = app.state::<Shell>();
     let window = app.get_webview_window(MAIN);
     match id {
+        // On Windows, a window built inside a menu event handler deadlocks, so build it from another thread.
+        "address" if cfg!(windows) => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _ = show_setup(&app);
+            });
+        }
         "address" => {
             let _ = show_setup(app);
         }
@@ -204,7 +222,14 @@ fn on_menu(app: &AppHandle, id: &str) {
 }
 
 pub fn run() {
-    tauri::Builder::<Wry>::default()
+    let builder = tauri::Builder::<Wry>::default();
+    // Starting it again from the Start menu brings the running window back. The Mac does this by itself.
+    // This plugin has to be the first one.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| reopen(app)));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -217,7 +242,6 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![saved_address, save_address])
-        .menu(menu::build)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .setup(|app| {
             let handle = app.handle();
@@ -258,6 +282,6 @@ pub fn run() {
                 reopen(app);
             }
             #[cfg(not(target_os = "macos"))]
-            let _ = (app, event, reopen as fn(&AppHandle));
+            let _ = (app, event);
         });
 }

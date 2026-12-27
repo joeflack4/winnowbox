@@ -30,6 +30,9 @@ from app.core.isolation import verify_isolation, verify_logins
 from app.core.migrate import migrate, pending
 from app.core.seed import seed
 from app.gmail.tenants import SampleMailboxes
+from app.help import pages as help_pages
+from app.help.limits import Limiter
+from app.help.service import HelpService
 
 __all__ = ["purge_expired", "purge_sign_in", "shutdown", "startup"]
 
@@ -69,6 +72,23 @@ async def purge_sign_in(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute("delete from known_devices where seen_at < %s", (now - KNOWN_DEVICE_FOR,))
     await conn.execute("delete from google_sign_in_states where expires_at < %s", (now,))
     await conn.commit()
+
+
+def _make_help(config: Config) -> HelpService | None:
+    """The help assistant, with both its settings only. It gets nothing of the app: not the database or a mailbox.
+
+    Without a session key there is none either: people's ids for the service are made with it. Whatever else is wrong
+    leaves it off and never stops the app, whose work is the mail."""
+    if not (config.help_url and config.help_app_key and config.core.session_key):
+        return None
+    try:
+        documents = help_pages.build(help_pages.ROOT)
+        service = HelpService(config.help_url, config.help_app_key, documents)
+        service.start_sync()  # in the background: the app doesn't wait for another service to start
+    except Exception as error:  # the type only: a message could hold the address or the key
+        logger.error("help: the help assistant couldn't start (%s), so it is off", type(error).__name__)
+        return None
+    return service
 
 
 def _make_billing(config: Config, db: Database) -> Billing:
@@ -133,12 +153,18 @@ async def startup(app: FastAPI) -> None:
     app.state.samples = SampleMailboxes(db)  # for everyone but the owner, whatever the deployed modes are
     app.state.sample_runner = make_runner(config_for(config, is_owner=False), None) if make_runner else None
     app.state.billing = _make_billing(config, db)
+    app.state.help = _make_help(config)
+    app.state.help_limiter = Limiter()
     app.state.clock = clock.now
     logger.info("started: gmail=%s runner=%s", config.gmail_mode, config.runner_mode)
 
 
 async def shutdown(app: FastAPI) -> None:
     """Close the database (nothing is held open) and drop the adapters."""
+    help_service: HelpService | None = getattr(app.state, "help", None)
+    if help_service is not None:
+        await help_service.close()
+    app.state.help = None
     db: Database | None = getattr(app.state, "pool", None)
     if db is not None:
         await db.close()

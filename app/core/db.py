@@ -13,7 +13,7 @@ Two kinds of connection:
   (the pooled endpoint keeps nothing longer, and the next client must not inherit it). Row-level security then
   hides everyone else's rows, also from a query that forgets its ``where``. This is what routes get.
 - ``Database.auth()`` is for sign-in, sign-up and one's own account; ``Database.billing()`` for payment records;
-  ``Database.admin()`` for the owner's Accounts page and the alerts to the owner.
+  ``Database.admin()`` for the owner's Accounts page, the alerts to the owner and the help assistant's daily counts.
 - ``Database.system()`` is the database owner and sees everything: start-up and test hooks only.
 
 One login or three (docs/runbooks/separate-db-logins.md). With only ``DATABASE_URL``, all of these are the owner's
@@ -178,8 +178,8 @@ class Database:
 
     @asynccontextmanager
     async def admin(self) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
-        """For ``app/core/owner.py`` and ``app/core/alerts.py`` only: every account, switching one off, and the
-        alerts. ONE transaction: don't commit inside the block."""
+        """For ``app/core/owner.py``, ``app/core/alerts.py`` and the help assistant's counts (``app/help/limits.py``)
+        only: every account, switching one off, the alerts and the counts. ONE transaction: don't commit inside."""
         async with self._switched(ADMIN_ROLE) as conn:
             yield conn
 

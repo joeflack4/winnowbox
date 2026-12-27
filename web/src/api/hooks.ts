@@ -7,6 +7,7 @@ import { ApiError, api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
 import { resetDrafts } from "@/features/thread/drafts";
+import { forgetHelpChat } from "@/features/help/chat";
 import type {
   Action,
   Classification,
@@ -36,8 +37,10 @@ export function sessionQuery(client: QueryClient) {
       const before = client.getQueryData<SessionInfo>(queryKeys.session) ?? lastSession();
       if (before && before.user.email !== session.user.email) {
         resetDrafts();
+        forgetHelpChat();
         await eraseSavedMail();
         epoch = mailEpoch();
+        forgetHelpChat(); // again: the robot may have saved the old chat while the mail was being erased
         void client.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] });
       }
       sessionConfirmed(epoch);

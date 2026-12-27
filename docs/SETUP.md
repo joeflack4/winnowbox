@@ -336,10 +336,50 @@ The app logs every unhandled error with its stack frames and exception type only
 
 1. Delete the Cloud Run service: `gcloud run services delete winnowbox --region YOUR_REGION --project YOUR_PROJECT`.
 2. Run `terraform -chdir=terraform destroy -var-file=winnowbox.tfvars`. It removes only what it created, including the three secrets and their stored values. With `create_deployer = false`, the shared deploy accounts and pool stay as they were.
-3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you set up Google sign-in (step 11), delete its project too, and its secret, which Terraform doesn't know: `gcloud secrets delete winnowbox-google --project YOUR_PROJECT`.
+3. Delete the Neon project, and the Gmail sign-in project in Google Cloud. Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you set up Google sign-in (step 11), delete its project too, and its secret, which Terraform doesn't know: `gcloud secrets delete winnowbox-google --project YOUR_PROJECT`. Likewise `winnowbox-agents-app-key`, if you turned on the help assistant (delete the `HELP_URL` variable and deploy first).
 4. Delete the Claude routine.
 5. Delete the Keychain items: `for s in winnowbox-password winnowbox-agent-token winnowbox-neon-url; do security delete-generic-password -s $s; done`.
 6. Delete the GitHub secrets and variables, or the repository.
+
+## The help assistant (optional)
+
+Off until you do all of this. With it off there is no robot, no switch and no help pages, and the app calls no help service. See [what it does](help-assistant.md) and [what is sent](PRIVACY.md#the-help-assistant).
+
+It needs a help service that answers the `/v1/help` requests Winnowbox makes. The service is not part of this repository, so you need one that has been set up for your copy, under the client name `winnowbox`, and its address and app key.
+
+| Setting | Where it goes | Value |
+|---|---|---|
+| `HELP_URL` | GitHub repository variable | The service's `https://` address |
+| `HELP_APP_KEY` | Google Secret Manager, secret `winnowbox-agents-app-key` | The app key the service gave you: the value alone, not JSON |
+
+1. Make the secret, and let the app's account (and nothing else) read it. The second command asks for the key without showing it:
+
+   ```bash
+   gcloud secrets create winnowbox-agents-app-key --project YOUR_PROJECT --replication-policy automatic
+   read -rs KEY && printf %s "$KEY" | gcloud secrets versions add winnowbox-agents-app-key --project YOUR_PROJECT --data-file=-; unset KEY
+   gcloud secrets add-iam-policy-binding winnowbox-agents-app-key --project YOUR_PROJECT \
+     --member "serviceAccount:winnowbox-runtime@YOUR_PROJECT.iam.gserviceaccount.com" \
+     --role roles/secretmanager.secretAccessor
+   ```
+
+2. Give the address and deploy:
+
+   ```bash
+   gh variable set HELP_URL --body https://YOUR-HELP-SERVICE
+   git commit --allow-empty -m "Turn on the help assistant" && git push
+   ```
+
+   A repository variable can show in the deploy log, so don't use an address that is itself a secret.
+
+When the app starts, it sends the service the pages it answers from: the user parts of the README, this guide, the privacy policy, the terms and a few more (`app/help/pages.py` lists them). It sends them again only when they have changed. To turn the assistant off again, run `gh variable delete HELP_URL` and deploy. To remove it for good, do that first, and only then delete the secret: a deploy that still names a missing secret fails.
+
+**When the service's scripts change,** the app stops passing them on (its log says which one, and there is no robot) until you take in the new version. Read the changes to the four scripts, then, from a copy of them that you trust, write their checksums and deploy:
+
+```bash
+.venv/bin/python scripts/help_checksums.py PATH_TO_THE_SCRIPTS > app/help/scripts.sha256
+```
+
+On your own computer, set `HELP_URL` (plain `http` is accepted for `localhost`) and `HELP_APP_KEY` in the environment.
 
 ## What was tested
 

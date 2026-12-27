@@ -7,7 +7,7 @@
 --   winnowbox_auth     sign-in, sign-up and one's own account: only the sign-in tables.
 --   winnowbox_billing  payment records. Not a login. Only with -v billing=1 may winnowbox_auth switch to it
 --                      (needed once PAYMENTS_MODE is not off).
---   winnowbox_admin    the owner's Accounts page and the alerts. Not a login. winnowbox_auth may switch to it.
+--   winnowbox_admin    the owner's Accounts page, the alerts and the help assistant's daily counts. Not a login. winnowbox_auth may switch to it.
 --
 -- The passwords come from the environment, so that they are never written in a file or a command line:
 --   WINNOWBOX_REQUEST_PASSWORD='<a long random password>' WINNOWBOX_AUTH_PASSWORD='<another one>' \
@@ -104,6 +104,7 @@ grant insert on account_switches to winnowbox_admin;
 grant select, insert on owner_alerts to winnowbox_admin;
 grant select (addr_hash, attempted_at) on signup_attempts to winnowbox_admin;  -- accounts deleted since they were made
 grant select on fresh_start_usage, fresh_start_daily to winnowbox_admin;
+grant select, insert, update, delete on help_daily to winnowbox_admin;  -- counts only, no questions (0018)
 -- These three have row-level security (0007, 0010). winnowbox_app gets nothing new.
 drop policy if exists admin_only on account_switches;
 drop policy if exists admin_only on owner_alerts;
