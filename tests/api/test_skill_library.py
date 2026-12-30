@@ -20,7 +20,8 @@ LUNCH, CONTRACT, MEETUP, INJECTION = "t08", "t09", "t07", "t15"
 async def add(wb: Wb, slug: str) -> dict[str, Any]:
     r = await wb.post(f"/api/skill-library/{slug}/add")
     assert r.status_code == 200, r.text
-    return r.json()
+    added: dict[str, Any] = r.json()
+    return added
 
 
 async def start(wb: Wb, action: dict[str, Any], ids: list[str]) -> Any:
@@ -103,8 +104,8 @@ async def test_an_answer_that_asks_to_change_something_is_refused(wb: Wb) -> Non
     recorder = install_recorder(wb)
     await start(wb, action, [LUNCH])
     job = recorder.jobs[0]
-    body = {"nonce": job.nonce, "status": "completed"}
-    body["result"] = {"answer": {"items": [], "add_labels": ["?needs-me"]}}
+    asks = {"answer": {"items": [], "add_labels": ["?needs-me"]}}
+    body = {"nonce": job.nonce, "status": "completed", "result": asks}
     r = await wb.agent("POST", f"/api/agent/runs/{job.run_id}/result", body)
     assert (r.status_code, r.json()["error"]["code"]) == (422, "result_invalid")
     run = (await wb.get(f"/api/runs/{job.run_id}")).json()
