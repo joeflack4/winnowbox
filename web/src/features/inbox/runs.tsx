@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { SkillAnswerView, subjectsOf } from "@/features/skills/SkillAnswerView";
 
 const STATUS_TEXT: Record<RunStatus, string> = {
   queued: "Queued",
@@ -70,6 +71,7 @@ export function isClassifyRun(run: Pick<Run, "action_id" | "skill">, actions: re
 export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome">, actions: readonly Action[] | undefined): OutcomeWords | null {
   const outcome = run.outcome;
   if (!outcome) return null;
+  if (run.skill?.startsWith("winnowbox:")) return { text: "Your answer is ready.", linkToRules: false };
   const { applied, failed, skipped } = outcome;
   if (isClassifyRun(run, actions)) {
     const parts: string[] = [];
@@ -191,7 +193,14 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
             </section>
           ) : null}
 
-          {data.outcome ? (
+          {data.answer ? (
+            <section aria-label="Answer">
+              <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Answer</h3>
+              <SkillAnswerView answer={data.answer} subjects={subjectsOf(data)} />
+            </section>
+          ) : null}
+
+          {data.outcome && !data.answer ? (
             <section aria-label="Outcome">
               <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Outcome</h3>
               <p className="text-text">{words?.text}</p>

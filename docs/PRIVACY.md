@@ -29,7 +29,7 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | --- | --- |
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
-| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them) | 90 days after a run finishes |
+| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft) | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |

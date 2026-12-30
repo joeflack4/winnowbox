@@ -707,17 +707,17 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/skill-library/{slug}/try": {
+    "/api/skill-library/{slug}/example": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /** A made-up answer about made-up mail. Reads nothing of the person's and calls no model. */
-        post: operations["tryLibrarySkill"];
+        get: operations["getSkillExample"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3624,13 +3624,10 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    tryLibrarySkill: {
+    getSkillExample: {
         parameters: {
             query?: never;
-            header: {
-                /** @description The `csrf_token` from `GET /api/session`. */
-                "X-CSRF-Token": components["parameters"]["CsrfToken"];
-            };
+            header?: never;
             path: {
                 slug: string;
             };

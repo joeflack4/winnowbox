@@ -58,8 +58,10 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
     return answer(s.SkillLibrary(skills=skills, can_run=can_run_library(request, config)))
 
 
-@router.post("/skill-library/{slug}/try", operation_id="tryLibrarySkill", tags=["skills"], response_model=s.SkillTrial)
-async def try_skill(slug: str) -> Response:
+@router.get(
+    "/skill-library/{slug}/example", operation_id="getSkillExample", tags=["skills"], response_model=s.SkillTrial
+)
+async def example(slug: str) -> Response:
     """A made-up answer about made-up mail. Reads nothing of the person's and calls no model."""
     skill = _skill(slug)
     by_id = {t.id: t for t in fixture_threads()}

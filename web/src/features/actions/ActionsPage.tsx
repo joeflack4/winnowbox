@@ -53,11 +53,14 @@ export function ActionsPage() {
           </>
         }
       />
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <Button variant="primary" onClick={() => setEditing("new")}>
           <Plus aria-hidden className="size-4" />
           New action
         </Button>
+        <Link to="/skills" className="text-sm text-accent hover:underline">
+          Skill gallery: add a ready-made one
+        </Link>
       </div>
       <Gate query={actions} what="the actions" rows={5}>
         {(all) => <ActionList actions={all} onEdit={setEditing} />}
