@@ -56,6 +56,7 @@ Name                   Meaning
 ``WINNOWBOX_STRIPE``   JSON: ``secret_key`` and ``webhook_secret``. Needed for ``test`` and ``live`` only.
 ``HELP_URL``           The help assistant's service (``app/help``), ``https`` (``http`` only for localhost).
 ``HELP_APP_KEY``       Its app key, the value alone. Without both there is no help assistant.
+``IMAGE_STANDIN_URL``  A local stand-in for the servers emails load pictures from, for tests and demos.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -244,6 +245,7 @@ class Config(BaseSettings):
     gmail_connect: bool = False
     gmail_connect_secrets: GmailConnectSecrets | None = Field(default=None, repr=False)
     google_standin_url: str | None = None
+    image_standin_url: str | None = None
 
     @classmethod
     def settings_customise_sources(
@@ -370,6 +372,20 @@ def _gmail_connect_secrets(env: Mapping[str, str]) -> GmailConnectSecrets | None
     return secrets
 
 
+def _image_standin_url(env: Mapping[str, str]) -> str | None:
+    """A local stand-in for the web servers pictures come from, for tests and demos. Only with the test hooks,
+    which are refused with real Gmail."""
+    raw = env.get("IMAGE_STANDIN_URL")
+    if not raw:
+        return None
+    if env.get("K_SERVICE") or not _parse_bool("TEST_HOOKS", env.get("TEST_HOOKS", "")):
+        raise ConfigError("IMAGE_STANDIN_URL needs TEST_HOOKS=1 and is refused on Cloud Run")
+    parts = urlsplit(raw)
+    if parts.scheme != "http" or parts.hostname not in LOCAL_HOSTS or parts.port is None or parts.path.strip("/"):
+        raise ConfigError("IMAGE_STANDIN_URL must be http://localhost:PORT")
+    return f"http://{parts.netloc}"
+
+
 def _standin_url(env: Mapping[str, str]) -> str | None:
     """The local stand-in for Google. People's codes and tokens go there, so it can only be this computer."""
     raw = env.get("GOOGLE_STANDIN_URL")
@@ -481,6 +497,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "gmail_connect": _parse_bool("GMAIL_CONNECT", env.get("GMAIL_CONNECT", "")),
         "gmail_connect_secrets": _gmail_connect_secrets(env),
         "google_standin_url": _standin_url(env),
+        "image_standin_url": _image_standin_url(env),
     }
     values["help_url"], values["help_app_key"] = _help_settings(env)
     for field, name in (

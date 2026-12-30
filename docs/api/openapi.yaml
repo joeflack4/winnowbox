@@ -487,6 +487,79 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
+  /api/messages/{id}/formatted:
+    get:
+      tags: [threads]
+      operationId: getFormattedMessage
+      summary: One message's formatted text, read from Gmail now. `images=true` is the Show images button.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[\w-]{1,128}$'}}
+        - {name: images, in: query, required: false, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: The sanitized HTML.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FormattedBody'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/image-senders:
+    post:
+      tags: [threads]
+      operationId: setImageSender
+      summary: Always show pictures from one sender, or stop.
+      description: |
+        Stored per person. Pictures are shown without asking only when the message also passed DMARC, by
+        Gmail's own `Authentication-Results`, for the sender's domain.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageSender'}
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageSender'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/mail-image:
+    get:
+      tags: [threads]
+      operationId: getMailImage
+      summary: One picture of a shown message.
+      description: |
+        `t` is made only by the server, encrypted and tied to the signed-in person: it names an image part of
+        their own mail, or an address found in it, which the server then fetches (public addresses only,
+        raster images only, no cookies or referrer).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: t, in: query, required: true, schema: {type: string, maxLength: 12000}}
+      responses:
+        '200':
+          description: The picture.
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
   /api/threads/labels:
     post:
       tags: [threads]
@@ -2215,6 +2288,27 @@ components:
         text: {type: string, description: 'Plain text with quoted history and signature separated out.'}
         quoted_text: {type: string}
         attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
+        formatted:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/FormattedBody'}]
+          description: 'The HTML made safe to show; null when the message has none.'
+    FormattedBody:
+      type: object
+      required: [html, blocked_images, images_shown, sender, sender_allowed, can_allow_sender]
+      properties:
+        html: {type: string, description: 'Sanitized HTML. Every picture address is one of this app''s own, or a data: picture.'}
+        blocked_images: {type: integer, minimum: 0, description: 'Pictures from elsewhere that were left out.'}
+        images_shown: {type: boolean}
+        sender: {type: string, nullable: true, description: 'The From address, when it is clear.'}
+        sender_allowed: {type: boolean, description: 'The person chose to always show this sender''s pictures.'}
+        can_allow_sender: {type: boolean, description: 'This message passed DMARC for the sender''s domain.'}
+    ImageSender:
+      type: object
+      required: [sender, allowed]
+      additionalProperties: false
+      properties:
+        sender: {type: string, minLength: 3, maxLength: 320}
+        allowed: {type: boolean}
     ReplyDefaults:
       type: object
       required: [to, cc, subject]

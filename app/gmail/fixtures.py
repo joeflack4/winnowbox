@@ -10,6 +10,8 @@ literals. ``CASES`` names which threads cover which case of section 6 and 10.
 
 from __future__ import annotations
 
+import struct
+import zlib
 from datetime import UTC, datetime, timedelta
 
 from app.gmail.base import (
@@ -73,6 +75,31 @@ def label_id(name: str) -> str:
 # ---------------------------------------------------------------- builders
 
 
+def _png(width: int, height: int, colour: tuple[int, int, int]) -> bytes:
+    """A plain one-colour PNG, so the demo has pictures without keeping any files."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\x00" + bytes(colour) * width) * height
+    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+#: Pictures inside demo emails, by Content-ID.
+INLINE_IMAGES: dict[str, tuple[str, bytes]] = {"logo@example.com": ("image/png", _png(240, 48, (46, 125, 90)))}
+
+
+def _formatted(text: str) -> str:
+    """The HTML-only demo email: a picture inside it, one somewhere else, and a tracking pixel."""
+    return (
+        '<html><body><p><img src="cid:logo@example.com" alt="" width="240" height="48"></p>'
+        f"<p>{text}</p>"
+        '<p><img src="https://images.example.com/banner.png" width="480" height="120" alt=""></p>'
+        '<img src="https://tracker.example.com/p.gif" width="1" height="1" alt=""></body></html>'
+    )
+
+
 def _msg(
     tid: str,
     n: int,
@@ -87,6 +114,7 @@ def _msg(
     cc: tuple[str, ...] = (),
     reply_to: str | None = None,
     html: str | None = None,
+    authentication_results: str = "",
     prev_ids: tuple[str, ...] = (),
     attachments: tuple[GmailAttachment, ...] = (),
 ) -> GmailMessage:
@@ -107,6 +135,7 @@ def _msg(
         references=refs,
         plain=text,
         html=html,
+        authentication_results=authentication_results,
         attachments=attachments,
     )
 
@@ -151,9 +180,8 @@ def _thread(
                 owner=owner,
                 cc=cc if n == count else (),
                 reply_to=reply_to if (n == count and not owner) else None,
-                html=f'<html><body><p>{text}</p><img src="https://tracker.example.com/p.gif"></body></html>'
-                if html_only
-                else None,
+                html=_formatted(text) if html_only else None,
+                authentication_results="mx.google.com; dmarc=pass header.from=example.com" if html_only else "",
                 prev_ids=tuple(ids),
                 attachments=attachments if n == count else (),
             )

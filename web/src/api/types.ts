@@ -419,6 +419,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/messages/{id}/formatted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One message's formatted text, read from Gmail now. `images=true` is the Show images button. */
+        get: operations["getFormattedMessage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/image-senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Always show pictures from one sender, or stop.
+         * @description Stored per person. Pictures are shown without asking only when the message also passed DMARC, by
+         *     Gmail's own `Authentication-Results`, for the sender's domain.
+         */
+        post: operations["setImageSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One picture of a shown message.
+         * @description `t` is made only by the server, encrypted and tied to the signed-in person: it names an image part of
+         *     their own mail, or an address found in it, which the server then fetches (public addresses only,
+         *     raster images only, no cookies or referrer).
+         */
+        get: operations["getMailImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/threads/labels": {
         parameters: {
             query?: never;
@@ -1653,6 +1713,25 @@ export type components = {
             text: string;
             quoted_text: string;
             attachments: components["schemas"]["Attachment"][];
+            /** @description The HTML made safe to show; null when the message has none. */
+            formatted?: components["schemas"]["FormattedBody"] | null;
+        };
+        FormattedBody: {
+            /** @description Sanitized HTML. Every picture address is one of this app's own, or a data: picture. */
+            html: string;
+            /** @description Pictures from elsewhere that were left out. */
+            blocked_images: number;
+            images_shown: boolean;
+            /** @description The From address, when it is clear. */
+            sender: string | null;
+            /** @description The person chose to always show this sender's pictures. */
+            sender_allowed: boolean;
+            /** @description This message passed DMARC for the sender's domain. */
+            can_allow_sender: boolean;
+        };
+        ImageSender: {
+            sender: string;
+            allowed: boolean;
         };
         ReplyDefaults: {
             to: string[];
@@ -3092,6 +3171,95 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             502: components["responses"]["BadGateway"];
+        };
+    };
+    getFormattedMessage: {
+        parameters: {
+            query?: {
+                images?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sanitized HTML. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormattedBody"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    setImageSender: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageSender"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageSender"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getMailImage: {
+        parameters: {
+            query: {
+                t: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     changeThreadLabels: {

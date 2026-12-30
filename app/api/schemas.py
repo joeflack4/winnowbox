@@ -380,6 +380,20 @@ class Attachment(Model):
     size: Annotated[int, Field(ge=0)]
 
 
+class FormattedBody(Model):
+    html: str
+    blocked_images: Annotated[int, Field(ge=0)]
+    images_shown: bool
+    sender: str | None
+    sender_allowed: bool
+    can_allow_sender: bool
+
+
+class ImageSender(StrictModel):
+    sender: Annotated[str, StringConstraints(min_length=3, max_length=320)]
+    allowed: bool
+
+
 class ThreadMessage(Model):
     id: str
     from_: str = Field(alias="from")
@@ -390,6 +404,7 @@ class ThreadMessage(Model):
     text: str
     quoted_text: str
     attachments: list[Attachment]
+    formatted: FormattedBody | None = None
 
 
 class ReplyDefaults(Model):
