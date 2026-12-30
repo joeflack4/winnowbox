@@ -286,14 +286,19 @@ test.describe("what an email can never do to the page", () => {
     expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
   });
 
-  test("an HTML-only email shows its text, without its tags, its image or any request to its host", async ({ page }) => {
+  test("an HTML-only email is shown formatted, without any request to another host", async ({ page, allowConsole }) => {
+    allowConsole(/Blocked script execution in 'about:srcdoc'/); // the tests' own script, refused by the frame
     const subject = "Receipt for order 5521";
     const panel = await openThread(page, row(section(page, "receipts"), subject), subject);
     const card = panel.getByRole("article");
+    const mail = card.locator("iframe").contentFrame();
+    await expect(mail.locator("body")).toContainText("Thank you for your order. Total: 42.00 USD.");
+    await expect(mail.locator("body")).not.toContainText("<p>");
+    await expect(card.locator("iframe")).toHaveAttribute("sandbox", /^(?!.*allow-scripts)/);
+    expect(await mail.locator("body").innerHTML()).not.toContain("example.com/");
+    await card.getByRole("button", { name: "Show plain text" }).click();
     await expect(card).toContainText("Thank you for your order. Total: 42.00 USD.");
-    await expect(card).not.toContainText("<p>");
-    await expect(card).not.toContainText("tracker.example.com");
-    await expect(panel.locator("img")).toHaveCount(0);
+    await expect(panel.locator("img, iframe")).toHaveCount(0);
     // (the fixture also fails the test if the page asks any host but its own)
   });
 
