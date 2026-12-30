@@ -123,6 +123,8 @@ class JobSpec:
     delivery: Delivery
     callback_url: str
     limits: JobLimits = field(default_factory=JobLimits)
+    skill_text: str | None = None
+    """A library skill's ``SKILL.md`` instructions, for whichever AI runs it. ``None`` for every other job."""
 
     def to_dict(self) -> dict[str, Any]:
         threads: list[dict[str, Any]] = []
@@ -135,7 +137,7 @@ class JobSpec:
             if t.text is not None:
                 item["text"] = t.text
             threads.append(item)
-        return {
+        data: dict[str, Any] = {
             "winnowbox_job": JOB_SPEC_VERSION,
             "run_id": self.run_id,
             "nonce": self.nonce,
@@ -149,6 +151,9 @@ class JobSpec:
             "callback_url": self.callback_url,
             "limits": {"max_jobs": self.limits.max_jobs},
         }
+        if self.skill_text is not None:
+            data["skill_text"] = self.skill_text
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +222,14 @@ class ProposalResult:
     emailed: bool
 
 
-ResultBody = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult
+@dataclass(frozen=True, slots=True)
+class SkillAnswerResult:
+    """A library skill's answer, not yet checked (``app.skill_library.answers``)."""
+
+    answer: dict[str, Any]
+
+
+ResultBody = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult | SkillAnswerResult
 
 
 @dataclass(frozen=True, slots=True)

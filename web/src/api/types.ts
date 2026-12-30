@@ -690,6 +690,57 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/skill-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Winnowbox's own skills, what each reads and changes, and which are already buttons. */
+        get: operations["getSkillLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skill-library/{slug}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A made-up answer about made-up mail. Reads nothing of the person's and calls no model. */
+        post: operations["tryLibrarySkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skill-library/{slug}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a library skill as a button. Adding it again gives back the one already there. */
+        post: operations["addLibrarySkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/classify-all": {
         parameters: {
             query?: never;
@@ -1817,6 +1868,8 @@ export type components = {
             postings: components["schemas"]["Posting"][] | null;
             outcome: components["schemas"]["RunOutcome"] | null;
             error: components["schemas"]["RunError"] | null;
+            /** @description A library skill's checked answer. */
+            answer?: components["schemas"]["SkillAnswer"] | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -1932,6 +1985,76 @@ export type components = {
         SkillsResult: {
             skills: components["schemas"]["SkillsResultItem"][];
         };
+        /** @description A library skill's answer. Its fields are checked against the skill's answer type; any other field refuses it. */
+        SkillAnswerResult: {
+            answer: {
+                [key: string]: unknown;
+            };
+        };
+        /** @enum {string} */
+        SkillAnswerType: "text" | "list" | "calendar" | "table" | "reply_draft";
+        /** @enum {string} */
+        SkillReads: "email" | "conversation" | "selected_emails";
+        AnswerItem: {
+            thread_id: string;
+            text: string;
+            due?: string | null;
+            unsure?: boolean;
+        };
+        AnswerEntry: {
+            thread_id: string;
+            title: string;
+            date: string;
+            time?: string | null;
+            location?: string | null;
+            quote: string;
+        };
+        AnswerRow: {
+            thread_id: string;
+            cells: string[];
+        };
+        /** @description A checked answer. Which optional fields are there follows `type`. */
+        SkillAnswer: {
+            type: components["schemas"]["SkillAnswerType"];
+            /** @description How many emails were handed over. */
+            read: number;
+            /** @description Emails that seem to give orders to an AI. */
+            flagged_thread_ids: string[];
+            text?: string | null;
+            items?: components["schemas"]["AnswerItem"][] | null;
+            entries?: components["schemas"]["AnswerEntry"][] | null;
+            columns?: string[] | null;
+            rows?: components["schemas"]["AnswerRow"][] | null;
+            thread_id?: string | null;
+            body?: string | null;
+        };
+        LibrarySkill: {
+            slug: string;
+            button: string;
+            description: string;
+            instructions: string;
+            reads: components["schemas"]["SkillReads"];
+            changes: string[];
+            answer: components["schemas"]["SkillAnswerType"];
+            reads_words: string;
+            changes_words: string;
+            answer_words: string;
+            /** Format: uuid */
+            action_id: string | null;
+        };
+        SkillLibrary: {
+            skills: components["schemas"]["LibrarySkill"][];
+            can_run: boolean;
+        };
+        SampleEmail: {
+            thread_id: string;
+            sender: string;
+            subject: string;
+        };
+        SkillTrial: {
+            emails: components["schemas"]["SampleEmail"][];
+            answer: components["schemas"]["SkillAnswer"];
+        };
         /** @description Result of `propose_skill_update`, once the session has emailed the proposed skill text. */
         ProposalResult: {
             emailed: boolean;
@@ -1941,8 +2064,8 @@ export type components = {
         AgentResultRequest: {
             nonce: string;
             status: components["schemas"]["AgentStatus"];
-            /** @description By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none. */
-            result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"]) | null;
+            /** @description By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`), library skill (`SkillAnswerResult`). A `failed` or `skill_not_found` report carries none. */
+            result?: (components["schemas"]["ClassifyResult"] | components["schemas"]["OrganizeResult"] | components["schemas"]["PostingsResult"] | components["schemas"]["SkillsResult"] | components["schemas"]["ProposalResult"] | components["schemas"]["SkillAnswerResult"]) | null;
             question?: string | null;
             postings?: components["schemas"]["AgentPosting"][] | null;
             /** @description A short reason for `failed`. Never email text. */
@@ -1980,6 +2103,8 @@ export type components = {
             delivery: components["schemas"]["Delivery"];
             callback_url: string;
             limits: components["schemas"]["JobLimits"];
+            /** @description A library skill's instructions. Left out for every other job. */
+            skill_text?: string;
         };
         /** @enum {string} */
         FreshStartScope: "inbox" | "all_mail";
@@ -3475,6 +3600,88 @@ export interface operations {
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
+        };
+    };
+    getSkillLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The gallery. `can_run` is false when the person's AI can't be held to a skill's listing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillLibrary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    tryLibrarySkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sample emails and the answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillTrial"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addLibrarySkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     classifyAll: {

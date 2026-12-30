@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi import Request
 
+from app import skill_library
 from app.api import schemas as s
 from app.api.common import gmail_guard, release, runner_of, stored
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
@@ -38,7 +39,7 @@ from app.gmail.base import (
     GmailNotFound,
     GmailThread,
 )
-from app.runner.base import JobThread
+from app.runner.base import JobThread, SkillRunner
 from app.runner.service import start_runs
 from app.runner.store import fetch_run
 
@@ -252,6 +253,8 @@ async def run_action(
     check_section(view, action, body.section_key, ids)
     runner = runner_of(request)
 
+    if skill_library.is_library(action.skill):  # first: its listing decides the data, whatever the action says
+        return await _run_library(request, conn, config, gmail, runner, view, action, ids)
     if handler == "classify":
         return await _classify(request, conn, config, gmail, view, action, ids)
 
@@ -304,6 +307,62 @@ async def run_action(
             gmail=gmail,
         )
     return await _answer(request, conn, config, list({r.id: r for r in runs}.values()))
+
+
+def can_run_library(request: Request, config: Config) -> bool:
+    """Only a runner that hands the model the job and nothing else can be held to a skill's listing."""
+    try:
+        runner = runner_of(request)
+    except ApiError:
+        return False
+    return getattr(runner, "runs_library_skills", False) and config.runner_delivery == "callback"
+
+
+async def _run_library(
+    request: Request,
+    conn: Any,
+    config: Config,
+    gmail: GmailClient,
+    runner: SkillRunner,
+    view: InboxView,
+    action: ActionDef,
+    ids: list[str],
+) -> StoredResponse:
+    """A library skill. The listing alone says which emails and how much of each are handed over: the action's
+    own settings (input mode) are not looked at."""
+    skill = skill_library.find(action.skill)
+    if skill is None:
+        raise _refuse("Winnowbox has no such skill")
+    if not can_run_library(request, config):
+        raise _refuse("Library skills can't run with your current AI yet")
+    if len(ids) > skill.max_emails:
+        many = f"at most {skill.max_emails} emails" if skill.max_emails > 1 else "one email"
+        raise _refuse(f"{skill.button} works on {many} at a time")
+    await release(conn)
+    threads = await read_inbox_threads(request, gmail, ids, strict=True)
+    share = skill_library.MAX_TEXT_CHARS // len(ids)
+    inputs = [
+        _input(
+            view,
+            t,
+            (thread_text(threads[t]) if skill.whole_conversation else last_message_text(threads[t]))[-share:],
+        )
+        for t in ids
+    ]
+    runs = await start_runs(
+        conn,
+        runner,
+        kind="skill",
+        action=action,
+        thread_ids=ids,
+        thread_inputs=inputs,
+        args=None,
+        rules=None,
+        config=config,
+        now=clock.now(),
+        gmail=gmail,
+    )
+    return await _answer(request, conn, config, runs)
 
 
 async def classify_all(request: Request, conn: Any, config: Config, gmail: GmailClient) -> StoredResponse:

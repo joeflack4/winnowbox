@@ -100,6 +100,7 @@ def run_view(run: Run) -> s.Run:
         skill=run.skill,
         question=run.question,
         postings=None if run.postings is None else [posting_view(p) for p in run.postings],
+        answer=None if run.answer is None else s.SkillAnswer.model_validate(run.answer),
         outcome=None
         if run.outcome is None
         else s.RunOutcome(applied=run.outcome.applied, failed=run.outcome.failed, skipped=run.outcome.skipped),
