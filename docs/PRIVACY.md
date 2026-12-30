@@ -28,6 +28,7 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | What | How long |
 | --- | --- |
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
+| The addresses of senders whose pictures you chose to always show | Until you take one back or delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
 | History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft) | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
@@ -66,13 +67,15 @@ Old records are cleared when the app starts, or when the same kind of thing next
 
 Accounts that are never used are not removed today. [Whether to remove them, and after how long.]
 
+**Pictures in emails.** Pictures that come inside an email are shown with it. Pictures that are elsewhere on the internet, which often tell the sender that you opened the email, are not loaded until you choose "Show images", or "Always show" for that sender (which also needs Gmail's check that the email really is from their domain). The server then fetches them for you, so the sender's side sees the server, not your address or browser, and it sends them no cookies. They can still tell that the email was opened, and when. Winnowbox doesn't keep the pictures or log their addresses.
+
 **Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days. When you come back from Google's page, that address contains Google's one-time code. It is used up at once, and is worth nothing without a secret that only the server has.
 
 **Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
 
 **In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away.
 
-So that it opens quickly, it also saves mail in your browser, on your device. By default that is what the inbox shows: subjects, senders, dates and labels, with your label, action and settings lists and your account's email address. If you choose so in Settings, it also saves the text of emails and the names of attachments (not the files), up to the size you set. These copies are not sent anywhere, except the signed copy of the inbox list described above, which goes back to the server when it has started again. They are not encrypted by Winnowbox, so somebody who can use your browser profile could read them. They are erased when you sign out (in any tab), when your session has ended and you open the app again, when somebody else signs in, with "Erase saved mail", or when you choose to save nothing. In Settings you also choose when the app syncs with Gmail; those choices stay in your browser too.
+So that it opens quickly, it also saves mail in your browser, on your device. By default that is what the inbox shows: subjects, senders, dates and labels, with your label, action and settings lists and your account's email address. If you choose so in Settings, it also saves the text and formatting of emails and the names of attachments (not the files or pictures), up to the size you set. These copies are not sent anywhere, except the signed copy of the inbox list described above, which goes back to the server when it has started again. They are not encrypted by Winnowbox, so somebody who can use your browser profile could read them. They are erased when you sign out (in any tab), when your session has ended and you open the app again, when somebody else signs in, with "Erase saved mail", or when you choose to save nothing. In Settings you also choose when the app syncs with Gmail; those choices stay in your browser too.
 There are no advertising or tracking cookies and no analytics.
 
 ## Who receives what
