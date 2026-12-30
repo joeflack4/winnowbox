@@ -49,7 +49,7 @@ from app.runner.base import (
     RunnerTimeout,
     SkillRunner,
 )
-from app.runner.jobspec import build_job_spec, hash_nonce, make_nonce
+from app.runner.jobspec import build_job_spec, hash_nonce, make_nonce, skill_text
 from app.runner.results import expected_result_kind
 from app.runner.store import fetch_run, transition
 
@@ -190,7 +190,8 @@ async def rebuild_spec(conn: AsyncConnection[Any], run: Run, *, nonce: str, conf
         delivery=config.runner_delivery, public_base_url=config.public_base_url,
         on_multiple=_on_multiple(handler, job_args),
     )  # fmt: skip
-    return replace(spec, skill=run.skill, extra_prompt="" if arow is None else arow["extra_prompt"])
+    extra = "" if arow is None else arow["extra_prompt"]
+    return replace(spec, skill=run.skill, extra_prompt=extra, skill_text=skill_text(run.skill))
 
 
 def _on_multiple(handler: str | None, args: JobArgs | None) -> str | None:

@@ -24,6 +24,7 @@ servers:
   - url: /
 tags:
   - {name: session}
+  - {name: skills}
   - {name: inbox}
   - {name: threads}
   - {name: labels}
@@ -914,6 +915,62 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/skill-library:
+    get:
+      tags: [skills]
+      operationId: getSkillLibrary
+      summary: Winnowbox's own skills, what each reads and changes, and which are already buttons.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The gallery. `can_run` is false when the person's AI can't be held to a skill's listing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillLibrary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/skill-library/{slug}/try:
+    post:
+      tags: [skills]
+      operationId: tryLibrarySkill
+      summary: A made-up answer about made-up mail. Reads nothing of the person's and calls no model.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: The sample emails and the answer.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillTrial'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/skill-library/{slug}/add:
+    post:
+      tags: [skills]
+      operationId: addLibrarySkill
+      summary: Add a library skill as a button. Adding it again gives back the one already there.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: The action.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
 
   /api/classify-all:
     post:
@@ -2460,6 +2517,7 @@ components:
               description: Set by list-postings results and by needs_input.
             outcome: {allOf: [{$ref: '#/components/schemas/RunOutcome'}], nullable: true}
             error: {allOf: [{$ref: '#/components/schemas/RunError'}], nullable: true}
+            answer: {allOf: [{$ref: '#/components/schemas/SkillAnswer'}], nullable: true, description: A library skill's checked answer.}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             finished_at: {type: string, format: date-time, nullable: true}
@@ -2602,6 +2660,92 @@ components:
       additionalProperties: false
       properties:
         skills: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/SkillsResultItem'}}
+    SkillAnswerResult:
+      type: object
+      description: A library skill's answer. Its fields are checked against the skill's answer type; any other field refuses it.
+      required: [answer]
+      additionalProperties: false
+      properties:
+        answer: {type: object, additionalProperties: true}
+    SkillAnswerType:
+      type: string
+      enum: [text, list, calendar, table, reply_draft]
+    SkillReads:
+      type: string
+      enum: [email, conversation, selected_emails]
+    AnswerItem:
+      type: object
+      required: [thread_id, text]
+      properties:
+        thread_id: {type: string}
+        text: {type: string}
+        due: {type: string, nullable: true}
+        unsure: {type: boolean}
+    AnswerEntry:
+      type: object
+      required: [thread_id, title, date, quote]
+      properties:
+        thread_id: {type: string}
+        title: {type: string}
+        date: {type: string}
+        time: {type: string, nullable: true}
+        location: {type: string, nullable: true}
+        quote: {type: string}
+    AnswerRow:
+      type: object
+      required: [thread_id, cells]
+      properties:
+        thread_id: {type: string}
+        cells: {type: array, items: {type: string}}
+    SkillAnswer:
+      type: object
+      description: A checked answer. Which optional fields are there follows `type`.
+      required: [type, read, flagged_thread_ids]
+      properties:
+        type: {$ref: '#/components/schemas/SkillAnswerType'}
+        read: {type: integer, minimum: 0, description: How many emails were handed over.}
+        flagged_thread_ids: {type: array, items: {type: string}, description: Emails that seem to give orders to an AI.}
+        text: {type: string, nullable: true}
+        items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}
+        entries: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerEntry'}}
+        columns: {type: array, nullable: true, items: {type: string}}
+        rows: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerRow'}}
+        thread_id: {type: string, nullable: true}
+        body: {type: string, nullable: true}
+    LibrarySkill:
+      type: object
+      required: [slug, button, description, instructions, reads, changes, answer, reads_words, changes_words, answer_words, action_id]
+      properties:
+        slug: {type: string}
+        button: {type: string}
+        description: {type: string}
+        instructions: {type: string}
+        reads: {$ref: '#/components/schemas/SkillReads'}
+        changes: {type: array, items: {type: string}}
+        answer: {$ref: '#/components/schemas/SkillAnswerType'}
+        reads_words: {type: string}
+        changes_words: {type: string}
+        answer_words: {type: string}
+        action_id: {type: string, format: uuid, nullable: true}
+    SkillLibrary:
+      type: object
+      required: [skills, can_run]
+      properties:
+        skills: {type: array, items: {$ref: '#/components/schemas/LibrarySkill'}}
+        can_run: {type: boolean}
+    SampleEmail:
+      type: object
+      required: [thread_id, sender, subject]
+      properties:
+        thread_id: {type: string}
+        sender: {type: string}
+        subject: {type: string}
+    SkillTrial:
+      type: object
+      required: [emails, answer]
+      properties:
+        emails: {type: array, items: {$ref: '#/components/schemas/SampleEmail'}}
+        answer: {$ref: '#/components/schemas/SkillAnswer'}
     ProposalResult:
       type: object
       description: Result of `propose_skill_update`, once the session has emailed the proposed skill text.
@@ -2621,13 +2765,14 @@ components:
         status: {$ref: '#/components/schemas/AgentStatus'}
         result:
           nullable: true
-          description: By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none.
+          description: By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`), library skill (`SkillAnswerResult`). A `failed` or `skill_not_found` report carries none.
           oneOf:
             - $ref: '#/components/schemas/ClassifyResult'
             - $ref: '#/components/schemas/OrganizeResult'
             - $ref: '#/components/schemas/PostingsResult'
             - $ref: '#/components/schemas/SkillsResult'
             - $ref: '#/components/schemas/ProposalResult'
+            - $ref: '#/components/schemas/SkillAnswerResult'
         question: {type: string, maxLength: 2000, nullable: true}
         postings: {type: array, maxItems: 200, nullable: true, items: {$ref: '#/components/schemas/AgentPosting'}}
         message: {type: string, maxLength: 500, nullable: true, description: 'A short reason for `failed`. Never email text.'}
@@ -2668,6 +2813,7 @@ components:
         delivery: {$ref: '#/components/schemas/Delivery'}
         callback_url: {type: string}
         limits: {$ref: '#/components/schemas/JobLimits'}
+        skill_text: {type: string, description: 'A library skill''s instructions. Left out for every other job.'}
 
     FreshStartScope:
       type: string

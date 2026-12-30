@@ -35,9 +35,10 @@ def build_result_json(
     postings: tuple[Posting, ...] | None = None,
     outcome: RunOutcome | None = None,
     error_message: str | None = None,
+    answer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The only shape ever written to ``runs.result``."""
-    return {
+    """The only shape ever written to ``runs.result``. ``answer`` (library skills only) is a checked answer."""
+    return ({} if answer is None else {"answer": answer}) | {
         "question": question,
         "postings": postings_to_json(postings),
         "outcome": None
@@ -87,6 +88,7 @@ def run_from_row(row: dict[str, Any]) -> Run:
         error_code=row["error_code"],
         error_message=result.get("error_message"),
         finished_at=row["finished_at"],
+        answer=result.get("answer"),
         started_at=row.get("started_at"),
     )
 

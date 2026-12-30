@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Request, Response
 
+from app import skill_library
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, LoadedGm, answer, idempotent, release, session_router, stored
 from app.api.runflow import classify_all as _classify_all
@@ -63,6 +64,11 @@ async def update(id: UUID, request: Request, body: s.ActionPatch, conn: Conn, ke
             raise ApiError(404, "not_found", "No such action")
         if current.locked:
             raise ApiError(403, "action_locked", "This action is built in and cannot be edited")
+        if skill_library.is_library(current.skill) and any(
+            name in body.model_fields_set and getattr(body, name) != getattr(current, name)
+            for name in ("skill", "input_mode")
+        ):
+            raise ApiError(403, "action_locked", "What a library skill reads is set by its listing")
         errors = validate_action_input(body, current)
         if errors:
             raise _invalid(errors)

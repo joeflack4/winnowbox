@@ -15,6 +15,7 @@ from typing import Any
 
 from ulid import ULID
 
+from app import skill_library
 from app.domain.models import ActionDef, JobArgs
 from app.runner.base import (
     MAX_JOB_SPEC_CHARS,
@@ -68,6 +69,12 @@ def args_to_dict(args: JobArgs | None, on_multiple: str | None = None) -> dict[s
     return data
 
 
+def skill_text(skill: str | None) -> str | None:
+    """The instructions of a library skill, ``None`` for any other."""
+    found = skill_library.find(skill)
+    return None if found is None else found.instructions
+
+
 def callback_url(public_base_url: str, run_id: str) -> str:
     """Where the session posts its result."""
     return f"{public_base_url.rstrip('/')}/api/agent/runs/{run_id}/result"
@@ -103,6 +110,7 @@ def build_job_spec(
         delivery=delivery,
         callback_url=callback_url(public_base_url, run_id),
         limits=JobLimits(max_jobs=max_jobs),
+        skill_text=skill_text(skill),
     )
 
 

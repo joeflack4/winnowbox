@@ -566,6 +566,76 @@ class RunOutcome(Model):
     skipped: Annotated[int, Field(ge=0)]
 
 
+SkillAnswerType = Literal["text", "list", "calendar", "table", "reply_draft"]
+SkillReads = Literal["email", "conversation", "selected_emails"]
+
+
+class AnswerItem(Model):
+    thread_id: str
+    text: str
+    due: str | None = None
+    unsure: bool = False
+
+
+class AnswerEntry(Model):
+    thread_id: str
+    title: str
+    date: str
+    time: str | None = None
+    location: str | None = None
+    quote: str
+
+
+class AnswerRow(Model):
+    thread_id: str
+    cells: list[str]
+
+
+class SkillAnswer(Model):
+    """A library skill's checked answer. Which of the optional fields are there follows ``type``."""
+
+    type: SkillAnswerType
+    read: Annotated[int, Field(ge=0)]
+    flagged_thread_ids: list[str]
+    text: str | None = None
+    items: list[AnswerItem] | None = None
+    entries: list[AnswerEntry] | None = None
+    columns: list[str] | None = None
+    rows: list[AnswerRow] | None = None
+    thread_id: str | None = None
+    body: str | None = None
+
+
+class LibrarySkill(Model):
+    slug: str
+    button: str
+    description: str
+    instructions: str
+    reads: SkillReads
+    changes: list[str]
+    answer: SkillAnswerType
+    reads_words: str
+    changes_words: str
+    answer_words: str
+    action_id: UUID | None
+
+
+class SkillLibrary(Model):
+    skills: list[LibrarySkill]
+    can_run: bool
+
+
+class SampleEmail(Model):
+    thread_id: str
+    sender: str
+    subject: str
+
+
+class SkillTrial(Model):
+    emails: list[SampleEmail]
+    answer: SkillAnswer
+
+
 class Run(RunSummary):
     thread_subjects: list[str | None] = []
     skill: str | None
@@ -573,6 +643,7 @@ class Run(RunSummary):
     postings: list[Posting] | None
     outcome: RunOutcome | None
     error: RunError | None
+    answer: SkillAnswer | None = None
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
@@ -687,7 +758,13 @@ class ProposalResult(StrictModel):
     emailed: bool
 
 
-AgentResult = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult
+class SkillAnswerResult(StrictModel):
+    """A library skill's answer. Its fields are checked against the skill's answer type."""
+
+    answer: dict[str, Any]
+
+
+AgentResult = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult | SkillAnswerResult
 
 
 class AgentResultRequest(StrictModel):
@@ -728,6 +805,7 @@ class JobSpec(Model):
     delivery: Delivery
     callback_url: str
     limits: JobLimits
+    skill_text: str | None = None  # library skills only
 
 
 # ---------------------------------------------------------------- Fresh Start and AI accounts

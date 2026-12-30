@@ -6,6 +6,7 @@ once ``now - run.created_at`` exceeds ``FAKE_RUNNER_DELAY_SECONDS``, the same pa
 
 from __future__ import annotations
 
+from app import skill_library
 from app.domain.models import Run
 from app.runner.base import (
     ClassifyItem,
@@ -18,10 +19,12 @@ from app.runner.base import (
     ProposalResult,
     RunnerStatus,
     RunResultPayload,
+    SkillAnswerResult,
     SkillsResult,
     SkillsResultItem,
     StartResult,
 )
+from app.skill_library.demo import stand_in
 
 FAKE_RUNNER_DELAY_SECONDS = 3
 #: A base label that exists in the demo mailbox. Used for a thread the demo does not know.
@@ -115,6 +118,9 @@ class FakeRunner:
     """Starts nothing; the run is completed later from ``canned_result``."""
 
     name = "fake"
+    #: It hands the model nothing but the job (no tools, no mailbox), so the server can hold a library skill to
+    #: its listing. No other runner can promise that today.
+    runs_library_skills = True
 
     def __init__(self, delivery: Delivery = "callback") -> None:
         self._delivery = delivery
@@ -132,6 +138,9 @@ class FakeRunner:
         if run.kind == "propose_skill_update":
             return RunResultPayload("completed", result=ProposalResult(emailed=True))
         skill = run.skill or ""
+        if (found := skill_library.find(skill)) is not None:
+            answer = stand_in(found.slug, run.thread_ids, run.thread_subjects)
+            return RunResultPayload("completed", result=SkillAnswerResult(answer))
         if skill.startswith("classify"):
             items = tuple(ClassifyItem(t, *_CLASSIFY[t]) for t in run.thread_ids if t in _CLASSIFY)
             return RunResultPayload("completed", result=ClassifyResult(items))
