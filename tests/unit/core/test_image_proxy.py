@@ -23,7 +23,7 @@ NAMES = {
 
 def test_only_public_addresses_are_allowed() -> None:
     for bad in (
-        "127.0.0.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+        "127.0.0.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",  # noqa: S104
         "224.0.0.1", "240.0.0.1", "255.255.255.255", "168.63.129.16", "::1", "::", "fe80::1", "fe80::1%en0",
         "fc00::1", "fd00:ec2::254", "ff02::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:8.8.8.8",
         "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "not-an-address",
@@ -151,6 +151,7 @@ def test_a_token_is_one_persons_and_runs_out() -> None:
     token = tokens.seal(me, {"u": "http://images.example.com/ok?id=abc"}, now=1000)
     assert tokens.open(me, token, now=1000) == {"u": "http://images.example.com/ok?id=abc"}
     assert "example" not in token
+    assert tokens.seal(me, {"u": "http://images.example.com/ok?id=abc"}, now=1001) == token  # the same HTML again
     for who, value, when in (
         (uuid4(), token, 1000),
         (me, token[:-4] + "AAAA", 1000),

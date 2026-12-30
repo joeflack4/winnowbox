@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import ipaddress
 import json
 import logging
-import os
 import secrets
 import socket
 import time
@@ -259,18 +259,23 @@ class Tokens:
     """What an ``<img>`` of a shown message asks for: encrypted, and tied to one person.
 
     Only the server can make one, so the proxy fetches nothing but addresses it found itself in that
-    person's own mail. Being encrypted, the address doesn't show in request logs."""
+    person's own mail. Being encrypted, the address doesn't show in request logs.
+
+    The same picture gets the same token for a day, so a message read again is the same HTML and the page doesn't
+    load its pictures again (which would tell the sender again). The nonce is therefore made from what is sealed:
+    it repeats only when the whole input does."""
 
     LIFE = 7 * 24 * 3600
 
     def __init__(self, secret: str | None) -> None:
         material = secret.encode() if secret else secrets.token_bytes(32)
-        key = HKDF(algorithm=SHA256(), length=32, salt=None, info=b"winnowbox mail images").derive(material)
-        self._box = AESGCM(key)
+        keys = HKDF(algorithm=SHA256(), length=64, salt=None, info=b"winnowbox mail images").derive(material)
+        self._box, self._nonce_key = AESGCM(keys[:32]), keys[32:]
 
     def seal(self, user_id: UUID, what: dict[str, str], *, now: float) -> str:
-        nonce = os.urandom(12)
-        data = json.dumps({**what, "until": int(now) + self.LIFE}, separators=(",", ":")).encode()
+        until = int(now) // 86400 * 86400 + self.LIFE
+        data = json.dumps({**what, "until": until}, separators=(",", ":")).encode()
+        nonce = hmac.digest(self._nonce_key, user_id.bytes + data, "sha256")[:12]
         return base64.urlsafe_b64encode(nonce + self._box.encrypt(nonce, data, user_id.bytes)).decode().rstrip("=")
 
     def open(self, user_id: UUID, token: str, *, now: float) -> dict[str, Any]:
