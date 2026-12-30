@@ -53,11 +53,22 @@ def main() -> int:
     dsn, server = _database()
     try:
         env = os.environ
-        for name in ("DATABASE_URL", "E2E_PG_ADMIN_URL", "WINNOWBOX_CORE_FILE", "WINNOWBOX_GMAIL", "WINNOWBOX_CLAUDE", "WINNOWBOX_GOOGLE"):
+        for name in (
+            "DATABASE_URL",
+            "E2E_PG_ADMIN_URL",
+            "WINNOWBOX_CORE_FILE",
+            "WINNOWBOX_GMAIL",
+            "WINNOWBOX_CLAUDE",
+            "WINNOWBOX_GOOGLE",
+        ):
             env.pop(name, None)
         env["DATABASE_URL"] = dsn
         env["WINNOWBOX_CORE"] = json.dumps(
-            {"owner_email": "owner@example.com", "password_hash": hash_password(password), "session_key": secrets.token_urlsafe(48)}
+            {
+                "owner_email": "owner@example.com",
+                "password_hash": hash_password(password),
+                "session_key": secrets.token_urlsafe(48),
+            }
         )
         env["GMAIL_MODE"] = "demo"
         env["RUNNER_MODE"] = "demo"
@@ -72,6 +83,7 @@ def main() -> int:
         }
         env["GMAIL_CONNECT"] = "1"
         env["GOOGLE_STANDIN_URL"] = f"http://127.0.0.1:{google_port}"
+        env["IMAGE_STANDIN_URL"] = env["GOOGLE_STANDIN_URL"]  # one stand-in serves both
         env["WINNOWBOX_GMAIL_CONNECT"] = json.dumps(client)
 
         import uvicorn

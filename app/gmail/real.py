@@ -25,6 +25,7 @@ from email.message import Message
 from email.parser import HeaderParser
 from html import unescape
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -48,6 +49,7 @@ from app.gmail.base import (
 )
 from app.gmail.errors import ChangedButUnread, SendOutcomeUnknown
 from app.gmail.ratelimit import (
+    COST_ATTACHMENTS_GET,
     COST_HISTORY_LIST,
     COST_LABELS_LIST,
     COST_LABELS_WRITE,
@@ -299,6 +301,7 @@ class RealGmail:
             snippet=unescape(str(data.get("snippet") or "")),
             unsubscribe=bool(headers.get("list-unsubscribe", "").strip()),
             attachments=_attachments(payload),
+            authentication_results=headers.get("authentication-results", ""),
         )
 
     def _thread_from_json(self, data: dict[str, Any]) -> GmailThread:
@@ -360,6 +363,24 @@ class RealGmail:
         cost = COST_THREADS_GET_FULL if full else COST_THREADS_GET_METADATA
         data = await self._request("GET", f"threads/{thread_id}", cost=cost, params=params)
         return self._thread_from_json(data)
+
+    async def inline_image(self, message_id: str, content_id: str) -> tuple[str, bytes]:
+        """Finds the image part by its ``Content-ID``; a large one is read with ``messages.attachments.get``."""
+        path = f"messages/{quote(message_id, safe='')}"
+        data = await self._request("GET", path, cost=COST_MESSAGES_GET_FULL, params={"format": "full"})
+        part = _image_part(data.get("payload") or {}, content_id)
+        if part is None:
+            raise GmailNotFound("no such image")
+        body = part.get("body") or {}
+        if int(body.get("size") or 0) > MAX_INLINE_BYTES:
+            raise GmailNotFound("image too large")
+        encoded = body.get("data")
+        if not encoded and body.get("attachmentId"):
+            attached = f"{path}/attachments/{quote(str(body['attachmentId']), safe='')}"
+            encoded = ((await self._request("GET", attached, cost=COST_ATTACHMENTS_GET)) or {}).get("data")
+        if not encoded:
+            raise GmailNotFound("image has no content")
+        return str(part.get("mimeType", "")).lower(), base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
 
     async def get_message(self, message_id: str) -> GmailMessage:
         """``messages.get`` with ``format=full``: one message and its bodies (20 units)."""
@@ -451,6 +472,22 @@ def _has_headers(data: dict[str, Any] | None) -> bool:
         if not {"from", "message-id"} <= names:
             return False
     return True
+
+
+#: The largest picture inside an email that is shown.
+MAX_INLINE_BYTES = 5 * 1024 * 1024
+
+
+def _image_part(part: dict[str, Any], content_id: str) -> dict[str, Any] | None:
+    for h in part.get("headers") or []:
+        named = str(h.get("name", "")).lower() == "content-id" and str(h.get("value", "")).strip("<> \t") == content_id
+        if named and str(part.get("mimeType", "")).lower().startswith("image/"):
+            return part
+    for child in part.get("parts") or []:
+        found = _image_part(child, content_id)
+        if found is not None:
+            return found
+    return None
 
 
 def _decode_part(part: dict[str, Any]) -> str | None:

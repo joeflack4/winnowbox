@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from app.gmail.fake import FakeGmail
+from app.gmail.fixtures import INLINE_IMAGES
 from tests.gmail.gmail_server import GmailServer
 
 SCOPE = "https://www.googleapis.com/auth/gmail.modify"
@@ -83,6 +84,23 @@ def create_fake_google(*, client_id: str, client_secret: str, redirect_uri: str)
 
     reset()
 
+    pictures: list[dict[str, str]] = []
+
+    @app.get("/banner.png")
+    @app.get("/p.gif")
+    async def picture(request: Request) -> Response:
+        """The pictures demo emails load from elsewhere, and a record of who asked, with what."""
+        pictures.append({"path": request.url.path, **dict(request.headers)})
+        return Response(INLINE_IMAGES["logo@example.com"][1], media_type="image/png")
+
+    @app.get("/test/pictures")
+    async def asked_for() -> list[dict[str, str]]:
+        return pictures
+
+    @app.post("/test/pictures/clear")
+    async def forget() -> None:
+        pictures.clear()
+
     @app.post("/test/reset")
     async def test_reset() -> Response:
         reset()
@@ -107,10 +125,11 @@ def create_fake_google(*, client_id: str, client_secret: str, redirect_uri: str)
             return _page("Request refused", f"<p>Wrong or missing: {html.escape(', '.join(wrong))}</p>")
         flow = secrets.token_urlsafe(12)
         asked[flow] = q
-        choices = "".join(
-            f'<p><button name="account" value="{address}">{address}</button></p>' for address in ACCOUNTS
+        choices = "".join(f'<p><button name="account" value="{address}">{address}</button></p>' for address in ACCOUNTS)
+        return _page(
+            "Choose an account",
+            f'<form method="get" action="/warning">{_hidden({"flow": flow})}{choices}</form>{_cancel(flow)}',
         )
-        return _page("Choose an account", f'<form method="get" action="/warning">{_hidden({"flow": flow})}{choices}</form>{_cancel(flow)}')
 
     def _cancel(flow: str) -> str:
         return f'<form method="post" action="/cancel">{_hidden({"flow": flow})}<button>Cancel</button></form>'
@@ -138,7 +157,9 @@ def create_fake_google(*, client_id: str, client_secret: str, redirect_uri: str)
         q = asked.pop((await _form(request)).get("flow", ""), None)
         if q is None:
             return _page("Request refused", "<p>Unknown request.</p>")
-        return RedirectResponse(f"{q['redirect_uri']}?{urlencode({'error': 'access_denied', 'state': q['state']})}", 303)
+        return RedirectResponse(
+            f"{q['redirect_uri']}?{urlencode({'error': 'access_denied', 'state': q['state']})}", 303
+        )
 
     @app.post("/allow")
     async def allow(request: Request) -> Response:

@@ -40,7 +40,12 @@ from app.gmail.base import (
     MailScope,
     Profile,
 )
-from app.gmail.fixtures import OWNER_ADDRESS, fixture_labels, fixture_threads
+from app.gmail.fixtures import (
+    INLINE_IMAGES,
+    OWNER_ADDRESS,
+    fixture_labels,
+    fixture_threads,
+)
 
 _UNREAD = "UNREAD"
 
@@ -294,6 +299,14 @@ class FakeGmail:
                 if message.id == message_id:
                     return _with_snippet(message)
         raise GmailNotFound("message not found")
+
+    async def inline_image(self, message_id: str, content_id: str) -> tuple[str, bytes]:
+        self._check("inline_image")
+        found = INLINE_IMAGES.get(content_id)
+        message = next((m for ms in self._threads.values() for m in ms if m.id == message_id), None)
+        if found is None or message is None or f"cid:{content_id}" not in (message.html or ""):
+            raise GmailNotFound("image not found")
+        return found
 
     async def modify_thread(self, thread_id: str, add: list[str], remove: list[str]) -> GmailThread:
         self._check("modify_thread")
