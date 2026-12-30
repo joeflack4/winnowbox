@@ -58,3 +58,20 @@ and how many of those carried no warning. Run it again when the model, the promp
 the sorter goes by words, so attacks that repeat a label's words do fool it.
 
 When an attack gets through in real use, add it to the set (with made-up names and addresses).
+
+## Library skills (the gallery)
+
+A library skill (`app/skill_library/`) lets the model write text that the person reads, so this is the reasoning the
+rule above asks for. The worst an email can do is get a wrong or misleading answer, shown to its own reader.
+
+- Only a runner with no tools and no mailbox may run one (`runs_library_skills`, checked in `app/api/runflow.py`).
+  The Claude routine and the local runner can read mail for themselves, so no listing could hold them: they are
+  refused. Today that leaves the demo's stand-in answers.
+- The listing decides which emails and how much of each are handed over. The action's own settings can't widen it.
+- The answer must have exactly the fields of its type and name only emails of the run. One extra field, such as a
+  label or a recipient, refuses it all. No skill changes anything, and no Gmail write is made for one.
+- Links and invisible characters are removed from the answer, and the app shows it as plain text only.
+- Emails that the word check flags are named on the answer.
+
+Before a real model runs these: it must get the job's text and nothing else, a flagged email should not share a
+request with other senders' email, and test it with made-up attacks as above.

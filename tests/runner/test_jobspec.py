@@ -54,7 +54,7 @@ def test_nonce_is_random_and_only_its_hash_is_stored() -> None:
 def test_spec_has_exactly_the_schema_keys() -> None:
     schema = yaml.safe_load(Path("docs/api/openapi.yaml").read_text())["components"]["schemas"]["JobSpec"]
     spec = json.loads(encode_job_spec(_spec(job_threads("t1"))))
-    assert set(spec) == set(schema["properties"])
+    assert set(spec) == set(schema["required"])  # skill_text is for library skills only
     assert spec["winnowbox_job"] == 1
     assert spec["callback_url"] == "https://app.example.com/api/agent/runs/run_X/result"
     assert spec["limits"] == {"max_jobs": 10}

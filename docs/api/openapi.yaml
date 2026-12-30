@@ -931,15 +931,14 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
 
-  /api/skill-library/{slug}/try:
-    post:
+  /api/skill-library/{slug}/example:
+    get:
       tags: [skills]
-      operationId: tryLibrarySkill
+      operationId: getSkillExample
       summary: A made-up answer about made-up mail. Reads nothing of the person's and calls no model.
       security: [{sessionCookie: []}]
       parameters:
         - {name: slug, in: path, required: true, schema: {type: string}}
-        - {$ref: '#/components/parameters/CsrfToken'}
       responses:
         '200':
           description: The sample emails and the answer.

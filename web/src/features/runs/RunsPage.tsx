@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { isInFlight, outcomeWords, runTitle } from "@/features/inbox/runs";
 import { Gate, PageHeader } from "@/features/settings/parts";
+import { SkillAnswerView, subjectsOf } from "@/features/skills";
 
 /** The three states the owner cares about. `needs_input` still counts as in progress: Claude is waiting for an answer. */
 type Simple = "in_progress" | "failed" | "succeeded";
@@ -180,7 +181,14 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
             </section>
           ) : null}
 
-          {words ? (
+          {run.answer ? (
+            <section aria-label="Answer">
+              <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Answer</h3>
+              <SkillAnswerView answer={run.answer} subjects={subjectsOf(run)} />
+            </section>
+          ) : null}
+
+          {words && !run.answer ? (
             <section aria-label="Results">
               <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Results</h3>
               <p className="text-text">{words.text}</p>
