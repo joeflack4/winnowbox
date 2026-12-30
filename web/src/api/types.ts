@@ -2395,7 +2395,7 @@ export type components = {
             items: components["schemas"]["AiProvider"][];
         };
         /** @enum {string} */
-        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "list_unlabelled_thread_ids" | "get_thread" | "get_message" | "modify_thread" | "trash_thread" | "send" | "history_since";
+        GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "list_unlabelled_thread_ids" | "get_thread" | "get_message" | "inline_image" | "modify_thread" | "trash_thread" | "send" | "history_since";
         /**
          * @description Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).
          * @enum {string}

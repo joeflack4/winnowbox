@@ -1,0 +1,78 @@
+"""Ticket 113: nothing in a shown message loads from elsewhere by itself, and only a checked sender is trusted."""
+
+from __future__ import annotations
+
+import re
+
+from app.domain.formatted import authenticated_sender, sanitize, sender_address
+from tests.unit.domain.factories import message
+
+HOSTILE = """<!DOCTYPE html><html><head>
+<link rel="stylesheet" href="http://x.test/a.css"><link rel="preload" as="image" href="http://x.test/pre">
+<link rel="dns-prefetch" href="//x.test"><meta http-equiv="refresh" content="0;url=http://x.test/r">
+<base href="http://x.test/"><style>@import "http://x.test/i.css"; p{background:url(http://x.test/b)}</style>
+<script src="http://x.test/s.js"></script></head><body background="http://x.test/bg">
+<img src="http://x.test/1" srcset="http://x.test/2 2x" lowsrc="http://x.test/3" alt="one">
+<IMG SRC="HTTPS://x.test/4"><img src="//x.test/5"><img src="  http://x.test/6 "><img src="relative.png">
+<img src="javascript:alert(1)"><img src="file:///etc/passwd"><img src="data:image/svg+xml;base64,AAAA">
+<picture><source srcset="http://x.test/7" media="all"><img src="cid:part%40mail"></picture>
+<video poster="http://x.test/8" src="http://x.test/9"><source src="http://x.test/10"></video>
+<audio src="http://x.test/11"></audio><track src="http://x.test/12">
+<svg><image href="http://x.test/13" xlink:href="http://x.test/14"/><use href="http://x.test/15#a"/></svg>
+<math><mi xlink:href="http://x.test/m">m</mi></math>
+<iframe src="http://x.test/16" srcdoc="<img src=http://x.test/17>"></iframe><object data="http://x.test/18"></object>
+<embed src="http://x.test/19"><input type="image" src="http://x.test/20"><form action="http://x.test/f"></form>
+<table background="http://x.test/21"><tr><td background="http://x.test/22">cell</td></tr></table>
+<div style="background:url(http://x.test/23)">a</div>
+<div style="background-image: URL('http://x.test/24'); color: red">b</div>
+<div style="background:u\\72l(http://x.test/25)">c</div><div style="background:url/**/(http://x.test/26)">d</div>
+<div style="background: image-set('http://x.test/27' 1x); list-style: url(http://x.test/28)">e</div>
+<div style="cursor:url(http://x.test/29),auto; content:url(http://x.test/30); @import 'http://x.test/31'">f</div>
+<div style="width: expression(alert(1)); background: var(--x, url(http://x.test/32))">g</div>
+<a href="http://x.test/link" ping="http://x.test/ping" onclick="x()">link</a>
+<img src="http://x.test/33" onerror="x()"><noscript><img src="http://x.test/34"></noscript>
+<template><img src="http://x.test/35"></template>
+</body></html>"""
+
+
+def test_nothing_loads_from_elsewhere_until_asked() -> None:
+    html, blocked = sanitize(HOSTILE, inline=lambda cid: f"/inline/{cid}", remote=None)
+    assert re.findall(r"x\.test[^\"' >]*", html) == ["x.test/link"]  # a link is only followed by a click
+    assert re.findall(r'src="([^"]*)"', html) == ["/inline/part@mail"]
+    for bad in ("url(", "<style", "<link", "<meta", "<base", "<svg", "onclick", "onerror", "ping=", "expression"):
+        assert bad not in html.lower()
+    assert blocked == 5 and 'alt="one"' in html and "color: red" in html
+
+
+def test_asked_for_images_all_go_through_the_app() -> None:
+    html, blocked = sanitize(HOSTILE, inline=lambda cid: "/inline", remote=lambda url: f"/proxy/{url.split('/')[-1]}")
+    assert blocked == 0
+    assert re.findall(r'src="([^"]*)"', html) == [
+        "/proxy/1",
+        "/proxy/4",
+        "/proxy/5",
+        "/proxy/6",
+        "/inline",
+        "/proxy/33",
+    ]
+    assert re.findall(r"https?://x\.test[^\"' >]*", html) == ["http://x.test/link"]
+
+
+def test_only_gmails_own_dmarc_pass_for_the_from_domain_counts() -> None:
+    good = "mx.google.com; dkim=pass header.i=@shop.example.com; dmarc=pass (p=REJECT) header.from=shop.example.com"
+
+    def check(results: str, sender: str = "Shop <news@shop.example.com>") -> bool:
+        return authenticated_sender(message(from_=sender, authentication_results=results))
+
+    assert check(good)
+    assert not check("")
+    assert not check(good.replace("mx.google.com", "mail.attacker.test"))
+    assert not check(good.replace("dmarc=pass", "dmarc=fail"))
+    assert not check(good, "Shop <news@other.example.com>")
+    # words the sender chose, inside a quoted address or a comment, are not results
+    assert not check('mx.google.com; spf=pass smtp.mailfrom="a; dmarc=pass header.from=shop.example.com"@evil.test')
+    assert not check("mx.google.com; spf=pass (x; dmarc=pass header.from=shop.example.com)")
+    assert not check(good + "; dmarc=pass header.from=shop.example.com")
+    # a display name that looks like an address does not become the sender
+    assert sender_address("boss@bank.example.com <someone@evil.example.com>") == "someone@evil.example.com"
+    assert sender_address("a@example.com, b@example.com") is None

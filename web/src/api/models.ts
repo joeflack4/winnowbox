@@ -19,6 +19,7 @@ export type SectionKind = S["SectionKind"];
 export type ThreadSummary = S["ThreadSummary"];
 export type ThreadDetail = S["ThreadDetail"];
 export type ThreadMessage = S["ThreadMessage"];
+export type FormattedBody = S["FormattedBody"];
 export type ThreadResult = S["ThreadResult"];
 export type ThreadChanges = S["ThreadChanges"];
 export type SendResult = S["SendResult"];

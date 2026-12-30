@@ -33,6 +33,7 @@ SAMPLE_ACTION = {
 BODIES: dict[str, Any] = {
     "logout": None,
     "addLibrarySkill": None,
+    "setImageSender": {"sender": "a@example.com", "allowed": True},
     "deleteAccount": {"password": "not this one"},
     "changePassword": {"current_password": "not this one", "new_password": "something new"},
     "startCheckout": {"plan": "plus"},
