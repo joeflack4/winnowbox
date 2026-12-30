@@ -91,12 +91,13 @@ INLINE_IMAGES: dict[str, tuple[str, bytes]] = {"logo@example.com": ("image/png",
 
 
 def _formatted(text: str) -> str:
-    """The HTML-only demo email: a picture inside it, one somewhere else, and a tracking pixel."""
+    """The HTML-only demo email: a picture inside it, one somewhere else, and a tracking pixel. Plain http, so
+    the local stand-in can serve them."""
     return (
         '<html><body><p><img src="cid:logo@example.com" alt="" width="240" height="48"></p>'
         f"<p>{text}</p>"
-        '<p><img src="https://images.example.com/banner.png" width="480" height="120" alt=""></p>'
-        '<img src="https://tracker.example.com/p.gif" width="1" height="1" alt=""></body></html>'
+        '<p><img src="http://images.example.com/banner.png" width="480" height="120" alt=""></p>'
+        '<img src="http://tracker.example.com/p.gif" width="1" height="1" alt=""></body></html>'
     )
 
 

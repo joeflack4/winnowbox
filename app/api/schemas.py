@@ -124,6 +124,7 @@ GmailOp = Literal[
     "list_unlabelled_thread_ids",
     "get_thread",
     "get_message",
+    "inline_image",
     "modify_thread",
     "trash_thread",
     "send",
