@@ -38,7 +38,7 @@ from app.core.stores import (
 )
 from app.domain.classify import render_rules_text
 from app.domain.models import ClassificationRules, JobArgs, Run
-from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound
+from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, GmailThread
 from app.gmail.headerstore import store_for
 from app.gmail.sync import refresh_threads
 from app.runner.base import (
@@ -53,7 +53,7 @@ from app.runner.base import (
 from app.runner.jobspec import (
     build_job_spec,
     hash_nonce,
-    library_text,
+    library_texts,
     make_nonce,
     may_run_library,
     skill_text,
@@ -276,6 +276,7 @@ async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmai
     if skill is None or not may_run_library(runner, config, spec.skill, len(spec.threads)):
         return "skill_not_allowed"
     threads: list[JobThread] = []
+    unread: dict[str, GmailThread] = {}
     for thread in spec.threads:
         if thread.text is None:
             if gmail is None:
@@ -286,8 +287,10 @@ async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmai
                 return "mail_not_read"
             if INBOX not in found.label_ids:
                 return "mail_not_read"
-            thread = replace(thread, text=library_text(skill, found, len(spec.threads))[0])
+            unread[thread.id] = found
         threads.append(thread)
+    texts = dict(zip(unread, (text for text, _ in library_texts(skill, list(unread.values()))), strict=True))
+    threads = [replace(t, text=texts[t.id]) if t.id in texts else t for t in threads]
     return replace(spec, threads=tuple(threads))
 
 

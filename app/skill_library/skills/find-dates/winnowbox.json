@@ -1,6 +1,6 @@
 {
   "button": "Find dates",
-  "reads": "conversation",
+  "reads": "selected_conversations",
   "with": ["date"],
   "changes": [],
   "answer": "calendar"

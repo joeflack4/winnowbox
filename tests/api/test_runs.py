@@ -99,7 +99,9 @@ async def test_classify_all_covers_every_uncategorized_thread_in_chunks_of_fifty
     assert archived == {T["done"], T["done_uppercase_quoted"]}
     sent = [t.id for job in rec.jobs for t in job.threads]
     assert set(sent) == set(uncategorized) - archived and len(sent) == len(set(sent))
-    assert [len(job.threads) for job in rec.jobs] == [50, 50, len(sent) - 100] and len(body["runs"]) == 3
+    # The one that gives orders to an AI shares no run.
+    assert [len(job.threads) for job in rec.jobs] == [50, 50, len(sent) - 101, 1] and len(body["runs"]) == 4
+    assert [t.id for t in rec.jobs[-1].threads] == [T["injection"]]
     assert all(job.skill == "classify-all-emails" for job in rec.jobs)
 
 

@@ -303,3 +303,28 @@ async def test_connected_mail_gets_an_ai_only_as_far_as_the_deployment_allows(
     for _ in range(3):
         await ann.post(f"/api/fresh-start/runs/{run.json()['id']}/step")
     assert len(ai.asked) == int(skills) + int(sorting)
+
+
+async def test_the_requests_of_one_click_stay_with_one_ai_and_stop_when_it_fails(live: Wb) -> None:
+    ai = stand_in(live)
+    bea = await sign_up(live)
+    await add_key(bea)
+    await add_key(bea, "groq")
+    await choose(bea, "openai")
+    action = await add(bea, "draft-reply")  # one email a call
+    section = (await bea.inbox())["sections"][0]
+    body = {"thread_ids": section["thread_ids"][:3], "section_key": section["key"]}
+    first = (await bea.post(f"/api/actions/{action['id']}/run", body)).json()
+    assert (first["ai"], first["remaining"], len(ai.asked)) == ("own:OpenAI", 2, 1)
+
+    rest = {**body, "thread_ids": section["thread_ids"][1:3], "ai": first["ai"]}
+    await choose(bea, "groq")
+    r = await bea.post(f"/api/actions/{action['id']}/run", rest)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "action_not_allowed_here") and len(ai.asked) == 1
+
+    # Out of credit: the run says failed, which stops the browser's repeats, and one request was made.
+    await choose(bea, "openai")
+    ai.status = 402
+    ai.seen.clear()
+    failed = (await bea.post(f"/api/actions/{action['id']}/run", rest)).json()
+    assert failed["runs"][0]["status"] == "failed" and failed["remaining"] == 1 and len(ai.seen) == 1

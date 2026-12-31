@@ -743,6 +743,12 @@ export type paths = {
          *     Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
          *     refused here with 422 `action_not_allowed_here`.
          *
+         *     Several emails may share one run, up to the action's `per_call_limit` when `together` is true, else one each;
+         *     an email that seems to give orders to an AI never shares a run.
+         *
+         *     A library skill answered by a model is one AI call per request: `remaining` counts the emails not reached,
+         *     and the client asks again (new idempotency key) for those.
+         *
          *     A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer and returns
          *     it in `answers` (never stored, never repeated). The whole request has about 50 seconds: if reading the emails
          *     leaves too little of it, 502 `gmail_unavailable` and the model is not asked. 429 `rate_limited` when the day's
@@ -1972,6 +1978,10 @@ export type components = {
             forced: boolean;
             /** @description Place in the owner's order; for forced actions, their fixed order. */
             position: number;
+            /** @description The saved setting: several ticked emails may share one AI call. False: one call each. */
+            together: boolean;
+            /** @description The most emails one call of this action can ever take (a library skill's listing says); 1 means the setting can't change anything. */
+            per_call_limit: number;
         };
         /** @description Owner-made actions are always skill actions. Visibility may be `all`, `uncategorized` or `label_prefix` only. */
         ActionInput: {
@@ -1983,6 +1993,8 @@ export type components = {
             input_mode: components["schemas"]["InputMode"];
             visibility: components["schemas"]["Visibility"];
             draft: boolean;
+            /** @description Several emails in one AI call (true, the default) or one call each. */
+            together?: boolean;
         };
         ActionPatch: {
             label?: string;
@@ -1992,6 +2004,7 @@ export type components = {
             input_mode?: components["schemas"]["InputMode"];
             visibility?: components["schemas"]["Visibility"];
             draft?: boolean;
+            together?: boolean;
         };
         ActionOrderRequest: {
             ids: string[];
@@ -2012,6 +2025,8 @@ export type components = {
             section_key: string;
             /** @description Only for apply-to-jobs; one thread only. */
             args?: components["schemas"]["JobArgs"] | null;
+            /** @description Library skills, when repeating a request for the emails that are left: the first answer's `ai`. If who answers has changed meanwhile, 422 `action_not_allowed_here` and nothing is sent. */
+            ai?: string | null;
         };
         /** @enum {string} */
         RunKind: "skill" | "list_skills" | "propose_skill_update";
@@ -2066,6 +2081,8 @@ export type components = {
              */
             archived: components["schemas"]["ThreadResult"][];
             inbox_patch: components["schemas"]["InboxPatch"];
+            /** @description Library skills: who answered. Send it back with a repeat. */
+            ai?: string | null;
             /**
              * @description Classify only (0 for every other action). One request reads at most 150 threads' last messages and
              *     stops after about 25 seconds, so it fits Cloud Run's 60-second limit. `remaining` counts the
@@ -2179,7 +2196,7 @@ export type components = {
         /** @enum {string} */
         SkillAnswerType: "text" | "list" | "calendar" | "table" | "reply_draft";
         /** @enum {string} */
-        SkillReads: "email" | "conversation" | "selected_emails";
+        SkillReads: "email" | "conversation" | "selected_emails" | "selected_conversations";
         AnswerItem: {
             thread_id: string;
             text: string;
@@ -2215,6 +2232,8 @@ export type components = {
             cut_thread_ids?: string[];
             /** @description Emails kept out of the request because one gives orders to an AI. */
             left_out_thread_ids?: string[];
+            /** @description Emails of a shared call that the model skipped or listed twice: no answer for them. */
+            unanswered_thread_ids?: string[];
             text?: string | null;
             items?: components["schemas"]["AnswerItem"][] | null;
             entries?: components["schemas"]["AnswerEntry"][] | null;

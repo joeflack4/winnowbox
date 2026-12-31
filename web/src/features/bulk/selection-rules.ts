@@ -42,6 +42,11 @@ export function confirmItems(
   });
 }
 
+/** AI calls of this action on ``count`` emails. Long emails can make it more than this. */
+export function callsFor(action: Action, count: number): number {
+  return Math.ceil(count / (action.together ? action.per_call_limit : 1));
+}
+
 export interface BulkActionItem {
   action: Action;
   /** Set when the action can't run on several emails at once; it is listed, off, with this as its tooltip. */

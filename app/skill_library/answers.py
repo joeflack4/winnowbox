@@ -93,7 +93,7 @@ class _Entry(_Strict):
 
 
 class _Calendar(_Strict):
-    entries: Annotated[list[_Entry], Field(max_length=20)]
+    entries: Annotated[list[_Entry], Field(max_length=50)]
 
 
 class _Row(_Strict):

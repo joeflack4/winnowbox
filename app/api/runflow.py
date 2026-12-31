@@ -29,11 +29,12 @@ from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_classification_rules, list_actions, list_pipeline_steps
-from app.domain.actions import is_action_allowed, resolve_actions
+from app.domain.actions import emails_per_call, is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
 from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
 from app.domain.text import last_message_text, thread_text
+from app.fresh_start.detect import gives_instructions
 from app.gmail.base import (
     INBOX,
     GmailAuthError,
@@ -68,6 +69,8 @@ FULL_THREAD_TEXT_CAP = 20
 #: Organize starts one run per thread (queued, see ``app.runner.dispatch``) and reads each thread first, so
 #: one request takes at most this many to fit Cloud Run's 60-second limit.
 MAX_ORGANIZE_THREADS = 100
+#: A queued library skill reads each email first, so one request takes this many; the browser asks again for the rest.
+MAX_LIBRARY_READ = 100
 monotonic = time.monotonic  # a module attribute so tests can move time
 
 
@@ -216,6 +219,15 @@ async def read_last_messages(
     return out, attempted
 
 
+async def _alone(view: InboxView, inputs: Sequence[JobThread]) -> set[str]:
+    """The emails that seem to give orders to an AI, by sender, subject and the text at hand. None of them shares a
+    call with other email. (A text the server hasn't read can't be checked here.)"""
+    senders = {h.id: h.sender for h in view.headers}
+    return await off_loop(
+        lambda: {j.id for j in inputs if gives_instructions(senders.get(j.id, ""), j.subject, j.text or "")}
+    )
+
+
 async def _text_inputs(
     request: Request,
     gmail: GmailClient,
@@ -266,6 +278,7 @@ async def run_action(
         args = _job_args(body.args)
     if handler == "organize_hierarchy" and len(ids) > MAX_ORGANIZE_THREADS:
         raise _refuse(f"Organize works on at most {MAX_ORGANIZE_THREADS} emails at a time")
+    per_run = emails_per_call(action)
     one_per_run = handler in ("apply_to_jobs", "organize_hierarchy") or action.skill == "list-job-postings-from-email"
     full_cap = FULL_THREAD_TEXT_CAP if action.input_mode == "full_thread" else len(ids)
     to_read = ids if one_per_run else ids[:full_cap] if action.input_mode == "full_thread" else []
@@ -288,24 +301,23 @@ async def run_action(
             if args.step not in steps:
                 raise ApiError(422, "job_request_invalid", "Unknown step")
 
-    batches = [[t] for t in ids] if one_per_run else [ids]
-    runs: list[Any] = []
-    for batch in batches:
-        inputs = await _text_inputs(request, gmail, view, action, batch, threads)
-        runs += await start_runs(
-            conn,
-            runner,
-            kind="skill",
-            action=action,
-            thread_ids=batch,
-            thread_inputs=inputs,
-            args=args,
-            rules=None,
-            config=config,
-            now=clock.now(),
-            gmail=gmail,
-        )
-    return await _answer(request, conn, config, list({r.id: r for r in runs}.values()))
+    inputs = await _text_inputs(request, gmail, view, action, ids, threads)
+    runs = await start_runs(
+        conn,
+        runner,
+        kind="skill",
+        action=action,
+        thread_ids=ids,
+        thread_inputs=inputs,
+        args=args,
+        rules=None,
+        config=config,
+        now=clock.now(),
+        gmail=gmail,
+        per_run=per_run,
+        alone=await _alone(view, inputs) if per_run > 1 else (),
+    )
+    return await _answer(request, conn, config, runs)
 
 
 async def can_run_library(request: Request, config: Config, conn: Any) -> bool:
@@ -317,16 +329,14 @@ async def can_run_library(request: Request, config: Config, conn: Any) -> bool:
     return any(may_run_library(runner, config, k.action_skill, 1) for k in skill_library.LIBRARY.values())
 
 
-def _library_skill(config: Config, runner: SkillRunner, action: ActionDef, ids: list[str]) -> skill_library.Skill:
-    """The action's library skill, if ``runner`` may run it on this many emails; else the refusal."""
+def _library_skill(config: Config, runner: SkillRunner, action: ActionDef) -> skill_library.Skill:
+    """The action's library skill, if ``runner`` may run it; else the refusal. However many emails were ticked,
+    each call holds no more than the listing allows (``emails_per_call``)."""
     skill = skill_library.find(action.skill)
     if skill is None:
         raise _refuse("Winnowbox has no such skill")
     if not may_run_library(runner, config, action.skill, 1):
         raise _refuse("Library skills can't run with your current AI yet")
-    if len(ids) > skill.max_emails:
-        many = f"at most {skill.max_emails} emails" if skill.max_emails > 1 else "one email"
-        raise _refuse(f"{skill.button} works on {many} at a time")
     return skill
 
 
@@ -362,17 +372,19 @@ async def run_on_model(
     if view is None:
         raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
     check_section(view, action, body.section_key, ids)
-    skill = _library_skill(config, model, action, ids)
+    skill = _library_skill(config, model, action)
+    # One request, one call: ``remaining`` says how many are left, and the browser asks again for those.
+    now, later = ids[: emails_per_call(action)], ids[emails_per_call(action) :]
     with place_for(request, model):
         try:
             async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
-                threads = await read_inbox_threads(request, gmail, ids, strict=True)
+                threads = await read_inbox_threads(request, gmail, now, strict=True)
         except TimeoutError:
             raise too_slow() from None
-        pairs = [(_input(view, t, None), threads[t]) for t in ids]
-        run = await run_now(request, config, model, skill, action, pairs, deadline)
+        pairs = [(_input(view, t, None), threads[t]) for t in now]
+        run, unfit = await run_now(request, config, model, skill, action, pairs, deadline)
     async with own_connection(request) as conn:
-        return await _answer(request, conn, config, [run])
+        return await _answer(request, conn, config, [run], remaining=len(unfit) + len(later))
 
 
 async def _run_library(
@@ -387,24 +399,27 @@ async def _run_library(
 ) -> StoredResponse:
     """A library skill. The listing alone says which emails and how much of each are handed over: the action's
     own settings (input mode) are not looked at."""
-    skill = _library_skill(config, runner, action, ids)
+    skill = _library_skill(config, runner, action)
+    now, later = ids[:MAX_LIBRARY_READ], ids[MAX_LIBRARY_READ:]
     await release(conn)
-    threads = await read_inbox_threads(request, gmail, ids, strict=True)
-    inputs = [_input(view, t, library_text(skill, threads[t], len(ids))[0]) for t in ids]
+    threads = await read_inbox_threads(request, gmail, now, strict=True)
+    inputs = [_input(view, t, library_text(skill, threads[t], 1)[0]) for t in now]
     runs = await start_runs(
         conn,
         runner,
         kind="skill",
         action=action,
-        thread_ids=ids,
+        thread_ids=now,
         thread_inputs=inputs,
         args=None,
         rules=None,
         config=config,
         now=clock.now(),
         gmail=gmail,
+        per_run=emails_per_call(action),
+        alone=await _alone(view, inputs),
     )
-    return await _answer(request, conn, config, runs)
+    return await _answer(request, conn, config, runs, remaining=len(later))
 
 
 async def classify_all(request: Request, conn: Any, config: Config, gmail: GmailClient) -> StoredResponse:
@@ -501,6 +516,8 @@ async def _classify(
         now=clock.now(),
         label_names=label_names,
         gmail=gmail,
+        per_run=emails_per_call(action),
+        alone=await _alone(view, inputs),
     )
     merged = list({r.id: r for r in [*existing, *runs]}.values())
     return await _answer(request, conn, config, merged, archived, changes, (), remaining)

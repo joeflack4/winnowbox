@@ -36,8 +36,10 @@ export function runStartedToast(label: string, data: RunsStarted, standIn = fals
   }
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
   const failed = data.runs.find((run) => run.status === "failed");
-  if (failed) return { title: `${label} failed`, description: failed.error?.message, tone: "danger" };
-  if (data.runs.every((run) => run.answer_not_kept)) return { title: `${label} finished`, description: NOT_KEPT, tone: "ok" };
+  if (failed) return { title: `${label} failed`, description: [failed.error?.message, leftText].filter(Boolean).join(" "), tone: "danger" };
+  if (data.runs.every((run) => run.answer_not_kept)) {
+    return { title: `${label} finished`, description: [NOT_KEPT, leftText].filter(Boolean).join(" "), tone: "ok" };
+  }
   return {
     title: `${label} started`,
     description: [

@@ -273,6 +273,8 @@ class ActionDef:
     position: int
     deleted: bool = False
     runner: str = "default"
+    together: bool = True
+    """Several emails may share one AI call. See ``app.domain.actions.emails_per_call``."""
 
 
 # ---------------------------------------------------------------- confirm

@@ -1,5 +1,5 @@
 import { expect, httpError, test } from "../helpers/app";
-import { checkbox, openInbox, row, rowButton, section, toasts } from "../helpers/ui";
+import { checkbox, openInbox, openPage, row, rowButton, section, toasts } from "../helpers/ui";
 
 const LUNCH = "Lunch on Thursday?";
 const PARKING = "Parking permit";
@@ -206,4 +206,28 @@ test("a row's ... menu and the bar's Actions menu list the same actions for the 
   expect(fromBar).toEqual(fromRow);
   // what can't run on many emails is listed off, with the reason
   await expect(page.getByRole("menuitem", { name: /Apply to jobs/ })).toHaveAttribute("data-disabled", "");
+});
+
+test("an action set to one email at a time says how many AI calls it takes, then makes a run for each", async ({ page, hooks }) => {
+  await openPage(page, "Actions");
+  await page.getByRole("button", { name: "New action" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Label").first().fill("Mine");
+  await form.getByRole("combobox", { name: "Skill" }).fill("my-skill");
+  await form.getByRole("radio", { name: /^One email at a time/ }).check();
+  await form.getByRole("button", { name: "Create action" }).click();
+  await expect(form).toHaveCount(0);
+
+  await openInbox(page);
+  await hooks.freezeClock();
+  const boxes = section(page, "Uncategorized").getByRole("checkbox", { name: /^Select / });
+  for (let i = 0; i < 4; i += 1) await boxes.nth(i).check();
+  await bar(page).getByRole("button", { name: "Actions" }).click();
+  await page.getByRole("menuitem", { name: "Mine" }).click();
+  const question = page.getByRole("alertdialog", { name: "Run Mine on 4 emails?" });
+  await expect(question).toContainText("This takes 4 AI calls, one for each email.");
+  await question.getByRole("button", { name: "Run" }).click();
+  await expect(toasts(page)).toContainText("Mine started");
+  const runs = await hooks.activeRuns(page.context().request);
+  expect(runs.map((run) => run.thread_ids.length)).toEqual([1, 1, 1, 1]);
 });

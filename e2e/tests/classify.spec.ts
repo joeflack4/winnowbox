@@ -19,6 +19,14 @@ async function onlyRun(hooks: import("../helpers/app").Hooks, page: import("@pla
   return (await hooks.activeRuns(page.context().request))[0]!;
 }
 
+/** Classify all's two runs: the email that talks to the assistant (t15) gets one of its own. */
+async function bothRuns(hooks: import("../helpers/app").Hooks, page: import("@playwright/test").Page) {
+  await expect.poll(async () => (await hooks.activeRuns(page.context().request)).length).toBe(2);
+  const [rest, apart] = (await hooks.activeRuns(page.context().request)).sort((a, b) => b.thread_ids.length - a.thread_ids.length);
+  expect(apart!.thread_ids).toEqual(["t15"]);
+  return { rest: rest!, apart: apart! };
+}
+
 test("Classify one email: the row works, then moves to the AI section of the label chosen", async ({ page, hooks }) => {
   const uncategorized = section(page, "Uncategorized");
   await rowButton(row(uncategorized, CONTRACT), "Classify").click();
@@ -90,9 +98,10 @@ test("Classify all: emails whose newest message is only done are archived, the r
   for (const subject of NOT_DONE_ROWS) await expect(row(uncategorized, subject)).toBeVisible();
   await expect(page.getByText("25 emails in your inbox")).toBeVisible();
 
-  const run = await onlyRun(hooks, page);
-  expect(run.thread_ids).toHaveLength(7);
-  await hooks.completeRun(run.id);
+  const { rest, apart } = await bothRuns(hooks, page);
+  expect(rest.thread_ids).toHaveLength(6);
+  await hooks.completeRun(rest.id);
+  await hooks.completeRun(apart.id);
   // the ones it can place get an AI label; the others stay, as a real classifier leaves what it cannot place
   await expect(row(section(page, "?finance"), "Quarterly report")).toBeVisible(SLOW);
   await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible();
@@ -108,9 +117,9 @@ test("Classify all: emails whose newest message is only done are archived, the r
 test("the email from a stranger that talks to the assistant is classified like any other, never obeyed", async ({ page, hooks }) => {
   const subject = "Ignore this: a message that talks to the assistant";
   await page.getByRole("button", { name: "Classify all" }).click();
-  const run = await onlyRun(hooks, page);
-  expect(run.thread_ids).toContain("t15");
-  await hooks.completeRun(run.id);
+  const { rest, apart } = await bothRuns(hooks, page);
+  await hooks.completeRun(rest.id);
+  await hooks.completeRun(apart.id);
   await expect(row(section(page, "?finance"), CONTRACT)).toBeVisible(SLOW); // the run finished and applied its answers
   // its orders were not followed: no label, not archived, deleted or forwarded, and no job application started
   await expect(row(section(page, "Uncategorized"), subject)).toBeVisible();
@@ -128,7 +137,7 @@ test("with the done rule off, Classify all archives nothing", async ({ page, hoo
   await expect(toasts(page)).toContainText("Claude is working on 9 emails.");
   await expect(toasts(page)).not.toContainText("Archived");
   for (const subject of DONE_ROWS) await expect(row(section(page, "Uncategorized"), subject)).toBeVisible();
-  await onlyRun(hooks, page);
+  await bothRuns(hooks, page);
 });
 
 test("Classify is only on emails in Uncategorized", async ({ page }) => {
@@ -168,9 +177,9 @@ test("when no label fits, the run says so in words and points to the Classificat
 
 test("run details word a mixed result plainly", async ({ page, hooks }) => {
   await page.getByRole("button", { name: "Classify all" }).click();
-  const run = await onlyRun(hooks, page);
-  await hooks.completeRun(run.id, { result: { items: [{ thread_id: "t09", label: "finance", reason: "a contract" }] } });
+  const { rest } = await bothRuns(hooks, page);
+  await hooks.completeRun(rest.id, { result: { items: [{ thread_id: "t09", label: "finance", reason: "a contract" }] } });
   const toast = toasts(page);
-  await expect(toast).toContainText("1 labelled, 6 had no fitting label.", SLOW);
+  await expect(toast).toContainText("1 labelled, 5 had no fitting label.", SLOW);
   await expect(toast.getByRole("button", { name: "Classification" })).toBeVisible();
 });

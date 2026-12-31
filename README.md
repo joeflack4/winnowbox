@@ -46,6 +46,8 @@ There's a shortcut too. If the newest message in an email is just "done", the ne
 
 A button is a skill, some extra instructions if you want them, and the email. Fill in a short form and the button is on your emails. No code. Drag your favorites to the front.
 
+Tick several emails and a button can take **several in one go** (faster and cheaper) or **one email at a time** (it can be more careful): you choose on the form. Before a click that takes more than a few AI calls, Winnowbox says how many.
+
 [![A new button called Summarize is made from a skill by filling in a form.](docs/media/new-action.webp)](docs/media/new-action.mp4)
 
 ### Change many emails at once

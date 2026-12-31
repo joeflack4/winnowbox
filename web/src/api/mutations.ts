@@ -199,8 +199,11 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   if (data.answers) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
 }
 
-/** Most repeats of one Classify (a safety net: 300 threads need two or three). */
-const MAX_CLASSIFY_REPEATS = 20;
+/** Most repeats of one click (a safety net: a request takes at most 300 emails, and each repeat handles some). */
+const MAX_REPEATS = 300;
+
+/** A run that failed (the AI is out of credit, say) stops the repeats: the next would fail the same way. */
+const failed = (data: RunsStarted) => data.runs.some((run) => run.status === "failed");
 
 function handledIds(data: RunsStarted): string[] {
   return [...data.runs.flatMap((run) => run.thread_ids), ...data.archived.map((item) => item.thread_id)];
@@ -220,7 +223,7 @@ async function repeatWhileRemaining(
 ): Promise<RunsStarted> {
   const handled = new Set(handledIds(first));
   let merged = first;
-  for (let i = 0; i < MAX_CLASSIFY_REPEATS && merged.remaining > 0; i += 1) {
+  for (let i = 0; i < MAX_REPEATS && merged.remaining > 0 && !failed(merged); i += 1) {
     onProgress?.(merged.remaining);
     const pending = request(handled, newIdempotencyKey());
     if (pending === null) break;
@@ -243,15 +246,20 @@ async function repeatWhileRemaining(
 /** Start a skill action on threads of one section. Optional `args` only for apply-to-jobs. */
 export function useRunAction() {
   const client = useQueryClient();
-  return useThreadMutation<{ action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs }, RunsStarted>({
+  return useThreadMutation<
+    { action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs; sections?: Record<string, string> },
+    RunsStarted
+  >({
     threadIds: (vars) => vars.thread_ids,
     send: async (vars, ctx) => {
       const asked = answerGeneration();
       await confirmAiSkill(client, vars.action_id);
+      let ai: string | null = null; // who answered the first request: the rest goes there or nowhere
       const post = async (threadIds: string[], key: string) => {
         const data = await api.post<RunsStarted>(
           `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
-          { thread_ids: threadIds, section_key: vars.section_key, args: vars.args ?? null },
+          // One email left is checked against its own section; several, against whichever they are in.
+          { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null, ...(ai ? { ai } : {}) },
           { idempotencyKey: key },
         );
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
@@ -260,6 +268,7 @@ export function useRunAction() {
         return data;
       };
       const first = await post(vars.thread_ids, ctx.key);
+      ai = first.ai ?? null;
       if (first.remaining === 0) return first;
       applyRunsStarted(client, first, nextSeq());
       return repeatWhileRemaining(client, first, (handled, key) => {

@@ -533,6 +533,8 @@ class Action(Model):
     draft: bool
     forced: bool
     position: int
+    together: bool
+    per_call_limit: int
 
 
 class ActionInput(StrictModel):
@@ -543,6 +545,7 @@ class ActionInput(StrictModel):
     input_mode: InputMode
     visibility: Visibility
     draft: bool
+    together: bool = True
 
 
 class ActionPatch(StrictModel):
@@ -553,6 +556,7 @@ class ActionPatch(StrictModel):
     input_mode: InputMode | None = None
     visibility: Visibility | None = None
     draft: bool | None = None
+    together: bool | None = None
     # Use ``model_fields_set`` to tell "omitted" from an explicit null (``skill`` may be cleared).
 
 
@@ -573,6 +577,9 @@ class RunActionRequest(StrictModel):
     thread_ids: ThreadIdList
     section_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     args: JobArgs | None = None
+    #: A repeat for the emails that are left: ``RunsStarted.ai`` of the first answer, so that the rest goes to the
+    #: same AI or nowhere.
+    ai: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class RunError(Model):
@@ -587,7 +594,7 @@ class RunOutcome(Model):
 
 
 SkillAnswerType = Literal["text", "list", "calendar", "table", "reply_draft"]
-SkillReads = Literal["email", "conversation", "selected_emails"]
+SkillReads = Literal["email", "conversation", "selected_emails", "selected_conversations"]
 
 
 class AnswerItem(Model):
@@ -622,6 +629,7 @@ class SkillAnswer(Model):
     unchecked_thread_ids: list[str] = []
     cut_thread_ids: list[str] = []
     left_out_thread_ids: list[str] = []
+    unanswered_thread_ids: list[str] = []
     text: str | None = None
     items: list[AnswerItem] | None = None
     entries: list[AnswerEntry] | None = None
@@ -683,6 +691,7 @@ class RunsStarted(Model):
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
     answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
+    ai: str | None = None  # library skills: who answered
 
 
 class SkillInfo(Model):

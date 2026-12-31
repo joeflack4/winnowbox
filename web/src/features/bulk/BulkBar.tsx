@@ -2,7 +2,7 @@ import { useStatus } from "@/api/hooks";
 import { Archive, ChevronDown, CircleAlert, CheckCheck, Eye, EyeOff, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useRef, useState } from "react";
-import type { Label, ThreadResult } from "@/api/models";
+import type { Action, Label, ThreadResult } from "@/api/models";
 import {
   errorMessage,
   resultToast,
@@ -24,9 +24,11 @@ import { isIgnored, useIgnore } from "@/features/inbox/ignore";
 import { LabelPicker, LabelPopoverContent } from "@/features/inbox/LabelPicker";
 import { MoveItems } from "@/features/inbox/RowActions";
 import type { BulkBarProps } from "@/features/inbox/slots";
-import { allInAiSections, bulkActionItems, confirmItems } from "./selection-rules";
+import { allInAiSections, bulkActionItems, callsFor, confirmItems } from "./selection-rules";
 
 const CLAUDE_OFF = "Claude is not connected";
+/** More calls than this and the page says how many before starting. */
+const FEW_CALLS = 3;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface Failure {
@@ -59,6 +61,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const [report, setReport] = useState<Report | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [askDelete, setAskDelete] = useState(false);
+  const [askRun, setAskRun] = useState<Action | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
 
   const sectionByKey = useMemo(() => new Map(sections.map((section) => [section.key, section])), [sections]);
@@ -125,7 +128,9 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
     setProblem(null);
     try {
       const sectionKey = items[0]?.sectionKey ?? "";
-      const data = await runAction.mutateAsync({ action_id: actionId, thread_ids: ids, section_key: sectionKey });
+      // Some skills go in several requests: each names a section of its own first email.
+      const sections = Object.fromEntries(items.map((item) => [item.threadId, item.sectionKey]));
+      const data = await runAction.mutateAsync({ action_id: actionId, thread_ids: ids, section_key: sectionKey, sections });
       toast(runStartedToast(label, data, standIn));
       onClear();
     } catch (error) {
@@ -247,7 +252,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
                     icon={iconForAction(action)}
                     disabled={Boolean(reason)}
                     hint={reason}
-                    onSelect={() => void doRun(action.id, action.label)}
+                    onSelect={() => (callsFor(action, count) > FEW_CALLS ? setAskRun(action) : void doRun(action.id, action.label))}
                   >
                     {action.label}
                   </MenuItem>
@@ -266,6 +271,24 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
           Clear
         </Button>
       </div>
+
+      <ConfirmDialog
+        open={askRun !== null}
+        onOpenChange={(open) => !open && setAskRun(null)}
+        title={`Run ${askRun?.label ?? ""} on ${plural(count, "email")}?`}
+        description={
+          askRun
+            ? askRun.together && askRun.per_call_limit > 1
+              ? `This takes ${callsFor(askRun, count)} AI calls, or more if the emails are long.`
+              : `This takes ${callsFor(askRun, count)} AI calls, one for each email.`
+            : ""
+        }
+        confirmLabel="Run"
+        tone="primary"
+        onConfirm={() => {
+          if (askRun) void doRun(askRun.id, askRun.label);
+        }}
+      />
 
       <ConfirmDialog
         open={askDelete}

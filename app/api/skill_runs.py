@@ -51,7 +51,7 @@ from app.runner.model import MODEL_MIN_SECONDS, ModelRunner, SkillStandIn
 from app.runner.store import build_result_json, fetch_run, transition
 from app.skill_library.answers import AnswerInvalid
 
-__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "place_for", "run_now", "too_slow"]
+__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "place_for", "run_now", "too_slow", "who_label"]
 
 logger = logging.getLogger("winnowbox.skills")
 
@@ -84,6 +84,13 @@ async def model_runner(request: Request, conn: AsyncConnection[Any] | None = Non
         if isinstance(provider, FakeProvider):  # the keyword sorter only sorts
             provider = SkillStandIn()
     return ModelRunner(provider, own=who.own, passes_on=who.passes_on)
+
+
+def who_label(model: ModelRunner | None) -> str:
+    """Who answers, as said to the browser: whose account and which company."""
+    if model is None:
+        return "none"
+    return f"{'own' if model.own else 'winnowbox'}:{model.provider.name}"
 
 
 def place_for(request: Request, model: ModelRunner) -> AbstractContextManager[None]:
@@ -135,6 +142,8 @@ class _Prepared:
     inputs: list[JobThread]
     flagged: list[str]
     cut: list[str]
+    later: list[str]
+    """Emails that didn't fit this call's text: for the next one."""
 
 
 def _prepare(skill: skill_library.Skill, threads: list[tuple[JobThread, GmailThread]]) -> _Prepared:
@@ -159,15 +168,23 @@ def _prepare(skill: skill_library.Skill, threads: list[tuple[JobThread, GmailThr
     # flagged one by itself. (Who wrote its newest message says nothing about who gave the orders.) The rest are named
     # to the person, to run on their own.
     group = [r for r in read if r[0].id not in flagged] or read[:1]
-    inputs, cut = [], []
+    inputs: list[JobThread] = []
+    cut: list[str] = []
+    later: list[str] = []
+    size = 0
     for job, thread, parsed in group:
-        text, too_long = library_text(skill, thread, len(group), parsed)
+        # Whole, or for the next call: only an email too big for a call of its own is cut.
+        text, too_long = library_text(skill, thread, 1, parsed)
+        if inputs and size + len(text) > skill_library.MAX_TEXT_CHARS:
+            later.append(job.id)
+            continue
+        size += len(text)
         inputs.append(
             JobThread(id=job.id, subject=job.subject, last_message_from_owner=job.last_message_from_owner, text=text)
         )
         if too_long or job.id in shortened:
             cut.append(job.id)
-    return _Prepared(inputs, flagged, cut)
+    return _Prepared(inputs, flagged, cut, later)
 
 
 @dataclass(frozen=True)
@@ -269,9 +286,10 @@ async def run_now(
     action: ActionDef,
     threads: list[tuple[JobThread, GmailThread]],
     deadline: float,
-) -> Run:
-    """Ask the model about ``threads`` and finish the run, by ``deadline`` (``time.monotonic``). The answer is left
-    in ``request.state.skill_answers``."""
+) -> tuple[Run, list[str]]:
+    """Ask the model about ``threads`` in one call and finish the run, by ``deadline`` (``time.monotonic``). The
+    answer is left in ``request.state.skill_answers``. Also returns the emails that didn't fit and are not in the
+    run."""
     try:
         async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
             prepared = await off_loop(partial(_prepare, skill, threads))
@@ -281,12 +299,12 @@ async def run_now(
         raise too_slow()
     inputs = prepared.inputs
     sent = [t.id for t in inputs]
-    ids = [job.id for job, _ in threads]
+    ids = [job.id for job, _ in threads if job.id not in prepared.later]
     left_out = [t for t in ids if t not in sent]
 
     found, taken, run_id = await _start(request, config, action, ids, _units(inputs), limited=not runner.own)
     if found is not None:
-        return found
+        return found, prepared.later
 
     answer: dict[str, Any] | None = None
     error: str | None = None
@@ -329,4 +347,4 @@ async def run_now(
         }
         subjects = {job.id: job.subject for job, _ in threads}
         request.state.skill_answers = {run.id: (answer, [subjects[t] for t in run.thread_ids])}
-    return run
+    return run, prepared.later

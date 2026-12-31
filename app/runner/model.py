@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import Any
 
 from app import skill_library
@@ -59,6 +60,13 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
+#: Added when one call covers several emails, so that a skipped or doubled one is seen and not guessed at.
+_SHARED = (
+    "\n\nThere are several emails. Treat each on its own: never use one email's facts in what you say about another. "
+    "In checked, give the number of every email you read, each exactly once, also those you have nothing to say about."
+)
+
+
 def model_request(job: JobSpec) -> tuple[str, str, dict[str, Any]]:
     """``(system, user, schema)`` of a job: everything the model is sent."""
     skill = skill_library.find(job.skill)
@@ -67,7 +75,20 @@ def model_request(job: JobSpec) -> tuple[str, str, dict[str, Any]]:
     if job.extra_prompt.strip():
         system += f"\n\nThe person added:\n{job.extra_prompt.strip()}"
     emails = [{"email": n, "subject": t.subject, "text": t.text or ""} for n, t in enumerate(job.threads, start=1)]
-    return system, json.dumps({"emails": emails}, ensure_ascii=False), _SCHEMAS[skill.answer]
+    schema = _SCHEMAS[skill.answer]
+    if len(job.threads) > 1:
+        system += _SHARED
+        schema = _object(**schema["properties"], checked=_array(_NUMBER))
+    return system, json.dumps({"emails": emails}, ensure_ascii=False), schema
+
+
+def _unanswered(checked: Any, parts: list[Any], ids: list[str]) -> list[str]:
+    """The emails of a shared call that got no answer: named twice in ``checked``, or neither there nor in a part."""
+    if not isinstance(checked, list) or any(type(n) is not int or not 1 <= n <= len(ids) for n in checked):
+        raise AnswerInvalid("the answer names an email that wasn't sent")
+    seen = Counter(checked)
+    named = {part["thread_id"] for part in parts}
+    return [t for n, t in enumerate(ids, start=1) if seen[n] > 1 or (not seen[n] and t not in named)]
 
 
 def _by_thread(part: Any, ids: list[str]) -> Any:
@@ -116,12 +137,21 @@ class ModelRunner:
             raise AnswerInvalid("not JSON") from None
         if not isinstance(raw, dict):
             raise AnswerInvalid("not an answer")
+        checked = raw.pop("checked", []) if len(ids) > 1 else None
         for key in ("items", "entries", "rows"):
             if isinstance(raw.get(key), list):
                 raw[key] = [_by_thread(part, ids) for part in raw[key]]
         if skill.answer == "reply_draft":
             raw = raw | {"thread_id": ids[0]} if "thread_id" not in raw else {}
-        return check_answer(skill.answer, raw, ids)
+        answer = check_answer(skill.answer, raw, ids)
+        if checked is None:
+            return answer
+        parts = [p for key in ("items", "entries", "rows") for p in answer.get(key, [])]
+        unanswered = _unanswered(checked, parts, ids)
+        for key in ("items", "entries", "rows"):
+            if key in answer:
+                answer[key] = [p for p in answer[key] if p["thread_id"] not in unanswered]
+        return answer | {"unanswered_thread_ids": unanswered}
 
 
 # ---------------------------------------------------------------- the stand-in
@@ -176,4 +206,6 @@ class SkillStandIn:
             answer = {"body": f"Hello,\n\nYou wrote: {first[0]}\n\n[Your answer]\n\nBest"}
         else:
             answer = {"text": "\n".join(first) or "An email"}
+        if "checked" in wanted:
+            answer["checked"] = [e["email"] for e in emails]
         return LlmReply(json.dumps(answer))
