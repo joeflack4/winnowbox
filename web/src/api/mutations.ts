@@ -261,10 +261,13 @@ async function repeatWhileRemaining(
     onProgress,
     keepPartial = false,
     stopped,
+    maxCalls,
   }: {
     onProgress?: (remaining: number) => void;
     /** Asked before each repeat: has the person pressed Stop? */
     stopped?: () => boolean;
+    /** The most requests to a model: about twice what the person was told. */
+    maxCalls?: number;
     /** An error stops the repeats and is handed back with what was done, instead of thrown. */
     keepPartial?: boolean;
   } = {},
@@ -275,6 +278,9 @@ async function repeatWhileRemaining(
   for (let i = 0; i < MAX_REPEATS && merged.remaining > 0 && !failed(merged); i += 1) {
     if (bad >= MAX_BAD_ANSWERS) return { ...merged, stopped: `The AI gave ${bad} answers in a row that couldn't be used.` };
     if (stopped?.()) return { ...merged, stopped: "You stopped it." };
+    if (maxCalls !== undefined && merged.runs.length >= maxCalls) {
+      return { ...merged, stopped: `It made ${merged.runs.length} requests, about twice what was said, so it stopped.` };
+    }
     onProgress?.(merged.remaining);
     const seq = nextSeq();
     let next: RunsStarted;
@@ -363,8 +369,8 @@ export function useClassifyAll() {
   const [remaining, setRemaining] = useState<number | null>(null);
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false);
-  const mutation = useApiMutation<void, RunsStarted>({
-    send: async (_vars, ctx) => {
+  const mutation = useApiMutation<number | void, RunsStarted>({
+    send: async (maxCalls, ctx) => {
       let ai = classifyAi(client);
       stop.current = false;
       setStopping(false);
@@ -390,6 +396,7 @@ export function useClassifyAll() {
           // On their own AI an error half-way says what was done. Claude's goes as it did.
           keepPartial: onTheirAi(first),
           stopped: () => stop.current,
+          maxCalls: maxCalls ?? undefined,
         });
       } finally {
         setRemaining(null);

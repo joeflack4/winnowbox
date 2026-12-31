@@ -206,7 +206,8 @@ function InboxTools() {
   const running = theirs && classifyAll.isPending;
 
   const startClassifyAll = () =>
-    classifyAll.mutateAsync().then(
+    // Refused emails cost extra requests: it stops at about twice the number shown (and a group's worth, for few).
+    classifyAll.mutateAsync(theirs ? 2 * requests + AI_GROUP : undefined).then(
       (data) => toast(runStartedToast(classifyLabel, data, false, (id) => inbox.data?.threads[id]?.subject)),
       () => undefined,
     );
@@ -259,7 +260,7 @@ function InboxTools() {
             open={asking}
             onOpenChange={setAsking}
             title={`${classifyLabel} with ${classify?.name ?? "your AI"}?`}
-            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}. You can stop it part way; what is done is kept.`}
+            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}, more if the AI refuses some. You can stop it part way; what is done is kept.`}
             confirmLabel={classifyLabel}
             tone="primary"
             onConfirm={() => void startClassifyAll()}

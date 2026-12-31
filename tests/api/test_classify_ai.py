@@ -4,15 +4,28 @@ All keys and mail are made up, and a stand-in answers for every provider."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 import httpx
 import pytest
 
-from app.ai.adapters import _error_of
-from app.ai.base import LlmNotConfigured, LlmRefused
-from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, HOSTED_NAME, NO_AI_ON_CONNECTED
+from app.ai import hosted as hosting
+from app.ai.adapters import HttpProvider, _error_of
+from app.ai.base import LlmNotConfigured, LlmRefused, LlmReply
+from app.api.classify_ai import (
+    AFTER_ANSWER_SECONDS,
+    CHOOSE_FIRST,
+    CLICKS_ONLY,
+    HOSTED_NAME,
+    NO_AI_ON_CONNECTED,
+    TOO_BIG,
+    _in_turn,
+    _Tried,
+)
+from app.gmail.base import GmailThread
+from app.runner.model import DEADLINE_SECONDS
 from tests.api import test_gmail_connection
 from tests.api.runhelpers import advance, freeze, install_recorder, names_of
 from tests.api.test_ai_accounts import add_key, choose, rows
@@ -21,7 +34,7 @@ from tests.api.test_hosted_ai import Spy, holds, person, spent, switch, user_id
 from tests.api.test_isolation import sign_up
 from tests.api.test_skill_model import INJECTION, real_owner
 from tests.api.test_together import mail
-from tests.conftest import Wb, WbFactory
+from tests.conftest import Wb, WbFactory, patch
 
 google = test_gmail_connection.google  # the fixture: a stand-in for Google
 
@@ -239,8 +252,9 @@ async def test_one_email_the_model_refuses_costs_no_other_and_goes_last(live: Wb
     ai.bad = (await bea.inbox())["threads"][bad]["subject"]
     answers, done = await click(bea)
     assert set(done) == set(before) and await uncategorized(bea) == [bad]
-    # The call of five, then each of them once by itself.
-    assert [len(c) for c in ai.asked[:6]] == [5, 1, 1, 1, 1, 1]
+    # The call of five is refused. The others go first, then each of the five once by itself.
+    sizes = [len(c) for c in ai.asked]
+    assert sizes[:2] == [5, 5] and sizes[-5:] == [1, 1, 1, 1, 1]  # (a call of one in between: email that gives orders)
     failed = [r for a in answers for r in a["runs"] if r["status"] == "failed"]
     assert [(r["error"]["code"], len(r["thread_ids"])) for r in failed] == [("ai_refused", 5), ("ai_refused", 1)]
     assert all(not r["thread_subjects"] or set(r["thread_subjects"]) == {None} for a in answers for r in a["runs"])
@@ -335,3 +349,47 @@ async def test_classify_on_the_hosted_ai_counts_each_call_and_the_limit_leaves_n
     assert calls == len(await rows(wb, "select 1 from runs")) and await spent(wb, bea_id) <= 1000
     await switch(bea, on=False)
     assert (await classify_all(bea, ai=first["ai"])).status_code == 422 and len(spy.asked) == calls
+
+
+def test_ordinary_email_goes_before_what_the_ai_refused() -> None:
+    history = {"a": _Tried(True, True, 0.0), "b": _Tried(True, False, 0.0), "c": _Tried(True, True, 0.0)}
+    assert _in_turn(["b", "a", "new", "c", "newer"], history) == ["new", "newer", "a", "c", "b"]
+
+
+async def test_the_model_gets_less_than_the_whole_request_and_changed_mail_is_read_side_by_side(live: Wb) -> None:
+    bea = await sign_up(live, features=["inbox"])
+    await own(live, bea)
+    given: list[float] = []
+    asked = HttpProvider.complete
+
+    async def complete(self: HttpProvider, **kw: Any) -> LlmReply:
+        given.append(kw["seconds"])
+        return await asked(self, **kw)
+
+    patch(HttpProvider, "complete", complete)
+    user = (await rows(live, "select id from users where email = 'bea@example.com'"))[0]["id"]
+    mailbox = live.app.state.samples.get(user)
+    read, busy, most = mailbox.get_thread, 0, 0
+
+    async def get_thread(thread_id: str, **kw: Any) -> GmailThread:
+        nonlocal busy, most
+        if given and most < 5:  # only what is read after the model answered
+            busy, most = busy + 1, max(most, busy + 1)
+            await asyncio.sleep(0.05)
+            busy -= 1
+        return await read(thread_id, **kw)
+
+    patch(mailbox, "get_thread", get_thread)
+    assert (await classify_all(bea)).json()["runs"][0]["outcome"]["applied"] == 5
+    assert given[0] <= DEADLINE_SECONDS - AFTER_ANSWER_SECONDS and most == 5
+
+
+async def test_label_notes_too_long_for_the_hosted_ai_are_said_so(make_wb: WbFactory) -> None:
+    wb = await make_wb(env={"SIGNUPS_OPEN": "1"})
+    spy = wb.app.state.hosted_llm = Spy()
+    bea = await person(wb)
+    await switch(bea)
+    patch(hosting, "MAX_INPUT_BYTES", 100)
+    r = await classify_all(bea)
+    assert (r.status_code, r.json()["error"]["message"]) == (422, TOO_BIG)
+    assert spy.asked == [] and await rows(wb, "select 1 from runs") == [] and await holds(wb) == 0

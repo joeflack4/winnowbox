@@ -2,6 +2,7 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { Providers } from "@/app/providers";
+import { runStartedToast } from "@/features/inbox/commands";
 import { buildPatch } from "@/mocks/fixtures";
 import { mockDb } from "@/mocks/handlers";
 import { server } from "@/mocks/server";
@@ -177,5 +178,38 @@ describe("Classify repeats while the server says threads remain", () => {
       data = await result.current.mutateAsync();
     });
     expect([calls, data?.stopped, data?.runs.length]).toEqual([3, "Slow down.", 1]);
+  });
+
+  it("says a click finished when an email was refused, and names the model when every request was", () => {
+    const done = { ...run("run_1", ["t1", "t2"]), status: "completed", outcome: { applied: 2, skipped: 0, failed: 0 } };
+    const refused = { ...run("run_2", ["t3"]), status: "failed", error: { code: "ai_refused", message: "No." } };
+    const data = { archived: [], inbox_patch: empty(), remaining: 0, ai: "own:OpenAI" };
+    const one = runStartedToast("Classify all", { ...data, runs: [done, refused] } as never, false, () => "Rent");
+    expect(one.title).toBe("Classify all finished");
+    expect(one.description).toContain("2 suggestions to confirm. 1 not sorted (Rent)");
+    expect(one.description).not.toContain("done");
+    const all = runStartedToast("Classify all", { ...data, runs: [refused, { ...refused, id: "run_3" }] } as never);
+    expect(all.title).toBe("Classify all stopped");
+    expect(all.description).toContain("the model may be wrong. Check it in Settings");
+  });
+
+  it("stops at about twice the requests it said, and says what is left", async () => {
+    let calls = 0;
+    server.use(
+      http.post("/api/classify-all", () => {
+        calls += 1;
+        return HttpResponse.json(
+          { runs: [{ ...run(`run_${calls}`, [`t${calls}`]), status: "completed" }], archived: [], inbox_patch: empty(), remaining: 30, ai: "own:OpenAI" },
+          { status: 202 },
+        );
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync(4);
+    });
+    expect(calls).toBe(4);
+    expect(runStartedToast("Classify all", data!).description).toContain("so it stopped. 30 emails were not reached.");
   });
 });

@@ -30,7 +30,7 @@ from app.ai.who import gate_allows, who_answers
 from app.api import schemas as s
 from app.api import skill_runs
 from app.api.common import mailbox_of, own_connection, require_loaded
-from app.api.gmailops import Changes, Outcome
+from app.api.gmailops import Changes, Outcome, run_limited
 from app.api.inboxdata import InboxView, load_view
 from app.api.runflow import _answer, _flagged, archive_outcomes, check_section, read_for_classify
 from app.core import clock
@@ -86,6 +86,9 @@ GROUP = 5
 #: ``RunsStarted.ai`` when Classify goes as it did before (Claude, or the sample's stand-in).
 DEFAULT_AI = "default"
 APART_WINDOW = timedelta(minutes=10)
+#: Kept back from the request's deadline for what comes after the model: reading the emails again and labelling them,
+#: with a slow Gmail. Cloud Run ends a request at 60 seconds.
+AFTER_ANSWER_SECONDS = 10.0
 #: A call that ended like this says something about the emails in it, not about the account: the model (or the
 #: provider's filter) would not take them, or answered nothing that can be read. The rest goes on.
 BAD_ANSWER = ("ai_refused", "result_invalid")
@@ -103,6 +106,10 @@ HOSTED_NOT_USABLE = (
 HOSTED_NAME = "Winnowbox's hosted AI"
 LOCAL_NOT_YET = "Classify can't run on a model on your own computer yet. Choose another AI in Settings."
 NOT_USABLE = "The AI you chose can't be used right now. Check it in Settings, under Your AI."
+TOO_BIG = (
+    "Your label notes and these emails are too long to send to the hosted AI in one go. Shorten the notes on the "
+    "Classification page, or use your own AI."
+)
 NO_LABELS = (
     "You have no labels to sort into yet. Fresh Start can suggest them from your mail, or create a label in Settings."
 )
@@ -193,18 +200,18 @@ class _Tried:
 
     @property
     def turn(self) -> int:
-        """0: in a call that failed with others, so asked by itself now. 1: ordinary. 2: failed by itself, so last
-        (and by itself)."""
+        """0: ordinary, so first: new mail never waits for refused mail. 1: in a call that failed with others, so
+        asked by itself. 2: failed by itself, so last (and by itself)."""
         if not self.bad:
-            return 1
-        return 0 if self.shared else 2
+            return 0
+        return 1 if self.shared else 2
 
 
 _NEVER = _Tried(False, False, 0.0)
 
 
 def _in_turn(candidates: list[str], history: dict[str, _Tried]) -> list[str]:
-    """Emails to try by themselves first, then the others, then those that already failed by themselves. Within
+    """Ordinary emails first, then those to try by themselves, then those that already failed by themselves. Within
     each, email that gives orders and was tried lately goes last, so that the same few aren't the only ones tried."""
 
     def key(thread_id: str) -> tuple[int, float]:
@@ -376,9 +383,12 @@ async def _record(
                     (run_id, thread_id, action.id),
                 )
             if hosted is not None:  # counted with the run: a refused call leaves neither
-                refused = await hosted.reserve(
-                    conn, system=call.system, user=call.user, schema=call.schema, max_tokens=call.max_tokens
-                )
+                try:
+                    refused = await hosted.reserve(
+                        conn, system=call.system, user=call.user, schema=call.schema, max_tokens=call.max_tokens
+                    )
+                except LlmRefused:
+                    refused = "too_big"
             if refused:
                 await conn.rollback()
             else:
@@ -394,6 +404,8 @@ async def _record(
             if found is None:
                 raise ApiError(409, "run_active", "Classify is already running on these emails") from None
             return found, found.id
+    if refused == "too_big":
+        raise ApiError(422, "validation_error", TOO_BIG)
     if refused and hosted is not None:
         await hosted.refused(refused)  # tells the owner when it is everyone's limit
         raise ApiError(429, "rate_limited", skill_runs._HOSTED_REFUSALS[refused])
@@ -460,7 +472,7 @@ async def classify_on_model(
     )
     turns = [start.history.get(t, _NEVER).turn for t in candidates[:GROUP]]
     # One that has failed goes by itself; ordinary ones never share a call with one.
-    most = 1 if not turns or turns[0] != 1 else next((n for n, turn in enumerate(turns) if turn != 1), len(turns))
+    most = 1 if not turns or turns[0] != 0 else next((n for n, turn in enumerate(turns) if turn != 0), len(turns))
 
     failed: list[s.ThreadResult] = []
     held: list[str] = []
@@ -471,7 +483,7 @@ async def classify_on_model(
     archived: list[Outcome] = []
     with skill_runs.place_for(request, by.runner):
         try:
-            async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
+            async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS - AFTER_ANSWER_SECONDS):
                 found = await read_for_classify(
                     request, gmail, start.view, start.rules, candidates[:most], failed, most=most,
                     deadline=time.monotonic() + (deadline - time.monotonic()) / 3,
@@ -487,7 +499,7 @@ async def classify_on_model(
             async with own_connection(request) as conn:
                 current = await classify_by(request, conn, every=every)
             changed = current.runner is None or current.label != by.label
-            late = deadline - time.monotonic() < MODEL_MIN_SECONDS
+            late = deadline - time.monotonic() - AFTER_ANSWER_SECONDS < MODEL_MIN_SECONDS
             if number == 0 and changed:
                 raise skill_runs.ai_changed()
             if number == 0 and late:
@@ -569,7 +581,7 @@ async def _classify_group(
             user=call.user,
             schema=call.schema,
             max_tokens=call.max_tokens,
-            seconds=deadline - time.monotonic(),
+            seconds=deadline - time.monotonic() - AFTER_ANSWER_SECONDS,
         )
         items = classify_items(start.names, reply.text, ids, new_labels=new_labels)
         before = {h.id: frozenset(h.label_ids) for h in start.view.headers if h.id in ids}
@@ -631,18 +643,18 @@ async def _moved_on(
     gmail: GmailClient, thread_ids: Sequence[str], before: Mapping[str, frozenset[str]], theirs: set[str]
 ) -> set[str]:
     """The emails that were archived, deleted or labelled while the model was asked: they are left as they are."""
-    moved = set()
-    for thread_id in thread_ids:
+
+    async def moved(thread_id: str) -> bool:
         try:
             now = (await gmail.get_thread(thread_id, full=False)).label_ids
         except GmailNotFound:
-            moved.add(thread_id)
+            return True
         except GmailError:
-            continue  # applying it will say what is wrong
-        else:
-            if INBOX not in now or (set(now) & theirs) - before.get(thread_id, frozenset()):
-                moved.add(thread_id)
-    return moved
+            return False  # applying it will say what is wrong
+        return INBOX not in now or bool((set(now) & theirs) - before.get(thread_id, frozenset()))
+
+    gone = await run_limited(list(thread_ids), moved)  # side by side: a slow Gmail is waited for once
+    return {t for t, left in zip(thread_ids, gone, strict=True) if left}
 
 
 async def _held_run(request: Request, run_id: str) -> Run:

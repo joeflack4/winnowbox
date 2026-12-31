@@ -48,6 +48,11 @@ export function runStartedToast(
     held.length > 0
       ? `${held.length} not started${named(held, subjectOf)}: ${held.length === 1 ? "it seems" : "they seem"} to give orders to an AI, and only 5 runs of such email go ${data.ai && data.ai !== "default" ? "in ten minutes" : "at a time"}.`
       : undefined;
+  // Before the check below: on their own AI an email it refused is not a click that stopped.
+  const onTheirs = data.ai !== undefined && data.ai !== null && data.ai !== "default" && data.runs.every((run) => run.skill?.startsWith("classify"));
+  if (onTheirs && (data.runs.length > 0 || data.stopped !== undefined)) {
+    return theirClassifyToast(label, data, subjectOf, [archivedText, heldText, leftText]);
+  }
   const leftOut = new Set(data.left_out ?? []);
   const done = new Set(data.runs.filter((run) => run.status !== "failed").flatMap((run) => run.thread_ids).filter((id) => !leftOut.has(id))).size;
   const unreached = data.remaining + new Set(data.runs.filter((run) => run.status === "failed").flatMap((run) => run.thread_ids)).size;
@@ -55,10 +60,6 @@ export function runStartedToast(
   // Part of a click that took several requests: say how far it got.
   if (data.stopped !== undefined || (broke !== undefined && done > 0)) {
     return { title: `${label} stopped`, description: `${done} done, ${unreached} not reached. ${broke ?? ""}`.trim(), tone: "danger" };
-  }
-  const onTheirs = data.ai !== undefined && data.ai !== null && data.ai !== "default" && data.runs.every((run) => run.skill?.startsWith("classify"));
-  if (onTheirs && (data.runs.length > 0 || data.stopped !== undefined)) {
-    return theirClassifyToast(label, data, subjectOf, [archivedText, heldText, leftText]);
   }
   if (data.runs.length === 0 && heldText) return { title: `${label} not started`, description: heldText, tone: "danger" };
   if (data.runs.length === 0) {
@@ -95,12 +96,14 @@ function theirClassifyToast(
 ): ToastOptions {
   const suggested = data.runs.reduce((sum, run) => sum + (run.outcome?.applied ?? 0), 0);
   const unsorted = data.unsorted_thread_ids ?? [];
-  // Refused or unreadable, and not sorted by a later call.
-  const sorted = new Set(data.runs.filter((run) => !isBadAnswer(run)).flatMap((run) => run.thread_ids));
-  const unread = [...new Set(data.runs.filter(isBadAnswer).flatMap((run) => run.thread_ids))].filter((id) => !sorted.has(id));
+  // Refused or unreadable by itself. Those that only shared such a call are asked again, or are among the not reached.
+  const unread = [...new Set(data.runs.filter((run) => isBadAnswer(run) && run.thread_ids.length === 1).flatMap((run) => run.thread_ids))];
+  // Nothing but refusals is more likely the model than the mail. The hosted AI's model isn't the person's to set.
+  const wrongModel =
+    data.ai?.startsWith("own:") && data.runs.length > 0 && data.runs.every((run) => run.error?.code === "ai_refused");
   const broke = data.stopped ?? data.runs.find((run) => run.status === "failed" && !isBadAnswer(run))?.error?.message;
   return {
-    title: `${label} ${broke === undefined ? "finished" : "stopped"}`,
+    title: `${label} ${broke === undefined && !wrongModel ? "finished" : "stopped"}`,
     description: [
       `${suggested} ${suggested === 1 ? "suggestion" : "suggestions"} to confirm.`,
       unsorted.length > 0
@@ -110,6 +113,7 @@ function theirClassifyToast(
         ? `${unread.length} not sorted${named(unread, subjectOf)}: the AI refused, or its answer couldn't be read.`
         : undefined,
       broke,
+      wrongModel ? "The AI refused every request: the model may be wrong. Check it in Settings, under Your AI." : undefined,
       archivedText,
       heldText,
       leftText,
