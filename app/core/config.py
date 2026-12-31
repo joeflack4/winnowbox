@@ -48,8 +48,8 @@ Name                   Meaning
                        Gmail) or ``huggingface``. Default: ``fake`` with ``GMAIL_MODE=demo``, else ``off``.
 ``SKILLS_AI``          ``1``: the owner's library skills are answered by the model of ``LLM_MODE``, which gets the
                        listed emails' text and has no tools (``app/runner/model.py``). Off by default.
-``SKILLS_DAILY_LIMIT`` Library skill runs that may ask the model per day. Default 10. They also count against
-                       ``FRESH_START_DAILY_LIMIT``.
+``HOSTED_AI_DAILY_USD``  US dollars of hosted AI for each person a day (UTC). Default 10. Not for the owner.
+``HOSTED_AI_DAILY_USD_ALL``  The same for everyone together (the owner not included). Default 10.
 ``LLM_MODEL``          The Hugging Face model, ``owner/name`` with an optional ``:provider``.
 ``WINNOWBOX_HF``       JSON of secret ``winnowbox-hf``: ``token``. Unset or ``{}`` means Fresh Start says it is
                        not available. ``WINNOWBOX_HF_FILE`` works as for the others.
@@ -83,6 +83,7 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -92,6 +93,7 @@ from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 __all__ = [
+    "DEFAULT_LLM_MODEL",
     "ClaudeSecrets",
     "Config",
     "ConfigError",
@@ -244,7 +246,8 @@ class Config(BaseSettings):
     fresh_start_demo_limit: int = Field(default=100, ge=0, le=1_000_000)
     fresh_start_daily_limit: int = Field(default=1000, ge=0, le=10_000_000)
     skills_ai: bool = False
-    skills_daily_limit: int = Field(default=10, ge=0, le=100_000)
+    hosted_ai_daily_usd: Decimal = Field(default=Decimal(10), ge=0, le=99_999, decimal_places=6)
+    hosted_ai_daily_usd_all: Decimal = Field(default=Decimal(10), ge=0, le=99_999, decimal_places=6)
     test_hooks: bool = False
     signups_open: bool = False
     signup_alert_per_hour: int = Field(default=10, ge=1, le=100_000)
@@ -542,7 +545,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ("llm_model", "LLM_MODEL"),
         ("fresh_start_demo_limit", "FRESH_START_DEMO_LIMIT"),
         ("fresh_start_daily_limit", "FRESH_START_DAILY_LIMIT"),
-        ("skills_daily_limit", "SKILLS_DAILY_LIMIT"),
+        ("hosted_ai_daily_usd", "HOSTED_AI_DAILY_USD"),
+        ("hosted_ai_daily_usd_all", "HOSTED_AI_DAILY_USD_ALL"),
         ("signup_alert_per_hour", "SIGNUP_ALERT_PER_HOUR"),
     ):
         if env.get(name):

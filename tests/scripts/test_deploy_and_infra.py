@@ -391,8 +391,9 @@ def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> Non
         "SIGNUP_ALERT_PER_HOUR",
         "HELP_URL",
         "SKILLS_AI",
-        "SKILLS_DAILY_LIMIT",
         "CONNECTED_GMAIL_AI",
+        "HOSTED_AI_DAILY_USD",
+        "HOSTED_AI_DAILY_USD_ALL",
     }
 
 

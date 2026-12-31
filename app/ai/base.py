@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 __all__ = [
     "LlmBusy",
+    "LlmDailyLimit",
     "LlmDown",
     "LlmError",
     "LlmNotConfigured",
@@ -46,6 +47,10 @@ class LlmOutOfCredit(LlmError):
 
 class LlmBusy(LlmError):
     """Too many requests, also after a retry."""
+
+
+class LlmDailyLimit(LlmError):
+    """Winnowbox's own daily limit for the hosted AI (``app/ai/hosted.py``). Nothing was sent."""
 
 
 class LlmDown(LlmError):

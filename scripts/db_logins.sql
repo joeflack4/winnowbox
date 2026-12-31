@@ -74,6 +74,12 @@ grant execute on function fresh_start_take_units(date, integer, integer) to winn
 grant execute on function fresh_start_return_units(date, integer) to winnowbox_app;
 grant execute on function skill_take_run(date, integer) to winnowbox_app;
 grant execute on function skill_return_run(date) to winnowbox_app;
+revoke all on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) from public;
+revoke all on function hosted_settle(uuid, bigint) from public;
+revoke all on function hosted_everyone_full(date, bigint) from public;
+grant execute on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) to winnowbox_app;
+grant execute on function hosted_settle(uuid, bigint) to winnowbox_app;
+grant execute on function hosted_everyone_full(date, bigint) to winnowbox_app;
 
 -- ---------------------------------------------------------------- the auth login
 

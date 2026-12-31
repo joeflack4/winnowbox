@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from app.core.db import Database
 from app.core.errors import report_logger
 
-__all__ = ["DELETED_SIGNUP", "SIGNUP_WINDOW", "daily_limit", "owner_alert", "signup_jump"]
+__all__ = ["DELETED_SIGNUP", "SIGNUP_WINDOW", "daily_limit", "hosted_limit", "owner_alert", "signup_jump"]
 
 logger = logging.getLogger("winnowbox.alerts")
 
@@ -56,6 +56,34 @@ async def daily_limit(db: Database, *, cap: int, now: datetime, refused: bool) -
             owner_alert(message, function="daily_limit")
     except Exception as exc:
         logger.warning("daily limit alert failed: %s", type(exc).__name__)
+
+
+async def hosted_limit(db: Database, *, cap: int, total: int, now: datetime, refused: bool) -> None:
+    """Everyone's daily limit of the hosted AI, in millionths of a dollar: once a day when half of it is used
+    (``total``), and once when it is all used or a request no longer fitted (``refused``)."""
+    reached = [
+        (kind, words)
+        for kind, words, at in (
+            ("hosted_ai_half", "half of", (cap + 1) // 2),
+            ("hosted_ai_full", "all of", cap),
+        )
+        if (cap > 0 and total >= at) or refused
+    ]
+    day = now.date().isoformat()
+    for kind, words in reached:
+        try:
+            async with db.admin() as conn:
+                cur = await conn.execute(
+                    "insert into owner_alerts (kind, period, sent_at) values (%s, %s, %s) "
+                    "on conflict do nothing returning kind",
+                    (kind, day, now),
+                )
+                claimed = await cur.fetchone() is not None
+            if claimed:
+                message = f"{words} the hosted AI's daily limit for everyone is used (${cap / 1_000_000:g}, {day} UTC)."
+                owner_alert(message, function="hosted_limit")
+        except Exception as exc:
+            logger.warning("hosted limit alert failed: %s", type(exc).__name__)
 
 
 async def signup_jump(db: Database, *, threshold: int, now: datetime) -> None:

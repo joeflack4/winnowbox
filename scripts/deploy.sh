@@ -7,7 +7,9 @@
 # Optional: GMAIL_MODE (demo|real, default demo), RUNNER_MODE (demo|disabled|routine|local, default demo),
 # RUNNER_DELIVERY (callback|connector, default callback), SIGNUPS_OPEN (1 lets anyone make an account, default 0),
 # CONNECTED_GMAIL_AI (off|clicks|all, default off: may an AI read a Gmail somebody else connected; see docs/SETUP.md),
-# SKILLS_AI (0|1, default 0: the owner's library skills are answered by that model), SKILLS_DAILY_LIMIT,
+# SKILLS_AI (0|1, default 0: the owner's library skills are answered by that model),
+# HOSTED_AI_DAILY_USD and HOSTED_AI_DAILY_USD_ALL (dollars a day of hosted AI for one person and for everyone; the app's
+# default is 10 for each),
 # LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL,
 # GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0),
 # GMAIL_CONNECT (1 lets people connect their own Gmail and needs the secret winnowbox-gmail-connect; paused keeps the
@@ -37,8 +39,9 @@ GMAIL_CONNECT="${GMAIL_CONNECT:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
 HELP_URL="${HELP_URL:-}"
 SKILLS_AI="${SKILLS_AI:-0}"
-SKILLS_DAILY_LIMIT="${SKILLS_DAILY_LIMIT:-}"
 CONNECTED_GMAIL_AI="${CONNECTED_GMAIL_AI:-off}"
+HOSTED_AI_DAILY_USD="${HOSTED_AI_DAILY_USD:-}"
+HOSTED_AI_DAILY_USD_ALL="${HOSTED_AI_DAILY_USD_ALL:-}"
 SERVICE="winnowbox"
 
 case "$GMAIL_MODE" in demo | real) ;; *) echo "GMAIL_MODE must be demo or real." >&2; exit 2 ;; esac
@@ -53,7 +56,9 @@ case "$GMAIL_CONNECT" in 0 | 1 | paused) ;; *) echo "GMAIL_CONNECT must be 0, 1 
 [[ "$HELP_URL" =~ ^(https://[A-Za-z0-9.-]+(:[0-9]+)?/?)?$ ]] || { echo "HELP_URL must be an https address without a path." >&2; exit 2; }
 case "$CONNECTED_GMAIL_AI" in off | clicks | all) ;; *) echo "CONNECTED_GMAIL_AI must be off, clicks or all." >&2; exit 2 ;; esac
 case "$SKILLS_AI" in 0 | 1) ;; *) echo "SKILLS_AI must be 0 or 1." >&2; exit 2 ;; esac
-[[ "$SKILLS_DAILY_LIMIT" =~ ^([0-9]{1,5})?$ ]] || { echo "SKILLS_DAILY_LIMIT must be a whole number." >&2; exit 2; }
+for limit in HOSTED_AI_DAILY_USD HOSTED_AI_DAILY_USD_ALL; do
+  [[ "${!limit}" =~ ^([0-9]{1,5}(\.[0-9]{1,6})?)?$ ]] || { echo "$limit must be a number of dollars." >&2; exit 2; }
+done
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
 [[ "$LLM_MODEL" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "LLM_MODEL has unexpected characters." >&2; exit 2; }
 if [ "$GMAIL_MODE" = real ] && [ "$RUNNER_MODE" = demo ]; then
@@ -74,7 +79,8 @@ ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${
 [ -n "$LLM_MODEL" ] && ENV_VARS="$ENV_VARS,LLM_MODEL=$LLM_MODEL"
 [ "$SKILLS_AI" = 1 ] && ENV_VARS="$ENV_VARS,SKILLS_AI=1"
 [ "$CONNECTED_GMAIL_AI" != off ] && ENV_VARS="$ENV_VARS,CONNECTED_GMAIL_AI=$CONNECTED_GMAIL_AI"
-[ -n "$SKILLS_DAILY_LIMIT" ] && ENV_VARS="$ENV_VARS,SKILLS_DAILY_LIMIT=$SKILLS_DAILY_LIMIT"
+[ -n "$HOSTED_AI_DAILY_USD" ] && ENV_VARS="$ENV_VARS,HOSTED_AI_DAILY_USD=$HOSTED_AI_DAILY_USD"
+[ -n "$HOSTED_AI_DAILY_USD_ALL" ] && ENV_VARS="$ENV_VARS,HOSTED_AI_DAILY_USD_ALL=$HOSTED_AI_DAILY_USD_ALL"
 [ -n "$SIGNUP_ALERT_PER_HOUR" ] && ENV_VARS="$ENV_VARS,SIGNUP_ALERT_PER_HOUR=$SIGNUP_ALERT_PER_HOUR"
 # Named only when it is used, because a deploy fails when a secret it names doesn't exist.
 [ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"
