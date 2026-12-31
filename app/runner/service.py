@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
+from app import skill_library
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
@@ -33,7 +34,7 @@ from app.runner.base import (
 from app.runner.disabled import DisabledRunner
 from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, ready_to_rebuild, rebuild_spec
 from app.runner.fake import FAKE_RUNNER_DELAY_SECONDS, FakeRunner
-from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, new_run_id
+from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, may_run_library, new_run_id
 from app.runner.local import LocalRunner
 from app.runner.results import apply_run_result
 from app.runner.routine import RoutineRunner
@@ -127,7 +128,7 @@ async def _refresh(
     if run.status in ("firing", "running") and demo and demo_due:
         try:
             return await apply_run_result(
-                conn, run, FakeRunner().canned_result(run), gmail=gmail, config=config, now=now
+                conn, run, FakeRunner().canned_result(run), gmail=gmail, config=config, now=now, runner=FakeRunner()
             )
         except ApiError:  # another read finished it first, or the canned result did not fit
             return await fetch_run(conn, run.id) or run
@@ -323,4 +324,13 @@ async def next_queued_job(
         return None
     run = await fetch_run(conn, claimed[0])
     assert run is not None
+    if skill_library.is_library(run.skill) and not may_run_library(
+        LocalRunner(config.runner_delivery), config, run.skill, len(run.thread_ids)
+    ):
+        await transition(
+            conn, run.id, from_statuses=("running",), to_status="failed", now=now,
+            error_code="skill_not_allowed", finish=True,
+        )  # fmt: skip
+        await conn.commit()
+        return await next_queued_job(conn, config=config, now=now, gmail=gmail)
     return await rebuild_spec(conn, run, nonce=claimed[1], config=config)

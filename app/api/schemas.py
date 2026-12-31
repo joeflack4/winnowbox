@@ -597,6 +597,10 @@ class SkillAnswer(Model):
     type: SkillAnswerType
     read: Annotated[int, Field(ge=0)]
     flagged_thread_ids: list[str]
+    example: bool = False
+    no_example_thread_ids: list[str] = []
+    unchecked_thread_ids: list[str] = []
+    cut_thread_ids: list[str] = []
     text: str | None = None
     items: list[AnswerItem] | None = None
     entries: list[AnswerEntry] | None = None

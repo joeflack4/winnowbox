@@ -36,7 +36,9 @@ async def post_run_result(id: str, body: s.AgentResultRequest, request: Request,
     payload = to_payload(body.status, body.result, body.question, body.postings, body.message)
     gmail = gmail_of(request)
     try:
-        applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
+        applied = await apply_run_result(
+            conn, run, payload, gmail=gmail, config=config, now=now, runner=runner_of(request)
+        )
         await refresh_after_run(conn, gmail, config, applied)
     except ApiError:  # a result that did not fit failed the run, so its slot is free all the same
         await conn.commit()

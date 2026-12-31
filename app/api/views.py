@@ -14,7 +14,6 @@ from app.domain.models import (
     Section,
     ThreadHeader,
 )
-from app.gmail.base import GmailThread
 from app.runner.base import Posting
 
 ORGANIZED = "organized"
@@ -130,15 +129,3 @@ def action_view(action: ActionDef) -> s.Action:
             "position": action.position,
         }
     )
-
-
-def thread_text(thread: GmailThread) -> str:
-    """The whole thread as plain text for a run (oldest first). Quoted history is left out; it repeats."""
-    from app.domain.text import message_text
-
-    parts: list[str] = []
-    for message in thread.messages:
-        body = message_text(message).text.strip()
-        who = "me" if message.sent_by_owner else message.from_
-        parts.append(f"From: {who}\nDate: {message.date.isoformat()}\n\n{body}")
-    return "\n\n---\n\n".join(parts)

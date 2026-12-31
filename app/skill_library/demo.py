@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-__all__ = ["SAMPLES", "stand_in"]
+__all__ = ["SAMPLES", "has_example", "stand_in"]
 
 #: The made-up emails each skill is tried on in the gallery.
 SAMPLES: dict[str, tuple[str, ...]] = {
-    "what-needs-me": ("t08", "t09", "t02", "t23"),
+    "what-needs-me": ("t08", "t09", "t23"),
     "find-dates": ("t07",),
     "job-tracker": ("t05", "t07", "t04"),
     "draft-reply": ("t08",),
@@ -52,20 +52,30 @@ _REPLIES: dict[str, str] = {
 }
 
 
-def stand_in(slug: str, thread_ids: Sequence[str], subjects: Sequence[str] = ()) -> dict[str, Any]:
-    """What a good model might answer about these emails. Mail it doesn't know gets a plain placeholder."""
-    titles = dict(zip(thread_ids, subjects, strict=False))
+NO_REPLY = "There is no example reply for this email."
+_EXAMPLES: dict[str, dict[str, Any]] = {
+    "what-needs-me": _NEEDS,
+    "find-dates": _DATES,
+    "job-tracker": _JOBS,
+    "draft-reply": _REPLIES,
+}
+
+
+def has_example(slug: str, thread_id: str) -> bool:
+    return thread_id in _EXAMPLES.get(slug, {})
+
+
+def stand_in(slug: str, thread_ids: Sequence[str]) -> dict[str, Any]:
+    """A written-in-advance answer about the made-up mail it knows. Nothing is made up for any other email."""
+    known = [t for t in thread_ids if has_example(slug, t)]
     if slug == "what-needs-me":
-        return {"items": [{"thread_id": t, **_NEEDS[t]} for t in thread_ids if t in _NEEDS]}
+        return {"items": [{"thread_id": t, **_NEEDS[t]} for t in known]}
     if slug == "find-dates":
-        return {"entries": [{"thread_id": t, **e} for t in thread_ids for e in _DATES.get(t, [])]}
+        return {"entries": [{"thread_id": t, **e} for t in known for e in _DATES[t]]}
     if slug == "job-tracker":
-        rows = [
-            {"thread_id": t, "cells": _JOBS.get(t, [titles.get(t) or "-", "-", "not clear", "-"])} for t in thread_ids
-        ]
-        return {"columns": ["From", "Role", "Status", "Why"], "rows": rows}
+        return {
+            "columns": ["From", "Role", "Status", "Why"],
+            "rows": [{"thread_id": t, "cells": _JOBS[t]} for t in known],
+        }
     first = thread_ids[0] if thread_ids else ""
-    return {
-        "thread_id": first,
-        "body": _REPLIES.get(first, "Hello,\n\nThank you for your email. [Your answer]\n\nBest"),
-    }
+    return {"thread_id": first, "body": _REPLIES.get(first, NO_REPLY)}

@@ -1,7 +1,9 @@
 import { useCallback, useRef } from "react";
 import type { Action, RunsStarted, Section, ThreadSummary } from "@/api/models";
+import { useStatus } from "@/api/hooks";
 import { resultToast, useArchive, useConfirmClassification, useMoveThreads, useRunAction, useTrash } from "@/api/mutations";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
+import { EXAMPLE_NOTE } from "@/features/skills/SkillAnswerView";
 import type { ThreadFocus } from "./slots";
 
 /** The row an action was clicked on. */
@@ -20,7 +22,7 @@ export interface CommandHandlers {
 }
 
 /** The toast after a run was started (or nothing needed to run). */
-export function runStartedToast(label: string, data: RunsStarted): ToastOptions {
+export function runStartedToast(label: string, data: RunsStarted, standIn = false): ToastOptions {
   const archived = data.archived.filter((item) => item.status === "ok").length;
   const archivedText = archived > 0 ? `Archived ${archived} marked done.` : undefined;
   const leftText =
@@ -35,7 +37,12 @@ export function runStartedToast(label: string, data: RunsStarted): ToastOptions 
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
   return {
     title: `${label} started`,
-    description: [`Claude is working on ${emails} ${emails === 1 ? "email" : "emails"}.`, archivedText, leftText].filter(Boolean).join(" "),
+    description: [
+      standIn && data.runs.every((run) => run.skill?.startsWith("winnowbox:"))
+        ? EXAMPLE_NOTE
+        : `Claude is working on ${emails} ${emails === 1 ? "email" : "emails"}.`,
+      archivedText, leftText,
+    ].filter(Boolean).join(" "),
     tone: "info",
   };
 }
@@ -59,14 +66,15 @@ export function useInboxCommands(handlers: CommandHandlers) {
   const confirm = useConfirmClassification();
   const move = useMoveThreads();
   const runAction = useRunAction();
+  const standIn = useStatus().data?.runner.state === "demo";
   const focusNonce = useRef(0);
 
   const startRun = useCallback(
     (action: Action, { thread, section }: RowContext) =>
       runAction
         .mutateAsync({ action_id: action.id, thread_ids: [thread.id], section_key: section.key })
-        .then((data) => toast(runStartedToast(action.label, data)), () => undefined),
-    [runAction, toast],
+        .then((data) => toast(runStartedToast(action.label, data, standIn)), () => undefined),
+    [runAction, standIn, toast],
   );
 
   /** Do the action for one row. Runs synchronously up to the first request, so it may call the clipboard. */

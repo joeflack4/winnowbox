@@ -1,3 +1,4 @@
+import { useStatus } from "@/api/hooks";
 import { Archive, ChevronDown, CircleAlert, CheckCheck, Eye, EyeOff, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useRef, useState } from "react";
@@ -49,6 +50,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const confirm = useConfirmClassification();
   const archive = useArchive();
   const trash = useTrash();
+  const standIn = useStatus().data?.runner.state === "demo";
   const runAction = useRunAction();
   const { ignore, stopIgnoring } = useIgnore(labels);
 
@@ -124,7 +126,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
     try {
       const sectionKey = items[0]?.sectionKey ?? "";
       const data = await runAction.mutateAsync({ action_id: actionId, thread_ids: ids, section_key: sectionKey });
-      toast(runStartedToast(label, data));
+      toast(runStartedToast(label, data, standIn));
       onClear();
     } catch (error) {
       setProblem(errorMessage(error));

@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, WbRoute, answer, gmail_of
+from app.api.common import Cfg, Conn, WbRoute, answer, gmail_of, runner_of
 from app.api.runafter import refresh_after_run, to_payload
 from app.api.views import run_view
 from app.core import clock
@@ -121,7 +121,7 @@ async def runner_complete(request: Request, body: s.RunnerCompleteRequest, conn:
         payload = FakeRunner().canned_result(run)
     else:
         payload = to_payload(body.status, body.result, body.question, body.postings)
-    applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now)
+    applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now, runner=runner_of(request))
     await refresh_after_run(conn, gmail, config, applied)
     return answer(run_view(applied))
 
