@@ -12,7 +12,10 @@ test.describe("Claude runs per hour", () => {
     await field.fill("20000");
     await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await field.fill("250");
+    // Save is disabled while it saves too, so the answer itself is waited for.
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/settings") && r.request().method() === "PATCH");
     await card.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await saved).ok()).toBe(true);
     await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled(); // saved, nothing left to save
     expect((await (await page.request.get("/api/settings")).json()).runner_max_fires_per_hour).toBe(250);
     await page.reload();

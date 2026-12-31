@@ -103,5 +103,3 @@ export function saveClassifyPace(ms: number): void {
 }
 
 export const roughTime = (ms: number) => (ms < 60_000 ? "less than a minute" : `about ${Math.round(ms / 60_000)} min`);
-/** For a phone's header. */
-export const shortTime = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))}m`;

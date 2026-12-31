@@ -37,6 +37,16 @@ describe("a job for the model on this computer", () => {
     expect(reasons).toEqual([{ reason: "unusable" }, { reason: "failed" }]);
   });
 
+  it("sends no beat for a job that was stopped before it arrived, and shows no error for it", async () => {
+    window.localStorage.setItem("winnowbox:local-ai", config);
+    // As the server answers when the job is dropped first and the beat comes after.
+    const post = vi.spyOn(api, "post").mockImplementation((path) => (path.endsWith("/alive") ? Promise.reject(new ApiError(404, "not_found", "That request has ended.")) : Promise.resolve({})));
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(runJob(job, stopped.signal, true)).resolves.toMatchObject({ problem: "cancelled", words: null });
+    expect(post.mock.calls.map((call) => call[0])).toEqual(["/api/local-ai/jobs/j1/cancel"]);
+  });
+
   it("goes on through a missed beat, and ends with the reason when the server has no such job", async () => {
     window.localStorage.setItem("winnowbox:local-ai", config);
     vi.useFakeTimers();

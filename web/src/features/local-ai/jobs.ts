@@ -97,14 +97,21 @@ export async function runJob(job: LocalJob, signal?: AbortSignal, saysUnusable =
   controllers.set(job.id, controller);
   /** What the server said when the job had ended there: asking the model on would be for nothing. */
   let ended: string | null = null;
+  /** The job is being answered or dropped: what a beat still under way says about it no longer matters. */
+  let over = false;
   // Only "there is no such job" ends it. A missed beat (network, a busy server) is tried again at the next one.
   const beat = () =>
-    void tell(job.id, "alive").catch((error: unknown) => {
-      if (!(error instanceof ApiError && error.status === 404)) return;
-      ended = error.message;
-      controller.abort();
-    });
-  if (saysUnusable) beat(); // Classify's job waits only two minutes to hear that a page has it
+    tell(job.id, "alive").then(
+      () => undefined,
+      (error: unknown) => {
+        if (over || !(error instanceof ApiError && error.status === 404)) return;
+        ended = error.message;
+        controller.abort();
+      },
+    );
+  // Classify's job waits only two minutes to hear that a page has it. It is answered or dropped after this has been
+  // heard, never beside it: the server could take the two the other way round, and know no such job any more.
+  const heard = saysUnusable && !controller.signal.aborted ? beat() : Promise.resolve();
   const alive = window.setInterval(beat, ALIVE_MS);
   const before = queue;
   let release = () => undefined as void;
@@ -122,9 +129,12 @@ export async function runJob(job: LocalJob, signal?: AbortSignal, saysUnusable =
       return askModel(config, key, job.request, true, controller.signal);
     };
     let text = await ask(false);
+    await heard;
     for (;;) {
       try {
-        return { result: await tell(job.id, "answer", { text }), problem: null, words: null };
+        const result = await tell(job.id, "answer", { text });
+        over = true;
+        return { result, problem: null, words: null };
       } catch (error) {
         if (!(error instanceof ApiError && error.code === "result_invalid")) throw error;
         if (retries === 0) throw new LocalAiError("bad_answer");
@@ -133,6 +143,8 @@ export async function runJob(job: LocalJob, signal?: AbortSignal, saysUnusable =
       }
     }
   } catch (error) {
+    await heard;
+    over = true;
     const problem = ended ? null : controller.signal.aborted ? "cancelled" : error instanceof LocalAiError ? error.problem : null;
     const reason = problem === "cancelled" ? "cancelled" : saysUnusable && isAboutTheEmails(problem) ? "unusable" : "failed";
     const result = await tell(job.id, "cancel", { reason }).catch(() => null);

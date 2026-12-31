@@ -35,6 +35,7 @@ test.describe("a person's own AI account", () => {
     await expect(page.getByText("the emails it reads go to OpenAI")).toBeVisible();
     const skill = page.getByRole("listitem", { name: "Draft a reply" });
     await skill.getByRole("button", { name: "Add as a button" }).click();
+    await expect(skill.getByText("Added")).toBeVisible(); // openPage reloads: that would cut the request off
     await openPage(page, "Inbox");
     const menu = await openRowMenu(page, row(page, "Your rent review for next year").first());
     await menu.getByRole("menuitem", { name: "Draft a reply" }).click();
