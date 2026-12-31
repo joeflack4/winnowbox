@@ -1,7 +1,8 @@
 """Routes: connecting one's own Gmail (``app/gmail/connections.py``), seeing the connection, and ending it.
 
 All need a session, and the changing ones the CSRF token and Origin. Without the secret ``winnowbox-gmail-connect``
-nothing can be connected. With the secret but ``GMAIL_CONNECT`` off, no mailbox can be connected or used, but a
+nothing can be connected. The owner's mailbox comes from the deployment: they can see it and disconnect it here
+(``app/gmail/owner_mailbox.py``). With the secret but ``GMAIL_CONNECT`` off, no mailbox can be connected or used, but a
 stored one can still be disconnected. Failures are logged as a fixed word, never with a value or whose it was.
 """
 
@@ -18,6 +19,7 @@ from app.core.auth import User
 from app.core.errors import ApiError
 from app.core.gmail_oauth import GmailConnectError
 from app.gmail.connections import ConnectedMailbox, GmailConnections
+from app.gmail.owner_mailbox import OwnerMailbox
 
 logger = logging.getLogger("winnowbox.gmail_connect")
 router = session_router()
@@ -54,6 +56,25 @@ def _required(request: Request) -> GmailConnections:
     return connections
 
 
+def _owner(request: Request) -> OwnerMailbox | None:
+    """The deployment's own mailbox, for its owner only, when there is a real one."""
+    user: User = request.state.user
+    found: OwnerMailbox | None = getattr(request.app.state, "owner_mailbox", None)
+    return found if user.is_owner and found is not None and found.secrets is not None else None
+
+
+def _owner_view(request: Request, owner: OwnerMailbox) -> s.GmailConnection:
+    assert owner.secrets is not None
+    refused = getattr(request.app.state, "gmail_disconnected", False)
+    return s.GmailConnection(
+        available=False,
+        state="not_connected" if owner.disconnected else "needs_reconnect" if refused else "connected",
+        address=None if owner.disconnected else owner.secrets.address,
+        connected_at=None,
+        owner=True,
+    )
+
+
 def _view(request: Request, mailbox: ConnectedMailbox | None) -> s.GmailConnection:
     return s.GmailConnection(
         available=_open_to(request) and _connections(request) is not None,
@@ -67,6 +88,8 @@ def _view(request: Request, mailbox: ConnectedMailbox | None) -> s.GmailConnecti
             response_model=s.GmailConnection)  # fmt: skip
 async def get_connection(request: Request) -> Response:
     user: User = request.state.user
+    if (owner := _owner(request)) is not None:
+        return answer(_owner_view(request, owner), headers={"Cache-Control": "no-store"})
     connections = _connections(request)
     mailbox = None if connections is None or user.is_owner else await connections.current(user.id)
     return answer(_view(request, mailbox), headers={"Cache-Control": "no-store"})
@@ -104,6 +127,13 @@ async def finish_connection(request: Request, body: s.GmailConnectionFinish) -> 
                response_model=s.GmailDisconnected)  # fmt: skip
 async def delete_connection(request: Request) -> Response:
     """Revoke at Google and delete here. Doing it twice is harmless, so there is no idempotency key."""
+    if (owner := _owner(request)) is not None:
+        revoked = await owner.disconnect()
+        client, request.app.state.gmail = request.app.state.gmail, None
+        if (aclose := getattr(client, "aclose", None)) is not None:
+            await aclose()
+        logger.info("the owner's gmail was disconnected (revoked at google: %s)", revoked)
+        return answer(s.GmailDisconnected(revoked=revoked))
     connections = _connections(request)
     if connections is None or request.state.user.is_owner:
         raise ApiError(404, "not_found", "No such route")

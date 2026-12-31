@@ -109,7 +109,7 @@ def _run_view(row: store.Row) -> s.FreshStartRun:
 async def _run_or_404(db: Db, run_id: UUID) -> store.Row:
     row = await store.get_run(db, run_id)
     if row is None:
-        raise ApiError(404, "not_found", "No such run")
+        raise ApiError(404, "not_found", "No such run. Fresh Start runs are deleted 30 days after they start.")
     return row
 
 
@@ -180,6 +180,7 @@ async def overview(request: Request, config: Cfg) -> Response:
             ],
             existing_labels=own,
             latest_run=_run_view(latest) if latest else None,
+            expired_run=latest is None and await store.run_expired(db),
         )
     )
 

@@ -918,7 +918,7 @@ create table threads_cache (
 );
 ```
 
-- `idempotency_keys` rows older than 48 hours and finished runs older than 90 days are deleted at start-up.
+- `idempotency_keys` rows older than 48 hours, and runs and Fresh Start runs started more than 30 days ago (finished or not), are deleted at start-up, every 15 minutes while the server has the processor, and, for the person asking, before their request is answered (`app/core/retention.py`).
 - `threads_cache` holds headers, never bodies. It is wiped on every full sync and when the mailbox address changes.
 - In demo mode the fake mailbox is in memory, and `threads_cache` and `labels_cache` are not used.
 

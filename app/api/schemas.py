@@ -237,6 +237,8 @@ class GmailConnection(Model):
     state: GmailConnectionState
     address: str | None
     connected_at: datetime | None
+    #: The deployment's own mailbox, set up with scripts/gmail_connect.py. It can be disconnected, not connected here.
+    owner: bool = False
 
 
 class GmailConnectionStart(Model):
@@ -975,6 +977,8 @@ class FreshStartOverview(Model):
     presets: list[PresetLabel]
     existing_labels: list[str]
     latest_run: FreshStartRun | None
+    expired_run: bool = False
+    """The person's last run was deleted because of its age."""
 
 
 class Proposal(Model):

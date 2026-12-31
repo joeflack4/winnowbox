@@ -29,7 +29,9 @@ export function GmailConnectionCard() {
   });
 
   const data: GmailConnection | undefined = connection.data;
-  if (!data || (!data.available && data.state === "not_connected")) return null;
+  // The owner's mailbox comes from the deployment: it can be disconnected here, and connected only with the script.
+  const owner = data?.owner === true;
+  if (!data || (!data.available && data.state === "not_connected" && !owner)) return null;
   const disconnectButton = (
     <Button variant="danger" loading={disconnect.isPending} onClick={() => setConfirming(true)}>
       Disconnect
@@ -39,7 +41,28 @@ export function GmailConnectionCard() {
   return (
     <Card id="gmail-heading" title="Gmail">
       <div className="space-y-3 text-sm text-text">
-        {data.state === "not_connected" ? (
+        {owner ? (
+          data.state === "not_connected" ? (
+            <p>
+              Gmail is disconnected, and what was stored from it is deleted. To connect again, run{" "}
+              <code>scripts/gmail_connect.py</code> and deploy (setup guide).
+            </p>
+          ) : (
+            <>
+              <p className="break-words">
+                {data.state === "connected" ? "Connected: " : "Google no longer accepts the connection to "}
+                <strong className="font-medium break-all">{data.address}</strong>.
+              </p>
+              {data.state === "needs_reconnect" ? (
+                <p>Run the connect script again and deploy (setup guide). Reconnecting the same mailbox deletes nothing.</p>
+              ) : null}
+              <p className="text-muted">
+                Disconnecting deletes what Winnowbox stored from this mailbox. Your labels, actions, rules and settings stay.
+              </p>
+              {disconnectButton}
+            </>
+          )
+        ) : data.state === "not_connected" ? (
           <>
             <p>Connect your own Gmail to use it here in place of the sample mailbox. Winnowbox then:</p>
             <ul className="list-disc space-y-1 pl-5">
@@ -84,13 +107,18 @@ export function GmailConnectionCard() {
         open={confirming}
         onOpenChange={setConfirming}
         title="Disconnect Gmail?"
-        description="This ends Winnowbox's permission at Google, deletes the saved key here, and puts the sample mailbox back."
+        description={
+          owner
+            ? "This ends Winnowbox's permission at Google and deletes the history of actions and runs, Fresh Start runs, and saved subjects and labels. Nothing in Gmail changes. It can't be undone."
+            : "This ends Winnowbox's permission at Google, deletes the saved key here, and puts the sample mailbox back."
+        }
         confirmLabel="Disconnect"
         onConfirm={() => disconnect.mutate()}
       />
       <Dialog open={unrevoked} onOpenChange={(open) => (open ? undefined : reload())} title="Disconnected here" className="max-w-sm">
         <p className="text-sm text-text">
-          Google couldn&rsquo;t be reached. We deleted our saved key. Also remove Winnowbox from{" "}
+          Google couldn&rsquo;t be reached.{" "}
+          {owner ? "What was stored is deleted, and the key won\u2019t be used again." : "We deleted our saved key."} Also remove Winnowbox from{" "}
           <a href={PERMISSIONS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline underline-offset-2">
             your Google account&rsquo;s permissions
           </a>

@@ -90,6 +90,7 @@ gh secret delete DATABASE_OWNER_URL
 - A migration that adds a sign-in or payment table must add its rights to `scripts/db_logins.sql`, and you run that script again (with the same passwords).
 - After updating the app to a version that changes `scripts/db_logins.sql`, run it again. Migrations `0022` (people's own AI accounts) and `0023` (the hosted AI) are such versions: run `db_logins.sql` again after them, or the clean-up may not delete old OpenRouter sign-in values or the hosted AI's old daily figures.
 - Migration `0024` (jobs for a model on a person's own computer) is one too: run `db_logins.sql` again **after** it has been applied, never before. The clean-up function it writes names the new table, so run too early it fails at the next clean-up and the app won't start.
+- Migration `0026` (runs kept 30 days) needs nothing: it replaces the clean-up function itself, keeping who may call it.
 - Running `db_logins.sql` again sets the passwords to what you give it, and takes billing away unless you add `-v billing=1`.
 
 ## Rolling back migrations
@@ -97,7 +98,7 @@ gh secret delete DATABASE_OWNER_URL
 Only when going back to an older version of the app. Take a backup, stop the app or deploy the old version first, run `db_logins_undo.sql` if you have separate logins, then go from the newest down. Each script says what data it deletes.
 
 ```
-for n in 0020 0019 0018 0017 0016 0015 0014 0011 0010 0009 0008 0007 0006; do
+for n in 0026 0025 0024 0023 0022 0021 0020 0019 0018 0017 0016 0015 0014 0011 0010 0009 0008 0007 0006; do
   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_$n.sql || break
 done
 ```

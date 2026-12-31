@@ -1748,6 +1748,8 @@ export type components = {
             address: string | null;
             /** Format: date-time */
             connected_at: string | null;
+            /** @description The deployment's own mailbox. It can be disconnected here, not connected. */
+            owner?: boolean;
         };
         GmailConnectionStart: {
             url: string;
@@ -2594,6 +2596,8 @@ export type components = {
             presets: components["schemas"]["PresetLabel"][];
             existing_labels: string[];
             latest_run: components["schemas"]["FreshStartRun"] | null;
+            /** @description The last run was deleted because of its age. */
+            expired_run?: boolean;
         };
         FreshStartAiConfirm: {
             ai: string;

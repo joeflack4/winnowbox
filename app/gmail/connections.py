@@ -32,11 +32,12 @@ from app.core import gmail_oauth
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.gmail_oauth import GmailConnectError
+from app.core.retention import EXPIRED_FRESH_START
 from app.core.token_box import MailboxKey, TokenBox, TokenBoxError
 from app.gmail.headerstore import IDLE, DbStore, clear_database, forget_memory
 from app.gmail.real import RealGmail
 
-__all__ = ["ConnectedMailbox", "GmailConnections"]
+__all__ = ["ConnectedMailbox", "GmailConnections", "forget_mail", "plain_address"]
 
 logger = logging.getLogger("winnowbox.gmail_connect")
 
@@ -66,20 +67,26 @@ def _state_hash(state: str) -> str:
     return hashlib.sha256(b"winnowbox-gmail-connect:" + state.encode()).hexdigest()
 
 
+def plain_address(address: str) -> str:
+    """One spelling of an address. Gmail ignores dots, and what follows a plus, in its own addresses."""
+    name, _, domain = address.strip().lower().rpartition("@")
+    if domain in ("gmail.com", "googlemail.com"):
+        return name.partition("+")[0].replace(".", "") + "@gmail.com"
+    return f"{name}@{domain}"
+
+
 def _same_mailbox(a: str, b: str) -> bool:
-    """Gmail ignores dots, and what follows a plus, in its own addresses."""
-
-    def plain(address: str) -> str:
-        name, _, domain = address.strip().lower().rpartition("@")
-        if domain in ("gmail.com", "googlemail.com"):
-            return name.partition("+")[0].replace(".", "") + "@gmail.com"
-        return f"{name}@{domain}"
-
-    return plain(a) == plain(b)
+    return plain_address(a) == plain_address(b)
 
 
-async def _forget_mail(conn: AsyncConnection[Any]) -> None:
-    """Remove what the database holds about the mailbox the person had until now: subjects, labels and sync position."""
+#: In place of a saved answer to a repeated click: the key stays, so that nothing is done or sent twice.
+_FORGOTTEN = '{"error": {"code": "internal_error", "message": "The outcome is unknown. Check before trying again."}}'
+
+
+async def forget_mail(conn: AsyncConnection[Any]) -> None:
+    """Remove what the database holds about the mailbox the person had until now: subjects, labels, sync position, the
+    history of actions and runs, Fresh Start runs and what saved answers hold. Settings, labels, actions, rules and
+    counts stay. ONLY on a person's own connection: row-level security is what keeps other people's rows."""
     await clear_database(conn)
     await DbStore(conn).state()  # makes the row if it is missing
     await DbStore(conn).update(**IDLE)
@@ -88,6 +95,12 @@ async def _forget_mail(conn: AsyncConnection[Any]) -> None:
     await conn.execute("delete from fresh_start_runs")
     await conn.execute("delete from local_ai_jobs")
     await conn.execute("delete from ai_agreements")  # agreeing about one mailbox says nothing about another
+    await conn.execute("delete from settings where key = %s", (EXPIRED_FRESH_START,))
+    await conn.execute(
+        "update idempotency_keys set response_code = 500, response = %s::jsonb "
+        "where status = 'done' and response is not null",
+        (_FORGOTTEN,),
+    )
 
 
 class GmailConnections:
@@ -267,7 +280,7 @@ class GmailConnections:
                     (self._box.seal(user_id, key), digest, now),
                 )
                 if old is None or old["mailbox_hash"] != digest:
-                    await _forget_mail(conn)
+                    await forget_mail(conn)
         except UniqueViolation:
             # Not revoked: it is the same permission that the other account's connection uses.
             raise GmailConnectError("in_use") from None
@@ -308,7 +321,7 @@ class GmailConnections:
         async with self._db.connection(user_id) as conn:
             if found is not None:
                 await conn.execute("delete from gmail_connections where user_id = %s", (user_id,))
-                await _forget_mail(conn)
+                await forget_mail(conn)
             await conn.execute("delete from gmail_connect_states")  # a trip under way must not connect it again
         self.drop(user_id)
         return revoked

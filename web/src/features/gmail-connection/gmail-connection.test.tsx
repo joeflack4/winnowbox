@@ -75,4 +75,24 @@ describe("connect your own Gmail", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(replace).toHaveBeenCalledWith("/settings");
   });
+
+  it("lets the owner disconnect the deployment's mailbox, and says what that deletes", async () => {
+    let deletes = 0;
+    server.use(
+      http.get("/api/gmail/connection", () => HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true })),
+      http.delete("/api/gmail/connection", () => {
+        deletes += 1;
+        return HttpResponse.json({ revoked: true });
+      }),
+    );
+    const replace = vi.spyOn(browser, "replace").mockImplementation(() => undefined);
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Fresh Start runs");
+    expect(deletes).toBe(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
+  });
 });

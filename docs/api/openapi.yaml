@@ -2390,6 +2390,7 @@ components:
         state: {$ref: '#/components/schemas/GmailConnectionState'}
         address: {type: string, nullable: true}
         connected_at: {type: string, format: date-time, nullable: true}
+        owner: {type: boolean, description: "The deployment's own mailbox. It can be disconnected here, not connected."}
     GmailConnectionStart:
       type: object
       required: [url]
@@ -3473,6 +3474,7 @@ components:
         presets: {type: array, items: {$ref: '#/components/schemas/PresetLabel'}}
         existing_labels: {type: array, items: {type: string}}
         latest_run: {allOf: [{$ref: '#/components/schemas/FreshStartRun'}], nullable: true}
+        expired_run: {type: boolean, description: The last run was deleted because of its age.}
     FreshStartAiConfirm:
       type: object
       required: [ai]

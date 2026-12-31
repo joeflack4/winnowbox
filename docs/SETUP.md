@@ -171,6 +171,20 @@ You do this once, and only the mailbox's owner can.
 
 Secrets are read when an instance starts, so a deploy is how a change takes effect at once. If Gmail later stops working, the refresh token has probably been revoked, unused for six months, or invalidated by a password change: run the script again.
 
+**Running the script again with the same mailbox deletes nothing.** With **another** mailbox, what was stored from the old one is deleted the next time the app starts: the history of actions and runs, Fresh Start runs, saved subjects and labels. Labels, actions, rules and settings stay.
+
+**To disconnect,** open **Settings** in the app, then **Gmail**, then **Disconnect**. It ends the permission at Google, deletes the same, and stops using the key, also after a deploy. To connect again, run the script and deploy. Do this **before** you remove the secret or set `GMAIL_MODE` back to `demo`: without the key the app has no Disconnect button, and removing the access at Google or the secret deletes nothing by itself.
+
+### Clearing old runs while the server sleeps (optional)
+
+Runs are deleted 30 days after they were started. The app clears them when it starts, about every quarter of an hour while it is in use, and, for the person asking, before it reads anything: an expired run is never shown or used. The server sleeps when nobody uses it, though, and then nothing is deleted until the next visit. To limit that to about a day, have something ask for `/api/health` once a day, which wakes the app. With Google's Cloud Scheduler (it has a small free allowance per billing account; check the current price):
+
+```bash
+gcloud services enable cloudscheduler.googleapis.com --project YOUR_PROJECT
+gcloud scheduler jobs create http winnowbox-daily-wake --project YOUR_PROJECT --location YOUR_REGION \
+  --schedule "17 4 * * *" --uri "https://YOUR-ADDRESS/api/health" --http-method GET
+```
+
 ## 9. Connect Claude (optional)
 
 Skill actions (classify, organize, list job postings, apply to jobs) need a Claude Code routine. Create one by following `docs/runner/ROUTINE_PROMPT.md` and `docs/runner/SKILL_CONTRACT.md` (written with the runner package), and give its environment the agent token:

@@ -115,6 +115,11 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
       intro={count === null ? undefined : `${count >= max ? `${max.toLocaleString("en-US")} or more emails` : plural(count)} in your inbox ${count === 1 ? "has" : "have"} no label.`}
     >
       <form onSubmit={submit} className="space-y-5">
+        {overview.expired_run ? (
+          <Banner tone="info">
+            Your last Fresh Start run was deleted: a run is kept for 30 days. Labels you approved stay in your mailbox. Start a new run for the rest.
+          </Banner>
+        ) : null}
         <Choices legend="How many emails" note={`Newest first, never more than ${max.toLocaleString("en-US")} in one run.`}>
           {SIZES.filter((n) => n <= max).map((n) => (
             <Choice key={n} name="size" checked={size === n} onSelect={() => setSize(n)}>
@@ -203,6 +208,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
 
         <div className="space-y-1.5 rounded-xl border border-border bg-surface-2 p-3 text-sm text-muted">
           <WhatIsSent provider={overview.provider} depth={depth} local={overview.local_ai} />
+          <p>A run and its suggestions are deleted 30 days after you start it.</p>
           {overview.local_ai ? (
             <p className="text-text">It runs on your computer, so there is no limit on emails and nothing is billed.</p>
           ) : overview.own_ai ? (

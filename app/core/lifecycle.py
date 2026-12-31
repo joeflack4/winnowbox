@@ -31,8 +31,10 @@ from app.core.db import OWNER_ID, Database
 from app.core.idempotency import purge_old_keys
 from app.core.isolation import verify_isolation, verify_logins
 from app.core.migrate import migrate, pending
+from app.core.retention import delete_expired_runs
 from app.core.seed import seed
 from app.gmail.connections import GmailConnections
+from app.gmail.owner_mailbox import OwnerMailbox
 from app.gmail.tenants import SampleMailboxes
 from app.help import pages as help_pages
 from app.help.limits import Limiter
@@ -43,7 +45,8 @@ __all__ = ["purge_expired", "purge_sign_in", "shutdown", "startup"]
 
 logger = logging.getLogger("winnowbox.lifecycle")
 
-RUN_RETENTION = timedelta(days=90)
+#: What holds nothing about anybody's email: what the hosted AI cost, and the alerts to the owner.
+LOG_RETENTION = timedelta(days=90)
 LOGIN_FAILURE_RETENTION = timedelta(days=1)
 
 
@@ -55,25 +58,22 @@ def _factory(module: str, name: str) -> Any | None:
 
 
 async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
-    """Delete idempotency keys older than 48 hours, finished runs older than 90 days and old
-    sign-in records, for everybody (a system connection).
+    """Delete idempotency keys older than 48 hours, runs started more than 30 days ago (app/core/retention.py) and
+    old sign-in records, for everybody (a system connection).
 
     With separate logins, the first part is done by the database function ``winnowbox_purge`` instead
     (scripts/db_logins.sql): keep the two in step."""
     await purge_old_keys(conn, now=now)
-    await conn.execute("delete from runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,))
-    await conn.execute(
-        "delete from fresh_start_runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,)
-    )
+    await delete_expired_runs(conn, now=now)
     # The hosted AI's figures (app/ai/hosted.py), also of people who ask nothing more.
-    kept_since = (now - RUN_RETENTION).date()
+    kept_since = (now - LOG_RETENTION).date()
     await conn.execute("delete from ai_spend where day < %s", (kept_since,))
     await conn.execute("delete from ai_spend_holds where day < %s", (kept_since,))
     await conn.execute("delete from ai_spend_everyone where day < %s", (kept_since,))
     await conn.execute("delete from gmail_connect_states where expires_at < %s", (now,))
     await conn.execute("delete from ai_oauth_states where expires_at < %s", (now,))
     await conn.execute("delete from local_ai_jobs where expires_at < %s", (now,))
-    await conn.execute("delete from owner_alerts where sent_at < %s", (now - RUN_RETENTION,))
+    await conn.execute("delete from owner_alerts where sent_at < %s", (now - LOG_RETENTION,))
     await purge_sign_in(conn, now=now)
 
 
@@ -182,12 +182,17 @@ async def startup(app: FastAPI) -> None:
     await prepare_owner(db, config)
     async with db.connection(OWNER_ID) as conn:
         await seed(conn)
+    owner_mailbox = OwnerMailbox(db, config)
+    await owner_mailbox.start()  # another mailbox than before: what was stored goes first
 
     make_gmail = _factory("app.gmail.sync", "make_gmail_client")
     make_runner = _factory("app.runner.service", "make_runner")
     app.state.config = config
     app.state.pool = db
-    app.state.gmail = make_gmail(config, config.gmail_secrets) if make_gmail else None
+    app.state.owner_mailbox = owner_mailbox
+    app.state.gmail = (
+        make_gmail(config, config.gmail_secrets) if make_gmail and not owner_mailbox.disconnected else None
+    )
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
     app.state.samples = SampleMailboxes(db)  # for everyone but the owner, whatever the deployed modes are
     app.state.gmail_connections = GmailConnections(db, config) if config.gmail_connect_secrets else None
