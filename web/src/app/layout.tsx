@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Sparkles, Square, Tags } from "lucide-react";
+import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Sparkles, Tags } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import type { Feature } from "@/api/models";
@@ -21,7 +22,7 @@ import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
 import { AiNoticeDialog } from "@/features/skills/AiNoticeDialog";
 import { cannotAsk } from "@/features/local-ai/client";
-import { classifyPace, LOCAL_AI, roughTime, shortTime } from "@/features/local-ai/config";
+import { classifyPace, LOCAL_AI, roughTime } from "@/features/local-ai/config";
 import { sayCannot } from "@/features/local-ai/jobs";
 import { LocalAiActivity } from "@/features/local-ai/LocalAiActivity";
 import { runStartedToast } from "@/features/inbox/commands";
@@ -138,6 +139,8 @@ function TopBar({ inbox }: { inbox: boolean }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const features = session.data?.user.features ?? [];
+  // A second line under the bar on a phone, for what the first has no room for.
+  const [below, setBelow] = useState<HTMLElement | null>(null);
 
   return (
     <header className="sticky top-0 z-40 border-b border-border/70 bg-bg/85 backdrop-blur-md">
@@ -166,10 +169,11 @@ function TopBar({ inbox }: { inbox: boolean }) {
         </nav>
 
         <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
-          {inbox ? <InboxTools /> : null}
+          {inbox ? <InboxTools below={below} /> : null}
           <IconButton icon={LogOut} label="Sign out" onClick={() => void signOut(client).then(() => navigate("/login", { replace: true }))} />
         </div>
       </div>
+      <div ref={setBelow} />
       {syncing ? (
         <div className="mx-auto max-w-5xl px-4 pb-1.5">
           <Progress label="Sync progress" done={progress?.done} total={progress?.total} />
@@ -183,7 +187,7 @@ function TopBar({ inbox }: { inbox: boolean }) {
 }
 
 /** Sync and Classify all: only where there is an inbox. */
-function InboxTools() {
+function InboxTools({ below }: { below: HTMLElement | null }) {
   const { syncing, sync } = useSync();
   const inbox = useInbox();
   const status = useStatus();
@@ -226,7 +230,7 @@ function InboxTools() {
               onClick={() => void sync()}
               disabled={syncing}
               aria-label="Sync"
-              className={cn(running && "max-md:hidden")} // a phone's header has no room for Sync and Stop together
+              className={cn(running && "max-md:hidden")} // on a phone its tooltip would cover the progress line
             >
               <RefreshCw aria-hidden className={cn("size-4", syncing && "animate-spin")} />
               <span className="hidden md:inline">Sync</span>
@@ -254,24 +258,27 @@ function InboxTools() {
               aria-label={classifyLabel}
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}
-              <span className="hidden md:inline">
-                {classifyAll.isPending && classifyAll.remaining
-                  ? `${classifyLabel}: ${classifyAll.remaining} left${local && classifyAll.left ? `, ${roughTime(classifyAll.left)}` : ""}`
-                  : classifyLabel}
-              </span>
-              {running && classifyAll.remaining ? (
-                <span className="md:hidden">
-                  {classifyAll.remaining} left{local && classifyAll.left ? `, ${shortTime(classifyAll.left)}` : ""}
-                </span>
-              ) : null}
+              <span className="hidden md:inline">{classifyLabel}</span>
             </Button>
           </Tooltip>
-          {running ? (
-            <Button variant="ghost" size="sm" disabled={classifyAll.stopping} onClick={classifyAll.stop} aria-label={`Stop ${classifyLabel}`}>
-              <Square aria-hidden className="size-3.5 md:hidden" />
-              <span className="hidden md:inline">{classifyAll.stopping ? "Stopping" : "Stop"}</span>
-            </Button>
-          ) : null}
+          {/* The bar is full with its buttons alone, at any width: how far it is, and Stop, get a line under it. */}
+          {below && (running || (classifyAll.isPending && classifyAll.remaining))
+            ? createPortal(
+                <div className="mx-auto flex max-w-5xl items-center justify-end gap-2 px-3 pb-1.5 sm:px-4">
+                  <p role="status" className="min-w-0 text-sm text-muted tabular-nums">
+                    {classifyAll.remaining
+                      ? `${classifyLabel}: ${classifyAll.remaining} left${local && classifyAll.left ? `, ${roughTime(classifyAll.left)}` : ""}`
+                      : `${classifyLabel} is running`}
+                  </p>
+                  {running ? (
+                    <Button variant="ghost" size="sm" disabled={classifyAll.stopping} onClick={classifyAll.stop} aria-label={`Stop ${classifyLabel}`}>
+                      {classifyAll.stopping ? "Stopping" : "Stop"}
+                    </Button>
+                  ) : null}
+                </div>,
+                below,
+              )
+            : null}
           <ConfirmDialog
             open={asking}
             onOpenChange={setAsking}

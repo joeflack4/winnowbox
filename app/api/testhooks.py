@@ -79,6 +79,8 @@ async def reset(request: Request, conn: Conn) -> Response:
     clock.set_now(None)
     request.app.state.gmail_disconnected = False
     request.app.state.hosted_llm = None
+    ai = request.app.state.ai  # tries at a key are counted in memory: a test run again starts with none
+    ai.places, ai.hosted_places = type(ai.places)(), type(ai.hosted_places)()
     for table in _RESET_TABLES:
         await conn.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
     await conn.execute(

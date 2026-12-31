@@ -182,7 +182,13 @@ test.describe("Classify on a model on your own computer", () => {
     expect(before).toBeLessThanOrEqual(1);
     // Progress, with the time left once an answer has come.
     await expect(page.getByText(/\d+ left, (less than a minute|about \d+ min|\d+m)/).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 }); // a phone's header still fits
+    // Nothing in the header pushes the page sideways, on a narrow phone or a small laptop screen.
+    const size = page.viewportSize()!;
+    for (const width of [360, 1024, size.width]) {
+      await page.setViewportSize({ width, height: size.height });
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    }
     await page.getByRole("button", { name: "Stop Classify all" }).click();
     await expect(toasts(page)).toContainText("You stopped it");
     await expect(page.getByRole("button", { name: "Stop Classify all" })).toHaveCount(0);
