@@ -64,7 +64,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     With separate logins, the first part is done by the database function ``winnowbox_purge`` instead
     (scripts/db_logins.sql): keep the two in step."""
     await purge_old_keys(conn, now=now)
-    await delete_expired_runs(conn, now=now)
+    await delete_expired_runs(conn)  # by the database's clock, whatever ``now`` is
     # The hosted AI's figures (app/ai/hosted.py), also of people who ask nothing more.
     kept_since = (now - LOG_RETENTION).date()
     await conn.execute("delete from ai_spend where day < %s", (kept_since,))
@@ -183,16 +183,14 @@ async def startup(app: FastAPI) -> None:
     async with db.connection(OWNER_ID) as conn:
         await seed(conn)
     owner_mailbox = OwnerMailbox(db, config)
-    await owner_mailbox.start()  # another mailbox than before: what was stored goes first
+    await owner_mailbox.start()  # another address than before: the mailbox is held until the owner answers
 
     make_gmail = _factory("app.gmail.sync", "make_gmail_client")
     make_runner = _factory("app.runner.service", "make_runner")
     app.state.config = config
     app.state.pool = db
     app.state.owner_mailbox = owner_mailbox
-    app.state.gmail = (
-        make_gmail(config, config.gmail_secrets) if make_gmail and not owner_mailbox.disconnected else None
-    )
+    app.state.gmail = make_gmail(config, config.gmail_secrets) if make_gmail and owner_mailbox.usable else None
     app.state.runner = make_runner(config, config.claude_secrets) if make_runner else None
     app.state.samples = SampleMailboxes(db)  # for everyone but the owner, whatever the deployed modes are
     app.state.gmail_connections = GmailConnections(db, config) if config.gmail_connect_secrets else None

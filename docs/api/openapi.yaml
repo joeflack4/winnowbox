@@ -265,6 +265,30 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
+  /api/gmail/connection/different-mailbox:
+    post:
+      tags: [session]
+      operationId: answerDifferentGmailMailbox
+      summary: The owner says what to do with saved data when their key is for another address.
+      description: CSRF token and Origin, no idempotency key, a repeat does nothing. 404 for everyone but the owner of a real mailbox.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GmailDifferentMailbox'}
+      responses:
+        '200':
+          description: The connection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailConnection'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
   /api/gmail/connection/start:
     post:
       tags: [session]
@@ -2391,6 +2415,13 @@ components:
         address: {type: string, nullable: true}
         connected_at: {type: string, format: date-time, nullable: true}
         owner: {type: boolean, description: "The deployment's own mailbox. It can be disconnected here, not connected."}
+        different_mailbox: {type: boolean, description: "The owner's key is for another address than the saved data came from."}
+    GmailDifferentMailbox:
+      type: object
+      required: [delete_saved]
+      additionalProperties: false
+      properties:
+        delete_saved: {type: boolean}
     GmailConnectionStart:
       type: object
       required: [url]

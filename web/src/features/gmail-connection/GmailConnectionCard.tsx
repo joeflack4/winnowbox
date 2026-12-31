@@ -28,6 +28,16 @@ export function GmailConnectionCard() {
     errorTitle: "Couldn't disconnect Gmail",
   });
 
+  const [deleting, setDeleting] = useState(false);
+  const answer = useApiMutation<boolean, GmailConnection>({
+    send: (delete_saved) => api.post("/api/gmail/connection/different-mailbox", { delete_saved }, { idempotent: false }),
+    onSuccess: async () => {
+      await forgetMail();
+      reload();
+    },
+    errorTitle: "Couldn't save your answer",
+  });
+
   const data: GmailConnection | undefined = connection.data;
   // The owner's mailbox comes from the deployment: it can be disconnected here, and connected only with the script.
   const owner = data?.owner === true;
@@ -41,7 +51,22 @@ export function GmailConnectionCard() {
   return (
     <Card id="gmail-heading" title="Gmail">
       <div className="space-y-3 text-sm text-text">
-        {owner ? (
+        {owner && data.different_mailbox ? (
+          <>
+            <p className="break-words">
+              The key is now for <strong className="font-medium break-all">{data.address}</strong>, which looks like a different mailbox from before. Nothing was
+              deleted, and no mail is read until you answer.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" loading={answer.isPending} onClick={() => answer.mutate(false)}>
+                Same mailbox, new address: keep
+              </Button>
+              <Button variant="danger" disabled={answer.isPending} onClick={() => setDeleting(true)}>
+                Different mailbox: delete
+              </Button>
+            </div>
+          </>
+        ) : owner ? (
           data.state === "not_connected" ? (
             <p>
               Gmail is disconnected, and what was stored from it is deleted. To connect again, run{" "}
@@ -109,11 +134,19 @@ export function GmailConnectionCard() {
         title="Disconnect Gmail?"
         description={
           owner
-            ? "This ends Winnowbox's permission at Google and deletes the history of actions and runs, Fresh Start runs, and saved subjects and labels. Nothing in Gmail changes. It can't be undone."
+            ? "This ends Winnowbox's permission at Google and deletes the history of actions and runs, Fresh Start runs, saved subjects and labels, and your agreement to the hosted AI. Nothing in Gmail changes. It can't be undone."
             : "This ends Winnowbox's permission at Google, deletes the saved key here, and puts the sample mailbox back."
         }
         confirmLabel="Disconnect"
         onConfirm={() => disconnect.mutate()}
+      />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title="Delete what was saved?"
+        description="This deletes the history of actions and runs, Fresh Start runs, saved subjects and labels, and your agreement to the hosted AI. Nothing in Gmail changes. It can't be undone."
+        confirmLabel="Delete"
+        onConfirm={() => answer.mutate(true)}
       />
       <Dialog open={unrevoked} onOpenChange={(open) => (open ? undefined : reload())} title="Disconnected here" className="max-w-sm">
         <p className="text-sm text-text">

@@ -95,4 +95,25 @@ describe("connect your own Gmail", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
   });
+
+  it("asks what to do when the owner's key is for another address, and deletes only after a confirmation", async () => {
+    const answers: unknown[] = [];
+    server.use(
+      http.get("/api/gmail/connection", () =>
+        HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true, state: "not_connected", different_mailbox: true }),
+      ),
+      http.post("/api/gmail/connection/different-mailbox", async ({ request }) => {
+        answers.push(await request.json());
+        return HttpResponse.json(CONNECTED);
+      }),
+    );
+    const replace = vi.spyOn(browser, "replace").mockImplementation(() => undefined);
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Different mailbox: delete" }));
+    expect(answers).toEqual([]);
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
+    expect(answers).toEqual([{ delete_saved: true }]);
+  });
 });

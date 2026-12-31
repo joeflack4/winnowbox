@@ -34,9 +34,18 @@ async def test_it_replaces_a_function_made_by_hand_and_goes_back(fresh_db: str, 
         row = await cur.fetchone()
         return None if row is None else (row["prosrc"], row["acl"])
 
+    async def rules() -> list[tuple[str, str, str]]:
+        cur = await conn.execute(
+            "select tablename, qual, coalesce(with_check, '') as checked from pg_policies "
+            "where policyname = 'own_rows' and tablename like any(array['%%run%%', 'fresh_start_%%']) order by tablename",
+            (),
+        )
+        return [(r["tablename"], r["qual"], r["checked"]) for r in await cur.fetchall()]
+
     try:
         await migrate(conn, directory=upto(tmp_path, 25))
         await conn.commit()
+        first = await rules()
         add_db_logins(fresh_db)  # today's script, so its function is put back to the old one first
         rollback = (SCRIPTS / "rollback_0026.sql").read_text()
         await conn.execute("insert into schema_migrations (name) values (%s)", (MIGRATION.name,))
@@ -47,9 +56,13 @@ async def test_it_replaces_a_function_made_by_hand_and_goes_back(fresh_db: str, 
         await migrate(conn, directory=upto(tmp_path, 26))
         new = await function()
         assert new and "interval '30 days'" in new[0] and new[1] == old[1]  # who may call it stays
+        changed = await rules()
+        assert [(t, c) for t, _, c in changed] == [(t, c) for t, _, c in first]  # one policy each, the same checks
+        assert len([1 for _, qual, _ in changed if "see_expired" in qual]) == 6
         await conn.execute(rollback)
         await conn.commit()
         assert await function() == old
+        assert await rules() == first
     finally:
         await conn.close()
 

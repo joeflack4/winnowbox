@@ -40,6 +40,7 @@ BODIES: dict[str, Any] = {
     "startGmailConnection": None,
     "finishGmailConnection": {"state": "not-a-state", "error": "access_denied"},
     "deleteGmailConnection": None,
+    "answerDifferentGmailMailbox": {"delete_saved": False},
     "openPortal": None,
     "addAiKey": {"key": "not-a-real-key"},
     "changeAiModel": {"model": "gpt-6-luna"},
@@ -93,6 +94,7 @@ NO_KEY = {
     "startGmailConnection",
     "finishGmailConnection",
     "deleteGmailConnection",
+    "answerDifferentGmailMailbox",
     "addAiKey",
     "changeAiModel",
     "testAiKey",
@@ -198,7 +200,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 97
+    assert seen == 98
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -211,7 +213,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 80
+    assert checked == 81
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -242,7 +244,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 54
+    assert checked == 55
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

@@ -220,6 +220,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/gmail/connection/different-mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The owner says what to do with saved data when their key is for another address.
+         * @description CSRF token and Origin, no idempotency key, a repeat does nothing. 404 for everyone but the owner of a real mailbox.
+         */
+        post: operations["answerDifferentGmailMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gmail/connection/start": {
         parameters: {
             query?: never;
@@ -1750,6 +1770,11 @@ export type components = {
             connected_at: string | null;
             /** @description The deployment's own mailbox. It can be disconnected here, not connected. */
             owner?: boolean;
+            /** @description The owner's key is for another address than the saved data came from. */
+            different_mailbox?: boolean;
+        };
+        GmailDifferentMailbox: {
+            delete_saved: boolean;
         };
         GmailConnectionStart: {
             url: string;
@@ -3339,6 +3364,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    answerDifferentGmailMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GmailDifferentMailbox"];
+            };
+        };
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnection"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     startGmailConnection: {

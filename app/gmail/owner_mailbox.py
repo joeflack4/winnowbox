@@ -1,15 +1,18 @@
-"""The deployment's own mailbox: what is stored from it goes when it is disconnected or replaced.
+"""The deployment's own mailbox: what is stored from it goes when the owner disconnects it, or says that another one
+has taken its place.
 
 The key is in the secret ``winnowbox-gmail`` (scripts/gmail_connect.py), which the app can't change. So two settings of
 the owner say what happened to it:
 
-- ``gmail_mailbox``: a hash of the address that what is stored came from, and how often that mailbox was let go. When
-  the app starts with ANOTHER address in the secret, what was stored is deleted. The same address deletes nothing,
-  whatever the token is, and neither does the first start, which only takes note of the address.
+- ``gmail_mailbox``: a hash of the address that what is stored came from, and how often that mailbox was let go.
 - ``gmail_disconnected``: a hash of the refresh token the owner disconnected, in Settings. While the secret still holds
   that token the app doesn't use it. A new token (the script again, then a deploy) connects again.
 
-Nothing else deletes anything: not a token Google refuses or one that expired, not a missing secret, not demo mode.
+When the app starts with ANOTHER address in the secret, nothing is deleted: an address can be renamed, and a secret can
+be put back. The app uses no mailbox until the owner answers in Settings: delete what was saved, or keep it because it
+is the same mailbox. No start and no deploy ever deletes anything because of an address. The one deletion at a start is
+after a disconnect, while the secret still holds the disconnected token. A token Google refuses, a missing secret and
+demo mode delete nothing either.
 """
 
 from __future__ import annotations
@@ -60,6 +63,8 @@ class OwnerMailbox:
         self._lock = asyncio.Lock()
         #: The owner disconnected the mailbox whose key the secret still holds.
         self.disconnected = False
+        #: The secret is for another address than what is stored came from, and the owner hasn't answered yet.
+        self.different = False
         #: How often a mailbox was let go. Browsers drop the mail they saved when it changes (``mailbox_id``).
         self.changes = 0
 
@@ -67,6 +72,11 @@ class OwnerMailbox:
     def secrets(self) -> GmailSecrets | None:
         """The real mailbox's key, or ``None`` in demo mode and when there is none."""
         return self._config.gmail_secrets if self._config.gmail_mode == "real" else None
+
+    @property
+    def usable(self) -> bool:
+        """Whether the app may use the key in the secret."""
+        return not (self.disconnected or self.different)
 
     async def start(self) -> None:
         secrets = self.secrets
@@ -83,12 +93,28 @@ class OwnerMailbox:
                 return
             if gone is not None:  # a new key: connected again
                 await conn.execute("delete from settings where key = %s", (DISCONNECTED,))
-            if known["hash"] == address:
+            if known["hash"] is None:  # the first start, or the first after a disconnect
+                await _put(conn, MAILBOX, {"hash": address, "changes": self.changes})
+            else:
+                self.different = known["hash"] != address
+
+    async def answer(self, *, delete: bool) -> None:
+        """The owner's answer about an address that changed: ``delete`` what was saved, or keep it (the same mailbox
+        with a new address). Without a question open it does nothing."""
+        async with self._lock:
+            secrets = self.secrets
+            if secrets is None or not self.different:
                 return
-            if known["hash"] is not None:  # another mailbox than before
-                self.changes += 1
-                await forget_mail(conn)
-            await _put(conn, MAILBOX, {"hash": address, "changes": self.changes})
+            address = _hash("address", plain_address(secrets.address))
+            async with self._db.connection(OWNER_ID) as conn:
+                known = await _get(conn, MAILBOX) or {"hash": None, "changes": 0}
+                if known["hash"] != address:  # not answered meanwhile, by another copy of the app
+                    self.changes = known["changes"] + int(delete)
+                    if delete:
+                        await forget_mail(conn)
+                    await _put(conn, MAILBOX, {"hash": address, "changes": self.changes})
+            forget_memory(OWNER_ID)
+            self.different = False
 
     async def disconnect(self) -> bool:
         """End the permission at Google, delete what is stored of the mailbox and stop using the key. ``False``: Google
@@ -103,6 +129,6 @@ class OwnerMailbox:
                 await _put(conn, MAILBOX, {"hash": None, "changes": self.changes + 1})
                 await forget_mail(conn)
             self.changes += 1
-            self.disconnected = True
+            self.disconnected, self.different = True, False
             forget_memory(OWNER_ID)
             return revoked

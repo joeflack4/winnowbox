@@ -239,6 +239,13 @@ class GmailConnection(Model):
     connected_at: datetime | None
     #: The deployment's own mailbox, set up with scripts/gmail_connect.py. It can be disconnected, not connected here.
     owner: bool = False
+    #: The owner's key is for another address than what is stored came from: they are asked what to do.
+    different_mailbox: bool = False
+
+
+class GmailDifferentMailbox(StrictModel):
+    #: False: it is the same mailbox with a new address, so everything saved is kept.
+    delete_saved: bool
 
 
 class GmailConnectionStart(Model):

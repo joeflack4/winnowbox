@@ -32,7 +32,8 @@ from app.core import gmail_oauth
 from app.core.config import Config
 from app.core.db import OWNER_ID, Database
 from app.core.gmail_oauth import GmailConnectError
-from app.core.retention import EXPIRED_FRESH_START
+from app.core.idempotency import forget_answers
+from app.core.retention import EXPIRED_FRESH_START, see_expired
 from app.core.token_box import MailboxKey, TokenBox, TokenBoxError
 from app.gmail.headerstore import IDLE, DbStore, clear_database, forget_memory
 from app.gmail.real import RealGmail
@@ -86,21 +87,26 @@ _FORGOTTEN = '{"error": {"code": "internal_error", "message": "The outcome is un
 async def forget_mail(conn: AsyncConnection[Any]) -> None:
     """Remove what the database holds about the mailbox the person had until now: subjects, labels, sync position, the
     history of actions and runs, Fresh Start runs and what saved answers hold. Settings, labels, actions, rules and
-    counts stay. ONLY on a person's own connection: row-level security is what keeps other people's rows."""
-    await clear_database(conn)
-    await DbStore(conn).state()  # makes the row if it is missing
-    await DbStore(conn).update(**IDLE)
-    await DbStore(conn).release()
-    await conn.execute("delete from runs")
-    await conn.execute("delete from fresh_start_runs")
-    await conn.execute("delete from local_ai_jobs")
-    await conn.execute("delete from ai_agreements")  # agreeing about one mailbox says nothing about another
-    await conn.execute("delete from settings where key = %s", (EXPIRED_FRESH_START,))
+    counts stay. ONLY on a person's own connection: row-level security is what keeps other people's rows.
+
+    Rows are locked in the order the clearing of old rows uses (app/core/retention.py and ``winnowbox_purge``): saved
+    answers, Fresh Start runs, the setting, runs. Another order can deadlock with it."""
+    await see_expired(conn)  # expired rows not yet deleted go too
     await conn.execute(
         "update idempotency_keys set response_code = 500, response = %s::jsonb "
         "where status = 'done' and response is not null",
         (_FORGOTTEN,),
     )
+    forget_answers(getattr(conn, "user_id", None))
+    await clear_database(conn)
+    await DbStore(conn).state()  # makes the row if it is missing
+    await DbStore(conn).update(**IDLE)
+    await DbStore(conn).release()
+    await conn.execute("delete from fresh_start_runs")
+    await conn.execute("delete from settings where key = %s", (EXPIRED_FRESH_START,))
+    await conn.execute("delete from runs")
+    await conn.execute("delete from local_ai_jobs")
+    await conn.execute("delete from ai_agreements")  # agreeing about one mailbox says nothing about another
 
 
 class GmailConnections:

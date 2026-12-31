@@ -1,5 +1,6 @@
--- Undo migrations/0026_runs_kept_30_days.sql, for going back to the version of the app before it: the function
--- winnowbox_purge() (only there with separate database logins) is put back as it was, with 90 days after a run ends.
+-- Undo migrations/0026_runs_kept_30_days.sql, for going back to the version of the app before it: expired rows can be
+-- read again (the policies are put back), and the function winnowbox_purge() (only there with separate database
+-- logins) is put back as it was, with 90 days after a run ends.
 -- What was deleted meanwhile can't be brought back.
 --   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0026.sql
 -- Later migrations must be undone first; this stops if any are applied.
@@ -8,6 +9,13 @@ do $$ begin
     raise exception 'undo the later migrations first';
   end if;
 end $$;
+
+alter policy own_rows on runs using (user_id = (select app_user_id()));
+alter policy own_rows on fresh_start_runs using (user_id = (select app_user_id()));
+alter policy own_rows on run_threads using (user_id = (select app_user_id()));
+alter policy own_rows on fresh_start_emails using (user_id = (select app_user_id()));
+alter policy own_rows on fresh_start_batches using (user_id = (select app_user_id()));
+alter policy own_rows on fresh_start_approvals using (user_id = (select app_user_id()));
 
 do $migration$ begin
   if to_regprocedure('public.winnowbox_purge()') is null then

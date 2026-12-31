@@ -134,7 +134,7 @@ async def test_purge_expired(dsn: str) -> None:
     ):
         await conn.execute(
             "insert into runs (id, kind, status, nonce_hash, created_at) values (%s, 'skill', %s, 'h', %s)",
-            (run_id, status, T0 - timedelta(days=days)),
+            (run_id, status, datetime.now(UTC) - timedelta(days=days)),  # runs go by the database's clock
         )
     await conn.execute(
         "insert into login_failures (addr_hash, failed_at) values ('a', %s), ('b', %s)",

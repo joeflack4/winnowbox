@@ -18,6 +18,7 @@ from app.core import clock
 from app.core.auth import User
 from app.core.errors import ApiError
 from app.core.gmail_oauth import GmailConnectError
+from app.gmail import sync
 from app.gmail.connections import ConnectedMailbox, GmailConnections
 from app.gmail.owner_mailbox import OwnerMailbox
 
@@ -68,8 +69,9 @@ def _owner_view(request: Request, owner: OwnerMailbox) -> s.GmailConnection:
     refused = getattr(request.app.state, "gmail_disconnected", False)
     return s.GmailConnection(
         available=False,
-        state="not_connected" if owner.disconnected else "needs_reconnect" if refused else "connected",
-        address=None if owner.disconnected else owner.secrets.address,
+        state="not_connected" if not owner.usable else "needs_reconnect" if refused else "connected",
+        different_mailbox=owner.different,
+        address=None if owner.disconnected else owner.secrets.address,  # also while asking: it is what they judge by
         connected_at=None,
         owner=True,
     )
@@ -121,6 +123,22 @@ async def finish_connection(request: Request, body: s.GmailConnectionFinish) -> 
         raise _error(exc) from None
     logger.info("a gmail mailbox was connected")
     return answer(_view(request, mailbox), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/gmail/connection/different-mailbox", operation_id="answerDifferentGmailMailbox", tags=["session"],
+             response_model=s.GmailConnection)  # fmt: skip
+async def answer_different_mailbox(request: Request, body: s.GmailDifferentMailbox) -> Response:
+    """The owner's answer when the deployment's key is for another address than before. No idempotency key: once
+    answered, a repeat does nothing."""
+    owner = _owner(request)
+    if owner is None:
+        raise ApiError(404, "not_found", "No such route")
+    await owner.answer(delete=body.delete_saved)
+    if owner.usable and request.app.state.gmail is None:
+        config = request.app.state.config
+        request.app.state.gmail = sync.make_gmail_client(config, config.gmail_secrets)
+        request.app.state.gmail_disconnected = False
+    return answer(_owner_view(request, owner), headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/gmail/connection", operation_id="deleteGmailConnection", tags=["session"],

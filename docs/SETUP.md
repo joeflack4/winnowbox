@@ -171,13 +171,13 @@ You do this once, and only the mailbox's owner can.
 
 Secrets are read when an instance starts, so a deploy is how a change takes effect at once. If Gmail later stops working, the refresh token has probably been revoked, unused for six months, or invalidated by a password change: run the script again.
 
-**Running the script again with the same mailbox deletes nothing.** With **another** mailbox, what was stored from the old one is deleted the next time the app starts: the history of actions and runs, Fresh Start runs, saved subjects and labels. Labels, actions, rules and settings stay.
+**Running the script again with the same mailbox deletes nothing.** With **another address**, nothing is deleted either: the app reads no mail until you answer in **Settings**, then **Gmail**. Either delete what was stored (the history of actions and runs, Fresh Start runs, saved subjects and labels, your agreement to the hosted AI), or keep it because it is the same mailbox with a new address. Labels, actions, rules and settings stay either way.
 
 **To disconnect,** open **Settings** in the app, then **Gmail**, then **Disconnect**. It ends the permission at Google, deletes the same, and stops using the key, also after a deploy. To connect again, run the script and deploy. Do this **before** you remove the secret or set `GMAIL_MODE` back to `demo`: without the key the app has no Disconnect button, and removing the access at Google or the secret deletes nothing by itself.
 
 ### Clearing old runs while the server sleeps (optional)
 
-Runs are deleted 30 days after they were started. The app clears them when it starts, about every quarter of an hour while it is in use, and, for the person asking, before it reads anything: an expired run is never shown or used. The server sleeps when nobody uses it, though, and then nothing is deleted until the next visit. To limit that to about a day, have something ask for `/api/health` once a day, which wakes the app. With Google's Cloud Scheduler (it has a small free allowance per billing account; check the current price):
+Runs are deleted 30 days after they were started. The app clears them when it starts, about every quarter of an hour while it is in use, and, for the person asking, before their request. The database also leaves expired runs out of everything read for a person: one is never shown or used, deleted or not. The server sleeps when nobody uses it, though, and then nothing is deleted until the next visit. To limit that to about a day, have something ask for `/api/health` once a day, which wakes the app. With Google's Cloud Scheduler (it has a small free allowance per billing account; check the current price):
 
 ```bash
 gcloud services enable cloudscheduler.googleapis.com --project YOUR_PROJECT

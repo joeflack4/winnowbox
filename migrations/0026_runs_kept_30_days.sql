@@ -1,10 +1,32 @@
 -- Runs are kept 30 days after they start instead of 90 days after they finish (app/core/retention.py).
 --
--- No table changes. With one database login the app clears old rows itself, and this migration does nothing. With
--- separate logins (docs/runbooks/separate-db-logins.md) the clearing is the function winnowbox_purge(), which was made
--- by hand from scripts/db_logins.sql: it is replaced here, so that nobody has to run that file again. Replacing keeps
--- its owner and who may call it. The older app calls it too, so it still runs.
+-- No table changes. Two things:
+--
+-- 1. Expired rows are left out of everything read on a person's connection, whether or not they have been deleted yet:
+--    the row-level security of runs and what hangs on them says so, by the database's clock. Only a transaction that
+--    deletes them sets app.see_expired (app/core/retention.py). The tables keep their one policy each, so the older app
+--    still starts and runs.
+-- 2. With separate logins (docs/runbooks/separate-db-logins.md) the clearing is the function winnowbox_purge(), which
+--    was made by hand from scripts/db_logins.sql: it is replaced here, so that nobody has to run that file again.
+--    Replacing keeps its owner and who may call it. With one database login there is no such function.
 --   Undo: scripts/rollback_0026.sql. What was deleted can't be brought back.
+alter policy own_rows on runs using (
+  user_id = (select app_user_id()) and (created_at >= now() - interval '30 days' or current_setting('app.see_expired', true) = 'on'));
+alter policy own_rows on fresh_start_runs using (
+  user_id = (select app_user_id()) and (created_at >= now() - interval '30 days' or current_setting('app.see_expired', true) = 'on'));
+alter policy own_rows on run_threads using (
+  user_id = (select app_user_id()) and (current_setting('app.see_expired', true) = 'on'
+    or exists (select 1 from runs r where r.id = run_threads.run_id)));
+alter policy own_rows on fresh_start_emails using (
+  user_id = (select app_user_id()) and (current_setting('app.see_expired', true) = 'on'
+    or exists (select 1 from fresh_start_runs r where r.id = fresh_start_emails.run_id)));
+alter policy own_rows on fresh_start_batches using (
+  user_id = (select app_user_id()) and (current_setting('app.see_expired', true) = 'on'
+    or exists (select 1 from fresh_start_runs r where r.id = fresh_start_batches.run_id)));
+alter policy own_rows on fresh_start_approvals using (
+  user_id = (select app_user_id()) and (current_setting('app.see_expired', true) = 'on'
+    or exists (select 1 from fresh_start_runs r where r.id = fresh_start_approvals.run_id)));
+
 do $migration$ begin
   if to_regprocedure('public.winnowbox_purge()') is null then
     return;

@@ -46,6 +46,8 @@ def _mailbox_id(request: Request, user: User) -> str | None:
     """Changes when the person's mailbox does, so that a browser drops what it saved of the one before."""
     if user.is_owner:
         owner = getattr(request.app.state, "owner_mailbox", None)
+        if owner is not None and owner.different:  # hidden until the owner answers, saved copies too
+            return f"owner-{owner.changes}-asked"
         return f"owner-{owner.changes}" if owner is not None and owner.changes else None
     mailbox = mailbox_of(request)
     return None if mailbox is None else str(mailbox.id)

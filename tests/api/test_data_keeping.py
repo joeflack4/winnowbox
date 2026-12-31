@@ -4,7 +4,10 @@ mailbox when it is disconnected or replaced. Each test also checks what has to s
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -13,13 +16,15 @@ import httpx
 import pytest
 import respx
 
-from app.core import clock
+from app.core import clock, retention
 from app.core.db import OWNER_ID
 from app.core.gmail_oauth import GOOGLE
 from app.core.lifecycle import purge_now
+from app.gmail import sync
+from app.gmail.connections import forget_mail
 from app.gmail.fake import FakeGmail
 from tests.api.test_isolation import sign_up
-from tests.conftest import Wb, WbFactory
+from tests.conftest import Wb, WbFactory, patch
 from tests.pgfixtures import system_connect
 
 #: What a person set up. Nothing here may ever go.
@@ -114,6 +119,12 @@ async def test_runs_go_30_days_after_they_start_and_nothing_else_does(make_wb: W
     assert await counted(wb, KEPT) == before
 
 
+async def age(wb: Wb, days: int) -> None:
+    """Every run so far was started ``days`` earlier. Expiry goes by the database's clock, so this is how time passes."""
+    for table in ("runs", "fresh_start_runs"):
+        await sql(wb, f"update {table} set created_at = created_at - %s", (timedelta(days=days),))
+
+
 async def test_nothing_expired_is_shown_when_no_clean_up_has_run(make_wb: WbFactory) -> None:
     wb = await make_wb()
     labels = (await wb.get("/api/fresh-start")).json()
@@ -128,17 +139,82 @@ async def test_nothing_expired_is_shown_when_no_clean_up_has_run(make_wb: WbFact
         runs = (await wb.get("/api/runs")).json()
         return view["latest_run"] and view["latest_run"]["id"], view["expired_run"], len(runs)
 
-    clock.set_now(clock.now() + timedelta(days=13))
+    clock.set_now(clock.now() + timedelta(days=13))  # the app's clock doesn't decide what expires
     assert await seen() == (run, False, 1)
-    clock.set_now(clock.now() + timedelta(days=17, minutes=5))  # past 30 days, and the sign-in has ended
-    await wb.login()
+    await age(wb, 31)
+    # The request remembers that nothing was due for 30 days, so nothing is deleted now: it is left out all the same.
+    assert await seen() == (None, False, 0)
+    assert (await sql(wb, "select count(*) as n from runs"))[0]["n"] == 1
+    exported = (await wb.get("/api/account/export")).json()["tables"]
+    for table in ("runs", "run_threads", "fresh_start_runs", "fresh_start_emails"):
+        assert exported[table] == [], table
+    retention._due.clear()  # as after the server has slept
     assert await seen() == (None, True, 0)
+    assert (await sql(wb, "select count(*) as n from runs"))[0]["n"] == 0
     gone = await wb.post(f"/api/fresh-start/runs/{run}/step")
     assert gone.status_code == 404 and "30 days" in gone.json()["error"]["message"]
-    exported = (await wb.get("/api/account/export")).json()["tables"]
-    assert exported["runs"] == exported["fresh_start_runs"] == exported["fresh_start_emails"] == []
     assert (await wb.post("/api/fresh-start/runs", body)).status_code == 201
     assert (await seen())[1] is False
+
+
+@pytest.mark.parametrize("trouble", ["locked", "broken"])
+async def test_a_failed_clean_up_fails_no_request_and_shows_nothing(make_wb: WbFactory, trouble: str) -> None:
+    wb = await make_wb()
+    await a_fresh_start(wb, OWNER_ID, 40, "ready")
+    await a_run(wb, OWNER_ID, "old", 40)
+    retention._due.clear()
+    other = await system_connect(wb.dsn)
+    try:
+        if trouble == "locked":
+            await other.execute("select 1 from fresh_start_runs for update")
+        else:
+
+            async def boom(conn: Any) -> None:
+                raise RuntimeError("made up")
+
+            patch(retention, "delete_expired_runs", boom)
+        async with asyncio.timeout(20):
+            view = await wb.get("/api/fresh-start")
+            runs = await wb.get("/api/runs")
+        assert (view.status_code, runs.status_code) == (200, 200)
+        assert view.json()["latest_run"] is None and runs.json() == []
+        assert (await sql(wb, "select count(*) as n from runs"))[0]["n"] == 1  # still stored
+    finally:
+        await other.close()
+
+
+async def test_disconnect_and_expiry_never_deadlock(make_wb: WbFactory) -> None:
+    wb = await make_wb()
+    await a_fresh_start(wb, OWNER_ID, 40, "ready")
+    await a_run(wb, OWNER_ID, "old", 40)
+    db = wb.app.state.pool
+
+    async def disconnect() -> None:
+        async with db.connection(OWNER_ID) as conn:
+            await forget_mail(conn)
+
+    async with db.connection(OWNER_ID) as clearing:  # the clearing has locked the Fresh Start runs
+        await retention.see_expired(clearing)
+        await clearing.execute("select 1 from fresh_start_runs for update")
+        other = asyncio.create_task(disconnect())
+        await asyncio.sleep(0.5)
+        await retention.delete_expired_runs(clearing)  # and goes on to the runs
+    await other
+    assert (await sql(wb, "select count(*) as n from runs"))[0]["n"] == 0
+
+
+async def test_a_repeated_click_after_a_disconnect_gets_no_old_answer(make_wb: WbFactory) -> None:
+    wb = await make_wb()
+    thread = next(iter((await wb.inbox())["threads"].values()))
+    key = str(uuid4())
+    body = {"thread_ids": [thread["id"]]}
+    first = await wb.post("/api/threads/archive", body, key=key)
+    assert first.status_code == 200
+    async with wb.app.state.pool.connection(OWNER_ID) as conn:
+        await forget_mail(conn)
+    again = await wb.post("/api/threads/archive", body, key=key)
+    assert again.status_code == 500 and again.json()["error"]["code"] == "internal_error"
+    assert set(again.json()) == {"error"}
 
 
 #: Put together here, so that no consumer address is written out in the repository (tests/test_no_private_data.py).
@@ -173,34 +249,67 @@ async def fill(wb: Wb, user: Any, tag: str) -> None:
     await a_fresh_start(wb, user, 1, "ready")
 
 
-async def test_the_owners_mail_data_goes_only_with_another_mailbox(make_wb: WbFactory) -> None:
-    wb = await deploy(make_wb, mailbox_key())  # the first start: it takes note of the address and no more
+async def owners_mail(make_wb: WbFactory, first: dict[str, str]) -> tuple[Wb, Any, list[int], list[int]]:
+    """A deployment with data from the owner's mailbox and another person's runs."""
+    wb = await deploy(make_wb, first)  # the first start: it takes note of the address and no more
     assert (await wb.send("PATCH", "/api/settings", {"keep_mail_on_server": True, "row_buttons": 7})).status_code == 200
     assert (await wb.post("/api/sync", {"full": True})).status_code == 200
     await sign_up(wb, "bea@example.com")
     bea = (await sql(wb, "select id from users where email = 'bea@example.com'"))[0]["id"]
     await fill(wb, OWNER_ID, "own")
     await fill(wb, bea, "bea")
-    mine, hers, kept = await of(wb, OWNER_ID), await of(wb, bea), await counted(wb, KEPT)
+    mine, hers = await of(wb, OWNER_ID), await of(wb, bea)
     assert all(mine)
+    return wb, bea, mine, hers
+
+
+async def test_no_start_or_deploy_deletes_the_owners_mail_data(make_wb: WbFactory) -> None:
+    _wb, _bea, mine, _hers = await owners_mail(make_wb, mailbox_key())
     for env in (
         mailbox_key(),  # a deploy
         mailbox_key(token="another-made-up-token"),  # the same mailbox connected again
         mailbox_key(f"OwnBox+again@{GOOGLEMAIL}", "a-third-token"),  # and spelt another way
         {"SIGNUPS_OPEN": "1"},  # the secret is missing
-        mailbox_key(),
+        mailbox_key(f"renamed@{GMAIL}"),  # another address
+        mailbox_key(f"renamed@{GMAIL}"),  # and again
+        mailbox_key(),  # the secret put back
     ):
         again = await deploy(make_wb, env)
         assert await of(again, OWNER_ID) == mine, env
+    assert again.app.state.gmail is not None  # the old address again: no question left
     again.app.state.gmail_disconnected = True  # Google refuses the token: still nothing is deleted
     assert (await again.get("/api/gmail/connection")).json()["state"] == "needs_reconnect"
     assert await of(again, OWNER_ID) == mine
 
-    other = await deploy(make_wb, mailbox_key(f"different.box@{GMAIL}"))
-    assert await of(other, OWNER_ID) == [0] * len(FROM_MAIL)
-    assert await of(other, bea) == hers
-    assert await counted(other, KEPT) == kept
-    assert (await other.get("/api/session")).json()["mailbox_id"] == "owner-1"  # browsers drop what they saved
+
+@pytest.mark.parametrize("delete", [False, True])
+async def test_the_owner_answers_about_another_address(make_wb: WbFactory, delete: bool) -> None:
+    _, bea, mine, hers = await owners_mail(make_wb, mailbox_key())
+    env = mailbox_key(f"renamed@{GMAIL}", "new-token")
+    wb = await deploy(make_wb, env)
+    kept = await counted(wb, KEPT)
+    asked = (await wb.get("/api/gmail/connection")).json()
+    assert asked["different_mailbox"] is True and asked["state"] == "not_connected"
+    assert wb.app.state.gmail is None and (await wb.inbox())["threads"] == {}  # hidden while asked
+    assert (await wb.post("/api/sync", {"full": True})).status_code == 502
+    assert (await wb.get("/api/session")).json()["mailbox_id"] == "owner-0-asked"
+
+    with patch_client():
+        r = await wb.post("/api/gmail/connection/different-mailbox", {"delete_saved": delete})
+    assert r.status_code == 200 and r.json()["state"] == "connected" and r.json()["different_mailbox"] is False
+    assert await of(wb, OWNER_ID) == ([0] * len(FROM_MAIL) if delete else mine)
+    assert await of(wb, bea) == hers and await counted(wb, KEPT) == kept
+    assert (await wb.get("/api/session")).json()["mailbox_id"] == ("owner-1" if delete else None)
+    again = await deploy(make_wb, env)  # answered once
+    assert (await again.get("/api/gmail/connection")).json()["different_mailbox"] is False
+
+
+@contextmanager
+def patch_client() -> Iterator[None]:
+    """The fake stands in for the client the app makes when the owner has answered."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sync, "make_gmail_client", lambda config, secrets: FakeGmail(clock=clock.now))
+        yield
 
 
 async def test_the_owner_disconnects_their_gmail(make_wb: WbFactory) -> None:
@@ -213,7 +322,8 @@ async def test_the_owner_disconnects_their_gmail(make_wb: WbFactory) -> None:
     await fill(wb, bea, "bea")
     hers, kept = await of(wb, bea), await counted(wb, KEPT)
     assert (await wb.get("/api/gmail/connection")).json() == {
-        "available": False, "state": "connected", "address": OWN, "connected_at": None, "owner": True
+        "available": False, "state": "connected", "address": OWN, "connected_at": None, "owner": True,
+        "different_mailbox": False
     }  # fmt: skip
     with respx.mock as google:
         revoke = google.post(GOOGLE.revoke).mock(return_value=httpx.Response(200))

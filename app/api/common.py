@@ -72,7 +72,7 @@ async def load_mailbox(request: Request) -> None:
 async def expire_runs(request: Request) -> None:
     """Dependency of every route that reads a person's runs: theirs that are too old are deleted before anything is
     read (``app/core/retention.py``)."""
-    await expire_for(request.app.state.pool, _user_of(request).id, now=clock.now())
+    await expire_for(request.app.state.pool, _user_of(request).id)
 
 
 def mailbox_of(request: Request) -> ConnectedMailbox | None:
