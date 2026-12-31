@@ -284,6 +284,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
             : ""
         }
         confirmLabel="Run"
+        tone="primary"
         onConfirm={() => {
           if (askRun) void doRun(askRun.id, askRun.label);
         }}
