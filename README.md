@@ -103,10 +103,10 @@ This lowers the risk. It doesn't remove it, and skills you add yourself can do w
 
 Winnowbox is new, and it's a personal project.
 
-- **You run your own copy.** Each copy has one owner and one mailbox. There is no public sign-up.
-- **Gmail:** reading a real inbox works. Sending and changing mail have only been tested in demo mode so far.
+- **You run your own copy.** Each copy has one owner. You can let other people sign in with Google and [connect their own Gmail](docs/SETUP.md), each kept apart from the others. Both are off until you turn them on.
+- **Gmail:** reading a real inbox works. Connecting, disconnecting and archiving have been tried with a real test account. Sending has only been tested in demo mode so far.
 - **Claude:** connected, and a first test run took 31 seconds from start to finish. Sorting real email hasn't been tried yet, so treat the Claude buttons as new.
-- **Google hasn't verified the app.** You connect your copy with your own Google project.
+- **Google hasn't verified the app.** You connect your copy with your own Google project. Until Google verifies it, only people on your test list (at most 100) can connect their Gmail, and each connection ends after 7 days.
 - **Not there yet:** attachments, formatted replies, and anything outside the inbox. It loads the newest 300 inbox emails.
 
 ## Set up your own
@@ -174,3 +174,7 @@ More: [implementation guide](docs/IMPLEMENTATION_GUIDE.md) · [API](docs/api/ope
 ## License
 
 Winnowbox is licensed under the [Functional Source License, version 1.1, MIT Future License](LICENSE) (FSL-1.1-MIT). You can use it, read it, change it, self-host it and contribute to it. What you can't do is offer it, or something substantially similar, as a competing commercial product or service. Each version automatically becomes available under the MIT License two years after its release. Versions up to the last MIT commit stay under MIT; see [LICENSE-HISTORY.md](LICENSE-HISTORY.md). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Issues
+
+[Issues](https://github.com/joeflack4/winnowbox/issues). For Joe: the [board](https://jf4.dev/winnowbox-board), and the [private board](https://jf4.dev/winnowbox-private-board) with its [private repo](https://github.com/joeflack4/winnowbox-private) for security, accounts and hosting.

@@ -85,6 +85,7 @@ describe("Classify repeats while the server says threads remain", () => {
   it("row and bulk classify send only the threads not yet handled", async () => {
     const bodies: string[][] = [];
     server.use(
+      http.get("/api/skill-library", () => HttpResponse.json({ skills: [], can_run: false, ai_service: null })), // no AI to ask about
       http.post("/api/actions/:id/run", async ({ request }) => {
         const body = (await request.json()) as { thread_ids: string[] };
         bodies.push(body.thread_ids);

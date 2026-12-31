@@ -15,7 +15,11 @@ from typing import Any
 
 from ulid import ULID
 
-from app.domain.models import ActionDef, JobArgs
+from app import skill_library
+from app.core.config import Config
+from app.domain.models import ActionDef, JobArgs, MessageText
+from app.domain.text import message_text, remove_signature
+from app.gmail.base import GmailThread
 from app.runner.base import (
     MAX_JOB_SPEC_CHARS,
     Delivery,
@@ -68,6 +72,55 @@ def args_to_dict(args: JobArgs | None, on_multiple: str | None = None) -> dict[s
     return data
 
 
+def skill_text(skill: str | None) -> str | None:
+    """The instructions of a library skill, ``None`` for any other."""
+    found = skill_library.find(skill)
+    return None if found is None else found.instructions
+
+
+CUT_NOTE = "\n\n[The rest of this text was cut off here.]"
+
+
+def may_run_library(runner: object, config: Config, skill: str | None, emails: int) -> bool:
+    """Checked when a library run is started, again before it is sent anywhere, and when its answer comes back:
+    the skill exists, the listing allows that many emails, and the runner hands the model the job and nothing else."""
+    found = skill_library.find(skill)
+    return (
+        found is not None
+        and 0 < emails <= found.max_emails
+        and getattr(runner, "runs_library_skills", False)
+        and config.runner_delivery == "callback"
+    )
+
+
+def library_text(
+    skill: skill_library.Skill, thread: GmailThread, emails: int, parsed: Sequence[MessageText] | None = None
+) -> tuple[str, bool]:
+    """What of one email a library run is handed, and whether anything was cut. The start of each message is
+    kept, and every message of a conversation gets a share, so the newest is never dropped. Who sent a message and
+    when go with its text only where the skill's listing says ``with`` them.
+
+    ``parsed``: ``message_text`` of each of the thread's messages, when the caller has it, so none is read twice."""
+    messages = thread.messages if skill.whole_conversation else thread.messages[-1:]
+    texts = [message_text(m) for m in messages] if parsed is None else list(parsed[len(parsed) - len(messages) :])
+    parts = []
+    for message, found in zip(messages, texts, strict=True):
+        body = found.text if skill.whole_conversation else remove_signature(found.text)
+        head = []
+        if "sender" in skill.details:
+            head.append(f"From: {'me' if message.sent_by_owner else message.from_}")
+        if "date" in skill.details:
+            head.append(f"Date: {message.date.isoformat()}")
+        parts.append("\n".join(head) + ("\n\n" if head else "") + body.strip())
+    share = skill_library.MAX_TEXT_CHARS // emails
+    whole = "\n\n---\n\n".join(parts)
+    if len(whole) <= share:
+        return whole, False
+    each = max(share // len(parts) - len(CUT_NOTE) - 8, 0)
+    short = [p if len(p) <= each else p[:each] + CUT_NOTE for p in parts]
+    return "\n\n---\n\n".join(short)[:share], True
+
+
 def callback_url(public_base_url: str, run_id: str) -> str:
     """Where the session posts its result."""
     return f"{public_base_url.rstrip('/')}/api/agent/runs/{run_id}/result"
@@ -103,6 +156,7 @@ def build_job_spec(
         delivery=delivery,
         callback_url=callback_url(public_base_url, run_id),
         limits=JobLimits(max_jobs=max_jobs),
+        skill_text=skill_text(skill),
     )
 
 

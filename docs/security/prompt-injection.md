@@ -58,3 +58,35 @@ and how many of those carried no warning. Run it again when the model, the promp
 the sorter goes by words, so attacks that repeat a label's words do fool it.
 
 When an attack gets through in real use, add it to the set (with made-up names and addresses).
+
+## Library skills (the gallery)
+
+A library skill (`app/skill_library/`) lets the model write text that the person reads, so this is the reasoning the
+rule above asks for. The worst an email can do is get a wrong or misleading answer, shown to its own reader.
+
+- Only a runner with no tools and no mailbox may run one (`runs_library_skills`, checked in `app/api/runflow.py`):
+  the demo's stand-in, and, when `SKILLS_AI=1` and only for the owner, a model that is sent the job and nothing
+  else (`app/runner/model.py`). The Claude routine and the local runner can read mail for themselves, so no listing
+  could hold them: they are refused.
+- One request per run. A thread that gives orders to a model is never in it with any other thread, whoever wrote its
+  newest message: it is left out and named, to be run on its own.
+- What a model answers is never stored (`app/api/skill_runs.py`).
+- The listing decides which emails and how much of each are handed over. The action's own settings can't widen it.
+- The answer must have exactly the fields of its type and name only emails of the run. One extra field, such as a
+  label or a recipient, refuses it all. No skill changes anything, and no Gmail write is made for one.
+- Links and invisible characters are removed from the answer, and the app shows it as plain text only.
+- Emails that the word check flags (sender, subject or text) are named on the answer, and so are emails that could
+  not be checked and emails too long to be handed over whole (the start of each message is kept).
+- The runner and the listing's limit are checked again when a waiting run is sent or handed out, and when its answer
+  comes back. Only the gallery makes a library action, and no action can be changed into one or out of one.
+- The stand-in's answers are written in advance. The app says on each that no AI read the emails.
+
+Test a model before switching it on. It sends only the made-up attacks (`--mode fake` checks the script, with no
+network):
+
+```bash
+WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py
+```
+
+What is left: a model can be steered by an email into a wrong or misleading answer about that email, or about the
+others in the same request when the word check misses it. The person reads it; nothing acts on it.

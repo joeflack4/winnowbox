@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from app.gmail.base import GmailLabel, GmailMessage, GmailThread
@@ -417,6 +417,9 @@ class Run:
     finished_at: datetime | None = None
     started_at: datetime | None = None
     """When the run left the queue. ``None`` while it waits."""
+    answer: dict[str, Any] | None = None
+    """A library skill's checked answer. Stored only for made-up mail, from the stand-in."""
+    answer_not_kept: bool = False
 
     @property
     def active(self) -> bool:

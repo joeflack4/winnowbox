@@ -14,10 +14,21 @@ from app.domain.models import (
     Section,
     ThreadHeader,
 )
-from app.gmail.base import GmailThread
 from app.runner.base import Posting
 
 ORGANIZED = "organized"
+
+#: Run error codes that store no sentence of their own.
+_SENTENCES = {
+    "skill_not_allowed": "This skill can't run with the current AI.",
+    "mail_not_read": "The email couldn't be read. It may have left your inbox.",
+    "ai_not_configured": "The AI account isn't set up.",
+    "ai_out_of_credit": "The AI account is out of credit.",
+    "ai_busy": "The AI is busy. Try again in a minute.",
+    "ai_down": "The AI didn't answer. Run it again.",
+    "result_invalid": "The AI's answer didn't fit the skill, so none of it was used.",
+    "unexpected": "Something went wrong. Run it again.",
+}
 
 
 def label_view(label: GmailLabel, settings: GroupingSettings) -> s.Label:
@@ -83,7 +94,10 @@ def run_summary(run: Run) -> s.RunSummary:
 
 def run_view(run: Run) -> s.Run:
     error = (
-        s.RunError(code=run.error_code, message=run.error_message or run.error_code.replace("_", " "))
+        s.RunError(
+            code=run.error_code,
+            message=run.error_message or _SENTENCES.get(run.error_code) or run.error_code.replace("_", " "),
+        )
         if run.error_code
         else None
     )
@@ -100,6 +114,8 @@ def run_view(run: Run) -> s.Run:
         skill=run.skill,
         question=run.question,
         postings=None if run.postings is None else [posting_view(p) for p in run.postings],
+        answer=None if run.answer is None else s.SkillAnswer.model_validate(run.answer),
+        answer_not_kept=run.answer_not_kept,
         outcome=None
         if run.outcome is None
         else s.RunOutcome(applied=run.outcome.applied, failed=run.outcome.failed, skipped=run.outcome.skipped),
@@ -129,15 +145,3 @@ def action_view(action: ActionDef) -> s.Action:
             "position": action.position,
         }
     )
-
-
-def thread_text(thread: GmailThread) -> str:
-    """The whole thread as plain text for a run (oldest first). Quoted history is left out; it repeats."""
-    from app.domain.text import message_text
-
-    parts: list[str] = []
-    for message in thread.messages:
-        body = message_text(message).text.strip()
-        who = "me" if message.sent_by_owner else message.from_
-        parts.append(f"From: {who}\nDate: {message.date.isoformat()}\n\n{body}")
-    return "\n\n---\n\n".join(parts)

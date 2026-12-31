@@ -27,6 +27,7 @@ from app.api.common import (
     stored,
 )
 from app.api.gmailops import NOT_DONE, Changes, Outcome, failure_text, run_budgeted, safe_modify
+from app.api.images import allowed_senders, read_message
 from app.api.inboxdata import build_patch
 from app.api.labelcache import refresh_label_cache
 from app.api.send import send_message
@@ -40,7 +41,6 @@ from app.domain.jobs import newest_known_postings
 from app.domain.mime import default_reply_recipients, reply_subject
 from app.domain.models import GmailLabel, GroupingSettings, header_from_thread
 from app.domain.organize import organize_info
-from app.domain.text import message_text
 from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, LabelExists
 from app.gmail.headerstore import store_for
 from app.gmail.sync import mailbox_address
@@ -58,9 +58,10 @@ def _unique(ids: list[str]) -> list[str]:
 
 
 @router.get("/threads/{id}", operation_id="getThread", tags=["threads"], response_model=s.ThreadDetail)
-async def get_thread(id: str, conn: Conn, gmail: Gm) -> Response:
+async def get_thread(id: str, request: Request, conn: Conn, gmail: Gm) -> Response:
     """Open a thread. Message text is read from Gmail now and never stored."""
     settings = await get_grouping_settings(conn)
+    senders = await allowed_senders(conn)
     await release(conn)
     thread = await gmail.get_thread(id, full=True)
     labels = await gmail.list_labels()
@@ -72,7 +73,7 @@ async def get_thread(id: str, conn: Conn, gmail: Gm) -> Response:
     to, cc = default_reply_recipients(thread, owner)
     messages = []
     for m in thread.messages:
-        body = message_text(m)
+        body, formatted, skipped = await read_message(request, m, senders)
         messages.append(
             s.ThreadMessage(
                 id=m.id,
@@ -84,6 +85,8 @@ async def get_thread(id: str, conn: Conn, gmail: Gm) -> Response:
                 text=body.text,
                 quoted_text=body.quoted_text,
                 attachments=[s.Attachment(name=a.name, mime_type=a.mime_type, size=a.size) for a in m.attachments],
+                formatted=formatted,
+                formatted_skipped=skipped,
             )
         )
     postings = newest_known_postings(thread)

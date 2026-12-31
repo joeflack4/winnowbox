@@ -24,6 +24,7 @@ servers:
   - url: /
 tags:
   - {name: session}
+  - {name: skills}
   - {name: inbox}
   - {name: threads}
   - {name: labels}
@@ -440,6 +441,7 @@ paths:
         chunks are needed. The client repeats the same request (with a new idempotency key) until it gets 200.
         Answers 502 `gmail_unavailable` when Gmail is not connected, and 409 `mail_not_loaded` when it needs a
         `checkpoint` (or `full`) to start from.
+        A mailbox the person connected themselves and whose access has ended answers 409 `gmail_unavailable`.
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -482,7 +484,81 @@ paths:
               schema: {$ref: '#/components/schemas/ThreadDetail'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/messages/{id}/formatted:
+    get:
+      tags: [threads]
+      operationId: getFormattedMessage
+      summary: One message's formatted text, read from Gmail now. `images=true` is the Show images button.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[\w-]{1,128}$'}}
+        - {name: images, in: query, required: false, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: The sanitized HTML.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FormattedBody'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/image-senders:
+    post:
+      tags: [threads]
+      operationId: setImageSender
+      summary: Always show pictures from one sender, or stop.
+      description: |
+        Stored per person. Pictures are shown without asking only when the message also passed DMARC, by
+        Gmail's own `Authentication-Results`, for the sender's domain.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageSender'}
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageSender'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/mail-image:
+    get:
+      tags: [threads]
+      operationId: getMailImage
+      summary: One picture of a shown message.
+      description: |
+        `t` is made only by the server, encrypted and tied to the signed-in person: it names an image part of
+        their own mail, or an address found in it, which the server then fetches (public addresses only,
+        raster images only, no cookies or referrer).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: t, in: query, required: true, schema: {type: string, maxLength: 12000}}
+      responses:
+        '200':
+          description: The picture.
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 
   /api/threads/labels:
     post:
@@ -679,6 +755,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/Label'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '502': {$ref: '#/components/responses/BadGateway'}
     post:
       tags: [labels]
@@ -888,6 +965,11 @@ paths:
         502 `runner_unavailable` when the runner is disabled or the fire request fails.
         Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
         refused here with 422 `action_not_allowed_here`.
+
+        A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer and returns
+        it in `answers` (never stored, never repeated). The whole request has about 50 seconds: if reading the emails
+        leaves too little of it, 502 `gmail_unavailable` and the model is not asked. 429 `rate_limited` when the day's
+        limit is used up, or when two skills are already being answered.
       security: [{sessionCookie: []}]
       parameters:
         - {$ref: '#/components/parameters/ActionId'}
@@ -911,6 +993,61 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/skill-library:
+    get:
+      tags: [skills]
+      operationId: getSkillLibrary
+      summary: Winnowbox's own skills, what each reads and changes, and which are already buttons.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The gallery. `can_run` is false when the person's AI can't be held to a skill's listing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillLibrary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/skill-library/{slug}/example:
+    get:
+      tags: [skills]
+      operationId: getSkillExample
+      summary: A made-up answer about made-up mail. Reads nothing of the person's and calls no model.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The sample emails and the answer.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillTrial'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/skill-library/{slug}/add:
+    post:
+      tags: [skills]
+      operationId: addLibrarySkill
+      summary: Add a library skill as a button. Adding it again gives back the one already there.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: The action.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Action'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
 
   /api/classify-all:
     post:
@@ -1326,6 +1463,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
@@ -1724,7 +1862,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     Conflict:
-      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), or an unfinished Fresh Start run (`run_active`).
+      description: A repeat in flight (`idempotency_in_flight`), a name that exists (`label_exists`), a duplicate send (`duplicate_send`), a run that is not active (`run_not_active`), an unfinished Fresh Start run (`run_active`), or a mailbox the person connected themselves and whose access has ended, so that they have to reconnect it (`gmail_unavailable`).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -2155,6 +2293,28 @@ components:
         text: {type: string, description: 'Plain text with quoted history and signature separated out.'}
         quoted_text: {type: string}
         attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
+        formatted:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/FormattedBody'}]
+          description: 'The HTML made safe to show; null when the message has none.'
+        formatted_skipped: {type: boolean, description: 'The HTML was too large or too deeply nested to format.'}
+    FormattedBody:
+      type: object
+      required: [html, blocked_images, images_shown, sender, sender_allowed, can_allow_sender]
+      properties:
+        html: {type: string, description: 'Sanitized HTML. Every picture address is one of this app''s own, or a data: picture.'}
+        blocked_images: {type: integer, minimum: 0, description: 'Pictures from elsewhere that were left out.'}
+        images_shown: {type: boolean}
+        sender: {type: string, nullable: true, description: 'The From address, when it is clear.'}
+        sender_allowed: {type: boolean, description: 'The person chose to always show this sender''s pictures.'}
+        can_allow_sender: {type: boolean, description: 'This message passed DMARC for the sender''s domain.'}
+    ImageSender:
+      type: object
+      required: [sender, allowed]
+      additionalProperties: false
+      properties:
+        sender: {type: string, minLength: 3, maxLength: 320}
+        allowed: {type: boolean}
     ReplyDefaults:
       type: object
       required: [to, cc, subject]
@@ -2456,6 +2616,8 @@ components:
               description: Set by list-postings results and by needs_input.
             outcome: {allOf: [{$ref: '#/components/schemas/RunOutcome'}], nullable: true}
             error: {allOf: [{$ref: '#/components/schemas/RunError'}], nullable: true}
+            answer: {allOf: [{$ref: '#/components/schemas/SkillAnswer'}], nullable: true, description: A library skill's checked answer.}
+            answer_not_kept: {type: boolean, description: 'A model answered this run. The answer was shown to whoever asked and was not stored.'}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             finished_at: {type: string, format: date-time, nullable: true}
@@ -2481,6 +2643,11 @@ components:
             row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
             and stops on any error or when a request makes no progress. A thread already in an active
             classify run is skipped, so repeating never classifies anything twice.
+        answers:
+          type: object
+          nullable: true
+          description: By run id, what a model answered in this request. Never stored and never repeated.
+          additionalProperties: {$ref: '#/components/schemas/SkillAnswer'}
     SkillSource:
       type: string
       enum: [seed, runner, typed]
@@ -2598,6 +2765,103 @@ components:
       additionalProperties: false
       properties:
         skills: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/SkillsResultItem'}}
+    SkillAnswerResult:
+      type: object
+      description: A library skill's answer. Its fields are checked against the skill's answer type; any other field refuses it.
+      required: [answer]
+      additionalProperties: false
+      properties:
+        answer: {type: object, additionalProperties: true}
+    SkillAnswerType:
+      type: string
+      enum: [text, list, calendar, table, reply_draft]
+    SkillReads:
+      type: string
+      enum: [email, conversation, selected_emails]
+    AnswerItem:
+      type: object
+      required: [thread_id, text]
+      properties:
+        thread_id: {type: string}
+        text: {type: string}
+        due: {type: string, nullable: true}
+        unsure: {type: boolean}
+    AnswerEntry:
+      type: object
+      required: [thread_id, title, date, quote]
+      properties:
+        thread_id: {type: string}
+        title: {type: string}
+        date: {type: string}
+        time: {type: string, nullable: true}
+        location: {type: string, nullable: true}
+        quote: {type: string}
+    AnswerRow:
+      type: object
+      required: [thread_id, cells]
+      properties:
+        thread_id: {type: string}
+        cells: {type: array, items: {type: string}}
+    SkillAnswer:
+      type: object
+      description: A checked answer. Which optional fields are there follows `type`.
+      required: [type, read, flagged_thread_ids]
+      properties:
+        type: {$ref: '#/components/schemas/SkillAnswerType'}
+        read: {type: integer, minimum: 0, description: How many emails were handed over.}
+        flagged_thread_ids: {type: array, items: {type: string}, description: Emails that seem to give orders to an AI.}
+        example: {type: boolean, description: 'A stand-in written in advance: no AI read the emails.'}
+        no_example_thread_ids: {type: array, items: {type: string}, description: Emails the stand-in has nothing for.}
+        unchecked_thread_ids: {type: array, items: {type: string}, description: Emails that could not be checked for instructions.}
+        cut_thread_ids: {type: array, items: {type: string}, description: Emails too long to be handed over whole.}
+        left_out_thread_ids: {type: array, items: {type: string}, description: Emails kept out of the request because one gives orders to an AI.}
+        text: {type: string, nullable: true}
+        items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}
+        entries: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerEntry'}}
+        columns: {type: array, nullable: true, items: {type: string}}
+        rows: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerRow'}}
+        thread_id: {type: string, nullable: true}
+        body: {type: string, nullable: true}
+    LibrarySkill:
+      type: object
+      required: [slug, button, description, instructions, reads, changes, answer, reads_words, changes_words, answer_words, action_id]
+      properties:
+        slug: {type: string}
+        button: {type: string}
+        description: {type: string}
+        instructions: {type: string}
+        reads: {$ref: '#/components/schemas/SkillReads'}
+        changes: {type: array, items: {type: string}}
+        answer: {$ref: '#/components/schemas/SkillAnswerType'}
+        reads_words: {type: string}
+        changes_words: {type: string}
+        answer_words: {type: string}
+        action_id: {type: string, format: uuid, nullable: true}
+    SkillLibrary:
+      type: object
+      required: [skills, can_run, ai_service]
+      properties:
+        skills: {type: array, items: {$ref: '#/components/schemas/LibrarySkill'}}
+        can_run: {type: boolean}
+        ai_service:
+          type: string
+          nullable: true
+          description: >-
+            The service a run sends the emails to, when skills are answered by a real AI model (the page says so
+            before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere.
+    SampleEmail:
+      type: object
+      required: [thread_id, sender, subject]
+      properties:
+        thread_id: {type: string}
+        sender: {type: string}
+        subject: {type: string}
+    SkillTrial:
+      type: object
+      required: [emails, answer]
+      properties:
+        emails: {type: array, items: {$ref: '#/components/schemas/SampleEmail'}}
+        answer: {$ref: '#/components/schemas/SkillAnswer'}
     ProposalResult:
       type: object
       description: Result of `propose_skill_update`, once the session has emailed the proposed skill text.
@@ -2617,13 +2881,14 @@ components:
         status: {$ref: '#/components/schemas/AgentStatus'}
         result:
           nullable: true
-          description: By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`). A `failed` or `skill_not_found` report carries none.
+          description: By run kind. classify (`ClassifyResult`), organize (`OrganizeResult`), list postings (`PostingsResult`), list skills (`SkillsResult`), propose skill update (`ProposalResult`), library skill (`SkillAnswerResult`). A `failed` or `skill_not_found` report carries none.
           oneOf:
             - $ref: '#/components/schemas/ClassifyResult'
             - $ref: '#/components/schemas/OrganizeResult'
             - $ref: '#/components/schemas/PostingsResult'
             - $ref: '#/components/schemas/SkillsResult'
             - $ref: '#/components/schemas/ProposalResult'
+            - $ref: '#/components/schemas/SkillAnswerResult'
         question: {type: string, maxLength: 2000, nullable: true}
         postings: {type: array, maxItems: 200, nullable: true, items: {$ref: '#/components/schemas/AgentPosting'}}
         message: {type: string, maxLength: 500, nullable: true, description: 'A short reason for `failed`. Never email text.'}
@@ -2664,6 +2929,7 @@ components:
         delivery: {$ref: '#/components/schemas/Delivery'}
         callback_url: {type: string}
         limits: {$ref: '#/components/schemas/JobLimits'}
+        skill_text: {type: string, description: 'A library skill''s instructions. Left out for every other job.'}
 
     FreshStartScope:
       type: string
@@ -2885,7 +3151,7 @@ components:
 
     GmailOp:
       type: string
-      enum: [profile, list_labels, create_label, rename_label, delete_label, list_inbox_thread_ids, list_unlabelled_thread_ids, get_thread, get_message, modify_thread, trash_thread, send, history_since]
+      enum: [profile, list_labels, create_label, rename_label, delete_label, list_inbox_thread_ids, list_unlabelled_thread_ids, get_thread, get_message, inline_image, modify_thread, trash_thread, send, history_since]
     GmailFailure:
       type: string
       description: Which Gmail error the fake raises (auth, rate_limited, not_found, unavailable, label_exists, history_expired).

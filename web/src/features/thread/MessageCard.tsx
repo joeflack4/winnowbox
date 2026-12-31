@@ -4,6 +4,7 @@ import type { ThreadMessage } from "@/api/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { FormattedMessage } from "./FormattedMessage";
 import { LinkedText } from "./linkify";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -44,7 +45,9 @@ export interface MessageCardProps {
 export function MessageCard({ message, expanded, onToggle, onForward, forwardDisabled, position }: MessageCardProps) {
   const [showQuoted, setShowQuoted] = useState(false);
   const quotedId = useId();
+  const [asText, setAsText] = useState(false);
   const sender = message.from.trim() || "(unknown sender)";
+  const formatted = asText ? null : message.formatted;
 
   if (!expanded) {
     return (
@@ -95,7 +98,16 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
           </time>
         </header>
         <div className="mt-2.5">
-          {message.text.trim() ? <LinkedText text={message.text} /> : <p className="text-sm text-muted italic">(no text)</p>}
+          {message.formatted_skipped ? (
+            <p className="mb-1.5 text-xs text-muted">This email is too large or complicated to format, so here is its text.</p>
+          ) : null}
+          {formatted ? (
+            <FormattedMessage messageId={message.id} initial={formatted} title={`Formatted message from ${sender}`} />
+          ) : message.text.trim() ? (
+            <LinkedText text={message.text} />
+          ) : (
+            <p className="text-sm text-muted italic">(no text)</p>
+          )}
         </div>
         {message.attachments.length > 0 ? (
           <ul aria-label="Attachments" className="mt-2.5 flex list-none flex-wrap gap-1.5 p-0">
@@ -108,7 +120,7 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
             ))}
           </ul>
         ) : null}
-        {message.quoted_text.trim() ? (
+        {!formatted && message.quoted_text.trim() ? (
           <div className="mt-2">
             <button
               type="button"
@@ -128,6 +140,11 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
           </div>
         ) : null}
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {message.formatted ? (
+            <Button size="sm" variant="ghost" onClick={() => setAsText((value) => !value)}>
+              {asText ? "Show formatted" : "Show plain text"}
+            </Button>
+          ) : null}
           <Button size="sm" variant="ghost" disabled={forwardDisabled} aria-label={`Forward this message from ${sender}`} onClick={() => onForward(message.id)}>
             <Forward aria-hidden className="size-3.5" />
             Forward this message

@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
+import json
+import time
+from functools import partial
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
+from psycopg import AsyncConnection
 
+from app import skill_library
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, IdemKey, LoadedGm, answer, idempotent, release, session_router, stored
+from app.api.common import (
+    Cfg,
+    Conn,
+    Gm,
+    IdemKey,
+    LoadedGm,
+    ShortConnection,
+    answer,
+    dump,
+    idempotent,
+    own_connection,
+    release,
+    require_loaded,
+    session_router,
+    stored,
+)
 from app.api.runflow import classify_all as _classify_all
-from app.api.runflow import run_action
+from app.api.runflow import run_action, run_on_model
+from app.api.skill_runs import model_runner
 from app.api.views import action_view
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -22,6 +45,7 @@ from app.core.stores import (
     update_action,
 )
 from app.domain.actions import validate_action_input
+from app.runner.model import DEADLINE_SECONDS, ModelRunner
 
 router = session_router()
 
@@ -39,6 +63,8 @@ async def list_all(conn: Conn) -> Response:
 @router.post("/actions", operation_id="createAction", tags=["actions"], status_code=201, response_model=s.Action)
 async def create(request: Request, body: s.ActionInput, conn: Conn, key: IdemKey = None) -> Response:
     async def handler() -> StoredResponse:
+        if skill_library.is_library(body.skill):
+            raise ApiError(422, "validation_error", "Add library skills from the skill gallery")
         errors = validate_action_input(body, None)
         if errors:
             raise _invalid(errors)
@@ -63,6 +89,13 @@ async def update(id: UUID, request: Request, body: s.ActionPatch, conn: Conn, ke
             raise ApiError(404, "not_found", "No such action")
         if current.locked:
             raise ApiError(403, "action_locked", "This action is built in and cannot be edited")
+        changed = {
+            n for n in ("skill", "input_mode") if n in body.model_fields_set and getattr(body, n) != getattr(current, n)
+        }
+        mine = skill_library.is_library(current.skill)
+        # No action becomes a library skill or stops being one: a run already waiting would change with it.
+        if (mine and changed) or ("skill" in changed and skill_library.is_library(body.skill)):
+            raise ApiError(403, "action_locked", "What a library skill reads is set by its listing")
         errors = validate_action_input(body, current)
         if errors:
             raise _invalid(errors)
@@ -90,21 +123,63 @@ async def run(
     id: UUID,
     request: Request,
     body: s.RunActionRequest,
-    conn: Conn,
     config: Cfg,
-    gmail: LoadedGm,
+    gmail: Gm,
     key: IdemKey = None,
 ) -> Response:
-    """Start a skill action on threads, after the server re-checks section, action and inbox."""
+    """Start a skill action on threads, after the server re-checks section, action and inbox.
 
-    async def handler() -> StoredResponse:
-        action = await get_action(conn, id)
-        if action is None or action.deleted:
-            raise ApiError(404, "not_found", "No such action")
-        await release(conn)
-        return await run_action(request, conn, config, gmail, action, body)
+    The route opens its own connections: a skill answered by a model must hold none while it waits."""
+    deadline = time.monotonic() + DEADLINE_SECONDS
+    model = None
+    if config.skills_ai:
+        async with own_connection(request) as conn:
+            found = await get_action(conn, id)
+        if found is not None and skill_library.is_library(found.skill):
+            model = model_runner(request, config)
 
-    return await idempotent(request, conn, key, handler)
+    async def answered_now(model: ModelRunner) -> Response:
+        async def handler() -> StoredResponse:
+            async with own_connection(request) as conn:
+                action = await get_action(conn, id)
+            if action is None or action.deleted:
+                raise ApiError(404, "not_found", "No such action")
+            return await run_on_model(request, config, gmail, model, action, body, deadline=deadline)
+
+        short = ShortConnection(partial(own_connection, request), request.state.user.id)
+        try:
+            return await idempotent(request, cast(AsyncConnection[Any], short), key, handler)
+        finally:
+            await short.rollback()
+
+    if model is not None:
+        return _with_answers(request, await answered_now(model))
+
+    async with own_connection(request) as conn:
+        await require_loaded(conn, config, gmail)
+
+        async def handler() -> StoredResponse:
+            action = await get_action(conn, id)
+            if action is None or action.deleted:
+                raise ApiError(404, "not_found", "No such action")
+            await release(conn)
+            return await run_action(request, conn, config, gmail, action, body)
+
+        return await idempotent(request, conn, key, handler)
+
+
+def _with_answers(request: Request, response: Response) -> Response:
+    """Add what a tool-less model just answered (``app/api/skill_runs.py``). It goes to this response only: the
+    stored answer to this Idempotency-Key never had it."""
+    answers = getattr(request.state, "skill_answers", None)
+    if not answers:
+        return response
+    body = json.loads(bytes(response.body))
+    for run in body["runs"]:
+        if run["id"] in answers:
+            run["thread_subjects"] = answers[run["id"]][1]
+    body["answers"] = {run_id: dump(s.SkillAnswer.model_validate(a)) for run_id, (a, _) in answers.items()}
+    return JSONResponse(body, status_code=response.status_code, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

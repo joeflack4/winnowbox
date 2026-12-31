@@ -6,6 +6,7 @@
 # the last gives the project number the service's address contains).
 # Optional: GMAIL_MODE (demo|real, default demo), RUNNER_MODE (demo|disabled|routine|local, default demo),
 # RUNNER_DELIVERY (callback|connector, default callback), SIGNUPS_OPEN (1 lets anyone make an account, default 0),
+# SKILLS_AI (0|1, default 0: the owner's library skills are answered by that model), SKILLS_DAILY_LIMIT,
 # LLM_MODE (off|huggingface, default off: who suggests labels in Fresh Start), LLM_MODEL,
 # GOOGLE_SIGN_IN (1 turns on "Sign in with Google" and needs the secret winnowbox-google, default 0),
 # GMAIL_CONNECT (1 lets people connect their own Gmail and needs the secret winnowbox-gmail-connect; paused keeps the
@@ -34,6 +35,8 @@ TURNSTILE="${TURNSTILE:-0}"
 GMAIL_CONNECT="${GMAIL_CONNECT:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
 HELP_URL="${HELP_URL:-}"
+SKILLS_AI="${SKILLS_AI:-0}"
+SKILLS_DAILY_LIMIT="${SKILLS_DAILY_LIMIT:-}"
 SERVICE="winnowbox"
 
 case "$GMAIL_MODE" in demo | real) ;; *) echo "GMAIL_MODE must be demo or real." >&2; exit 2 ;; esac
@@ -46,6 +49,8 @@ case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;
 case "$GMAIL_CONNECT" in 0 | 1 | paused) ;; *) echo "GMAIL_CONNECT must be 0, 1 or paused." >&2; exit 2 ;; esac
 [[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
 [[ "$HELP_URL" =~ ^(https://[A-Za-z0-9.-]+(:[0-9]+)?/?)?$ ]] || { echo "HELP_URL must be an https address without a path." >&2; exit 2; }
+case "$SKILLS_AI" in 0 | 1) ;; *) echo "SKILLS_AI must be 0 or 1." >&2; exit 2 ;; esac
+[[ "$SKILLS_DAILY_LIMIT" =~ ^([0-9]{1,5})?$ ]] || { echo "SKILLS_DAILY_LIMIT must be a whole number." >&2; exit 2; }
 case "$LLM_MODE" in off | huggingface) ;; *) echo "LLM_MODE must be off or huggingface." >&2; exit 2 ;; esac
 [[ "$LLM_MODEL" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "LLM_MODEL has unexpected characters." >&2; exit 2; }
 if [ "$GMAIL_MODE" = real ] && [ "$RUNNER_MODE" = demo ]; then
@@ -64,6 +69,8 @@ BASE_URL="https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
 SECRETS="WINNOWBOX_CORE=winnowbox-core:latest,WINNOWBOX_GMAIL=winnowbox-gmail:latest,WINNOWBOX_CLAUDE=winnowbox-claude:latest"
 ENV_VARS="GMAIL_MODE=${GMAIL_MODE},RUNNER_MODE=${RUNNER_MODE},RUNNER_DELIVERY=${RUNNER_DELIVERY},PUBLIC_BASE_URL=${BASE_URL},SIGNUPS_OPEN=${SIGNUPS_OPEN},LLM_MODE=${LLM_MODE}"
 [ -n "$LLM_MODEL" ] && ENV_VARS="$ENV_VARS,LLM_MODEL=$LLM_MODEL"
+[ "$SKILLS_AI" = 1 ] && ENV_VARS="$ENV_VARS,SKILLS_AI=1"
+[ -n "$SKILLS_DAILY_LIMIT" ] && ENV_VARS="$ENV_VARS,SKILLS_DAILY_LIMIT=$SKILLS_DAILY_LIMIT"
 [ -n "$SIGNUP_ALERT_PER_HOUR" ] && ENV_VARS="$ENV_VARS,SIGNUP_ALERT_PER_HOUR=$SIGNUP_ALERT_PER_HOUR"
 # Named only when it is used, because a deploy fails when a secret it names doesn't exist.
 [ "$LLM_MODE" = huggingface ] && SECRETS="$SECRETS,WINNOWBOX_HF=winnowbox-hf:latest"

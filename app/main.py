@@ -36,12 +36,14 @@ from app.api import (
     freshstart,
     gmail_connection,
     google,
+    images,
     inbox,
     labels,
     owner,
     runs,
     session,
     settings,
+    skill_library,
     testhooks,
     threads,
 )
@@ -57,11 +59,13 @@ Send = Callable[[Message], Awaitable[None]]
 #: Routers included in this order. ``testhooks`` is added only when ``TEST_HOOKS=1``.
 ROUTERS: tuple[APIRouter, ...] = (
     session.router,
+    skill_library.router,
     account.router,
     google.router,
     gmail_connection.router,
     inbox.router,
     threads.router,
+    images.router,
     labels.router,
     actions.router,
     runs.router,

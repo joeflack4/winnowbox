@@ -124,6 +124,7 @@ GmailOp = Literal[
     "list_unlabelled_thread_ids",
     "get_thread",
     "get_message",
+    "inline_image",
     "modify_thread",
     "trash_thread",
     "send",
@@ -380,6 +381,20 @@ class Attachment(Model):
     size: Annotated[int, Field(ge=0)]
 
 
+class FormattedBody(Model):
+    html: str
+    blocked_images: Annotated[int, Field(ge=0)]
+    images_shown: bool
+    sender: str | None
+    sender_allowed: bool
+    can_allow_sender: bool
+
+
+class ImageSender(StrictModel):
+    sender: Annotated[str, StringConstraints(min_length=3, max_length=320)]
+    allowed: bool
+
+
 class ThreadMessage(Model):
     id: str
     from_: str = Field(alias="from")
@@ -390,6 +405,8 @@ class ThreadMessage(Model):
     text: str
     quoted_text: str
     attachments: list[Attachment]
+    formatted: FormattedBody | None = None
+    formatted_skipped: bool = False
 
 
 class ReplyDefaults(Model):
@@ -566,6 +583,82 @@ class RunOutcome(Model):
     skipped: Annotated[int, Field(ge=0)]
 
 
+SkillAnswerType = Literal["text", "list", "calendar", "table", "reply_draft"]
+SkillReads = Literal["email", "conversation", "selected_emails"]
+
+
+class AnswerItem(Model):
+    thread_id: str
+    text: str
+    due: str | None = None
+    unsure: bool = False
+
+
+class AnswerEntry(Model):
+    thread_id: str
+    title: str
+    date: str
+    time: str | None = None
+    location: str | None = None
+    quote: str
+
+
+class AnswerRow(Model):
+    thread_id: str
+    cells: list[str]
+
+
+class SkillAnswer(Model):
+    """A library skill's checked answer. Which of the optional fields are there follows ``type``."""
+
+    type: SkillAnswerType
+    read: Annotated[int, Field(ge=0)]
+    flagged_thread_ids: list[str]
+    example: bool = False
+    no_example_thread_ids: list[str] = []
+    unchecked_thread_ids: list[str] = []
+    cut_thread_ids: list[str] = []
+    left_out_thread_ids: list[str] = []
+    text: str | None = None
+    items: list[AnswerItem] | None = None
+    entries: list[AnswerEntry] | None = None
+    columns: list[str] | None = None
+    rows: list[AnswerRow] | None = None
+    thread_id: str | None = None
+    body: str | None = None
+
+
+class LibrarySkill(Model):
+    slug: str
+    button: str
+    description: str
+    instructions: str
+    reads: SkillReads
+    changes: list[str]
+    answer: SkillAnswerType
+    reads_words: str
+    changes_words: str
+    answer_words: str
+    action_id: UUID | None
+
+
+class SkillLibrary(Model):
+    skills: list[LibrarySkill]
+    can_run: bool
+    ai_service: str | None
+
+
+class SampleEmail(Model):
+    thread_id: str
+    sender: str
+    subject: str
+
+
+class SkillTrial(Model):
+    emails: list[SampleEmail]
+    answer: SkillAnswer
+
+
 class Run(RunSummary):
     thread_subjects: list[str | None] = []
     skill: str | None
@@ -573,6 +666,8 @@ class Run(RunSummary):
     postings: list[Posting] | None
     outcome: RunOutcome | None
     error: RunError | None
+    answer: SkillAnswer | None = None
+    answer_not_kept: bool = False
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
@@ -583,6 +678,7 @@ class RunsStarted(Model):
     archived: list[ThreadResult]
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
+    answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
 
 
 class SkillInfo(Model):
@@ -687,7 +783,13 @@ class ProposalResult(StrictModel):
     emailed: bool
 
 
-AgentResult = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult
+class SkillAnswerResult(StrictModel):
+    """A library skill's answer. Its fields are checked against the skill's answer type."""
+
+    answer: dict[str, Any]
+
+
+AgentResult = ClassifyResult | OrganizeResult | PostingsResult | SkillsResult | ProposalResult | SkillAnswerResult
 
 
 class AgentResultRequest(StrictModel):
@@ -728,6 +830,7 @@ class JobSpec(Model):
     delivery: Delivery
     callback_url: str
     limits: JobLimits
+    skill_text: str | None = None  # library skills only
 
 
 # ---------------------------------------------------------------- Fresh Start and AI accounts

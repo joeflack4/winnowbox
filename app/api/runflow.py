@@ -7,18 +7,23 @@ each thread is read from Gmail and is really in the inbox.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 from fastapi import Request
 
+from app import skill_library
 from app.api import schemas as s
-from app.api.common import gmail_guard, release, runner_of, stored
+from app.api.common import gmail_guard, own_connection, release, require_loaded, runner_of, stored
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
+from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
-from app.api.views import run_view, thread_text
+from app.api.skill_runs import model_runner, one_of_few, run_now, too_slow
+from app.api.views import run_view
 from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -28,7 +33,7 @@ from app.domain.actions import is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
 from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
-from app.domain.text import last_message_text
+from app.domain.text import last_message_text, thread_text
 from app.gmail.base import (
     INBOX,
     GmailAuthError,
@@ -38,7 +43,9 @@ from app.gmail.base import (
     GmailNotFound,
     GmailThread,
 )
-from app.runner.base import JobThread
+from app.runner.base import JobThread, SkillRunner
+from app.runner.jobspec import library_text, may_run_library
+from app.runner.model import MODEL_MIN_SECONDS, ModelRunner
 from app.runner.service import start_runs
 from app.runner.store import fetch_run
 
@@ -221,14 +228,15 @@ async def _text_inputs(
     headers = {h.id: h for h in view.headers}
     texts: dict[str, str | None] = {}
     if action.input_mode == "full_thread":
-        texts = {t: thread_text(threads[t]) for t in ids if t in threads}
+        texts = await off_loop(lambda: {t: thread_text(threads[t]) for t in ids if t in threads})
     elif action.input_mode == "last_message":
         messages, _ = await read_last_messages(
             request, gmail, headers, ids, deadline=monotonic() + CLASSIFY_BUDGET_SECONDS, cap=LAST_MESSAGE_TEXT_CAP
         )
         for thread_id, message in messages.items():
             if message is not None:
-                texts[thread_id] = last_message_text(GmailThread(thread_id, "", (message,)))
+                one = GmailThread(thread_id, "", (message,))
+                texts[thread_id] = await off_loop(partial(last_message_text, one))
     return [_input(view, t, texts.get(t)) for t in ids]
 
 
@@ -237,21 +245,15 @@ async def run_action(
 ) -> StoredResponse:
     """``POST /actions/{id}/run``."""
     handler = action.handler
-    if action.deleted or action.draft:
-        raise _refuse("That action is not available")
-    if handler in OWN_ROUTE_HANDLERS:
-        raise _refuse("That is a built-in action with its own button")
-    if action.kind != "skill" or not (action.skill or "").strip():
-        raise _refuse("That action has no skill to run")
-    if body.args is not None and handler != "apply_to_jobs":
-        raise ApiError(422, "validation_error", "Only Apply to jobs takes arguments")
-    ids = list(dict.fromkeys(body.thread_ids))
+    ids = _checked_ids(action, body)
     view = await load_view(request, conn, config)
     if view is None:
         raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
     check_section(view, action, body.section_key, ids)
     runner = runner_of(request)
 
+    if skill_library.is_library(action.skill):  # first: its listing decides the data, whatever the action says
+        return await _run_library(request, conn, config, gmail, runner, view, action, ids)
     if handler == "classify":
         return await _classify(request, conn, config, gmail, view, action, ids)
 
@@ -304,6 +306,105 @@ async def run_action(
             gmail=gmail,
         )
     return await _answer(request, conn, config, list({r.id: r for r in runs}.values()))
+
+
+def can_run_library(request: Request, config: Config) -> bool:
+    """Only a runner that hands the model the job and nothing else can be held to a skill's listing."""
+    try:
+        runner = model_runner(request, config) or runner_of(request)
+    except ApiError:
+        return False
+    return any(may_run_library(runner, config, k.action_skill, 1) for k in skill_library.LIBRARY.values())
+
+
+def _library_skill(config: Config, runner: SkillRunner, action: ActionDef, ids: list[str]) -> skill_library.Skill:
+    """The action's library skill, if ``runner`` may run it on this many emails; else the refusal."""
+    skill = skill_library.find(action.skill)
+    if skill is None:
+        raise _refuse("Winnowbox has no such skill")
+    if not may_run_library(runner, config, action.skill, 1):
+        raise _refuse("Library skills can't run with your current AI yet")
+    if len(ids) > skill.max_emails:
+        many = f"at most {skill.max_emails} emails" if skill.max_emails > 1 else "one email"
+        raise _refuse(f"{skill.button} works on {many} at a time")
+    return skill
+
+
+def _checked_ids(action: ActionDef, body: s.RunActionRequest) -> list[str]:
+    """Refuses an action this route can't run, before anything is read. The thread ids, without repeats."""
+    if action.deleted or action.draft:
+        raise _refuse("That action is not available")
+    if action.handler in OWN_ROUTE_HANDLERS:
+        raise _refuse("That is a built-in action with its own button")
+    if action.kind != "skill" or not (action.skill or "").strip():
+        raise _refuse("That action has no skill to run")
+    if body.args is not None and action.handler != "apply_to_jobs":
+        raise ApiError(422, "validation_error", "Only Apply to jobs takes arguments")
+    return list(dict.fromkeys(body.thread_ids))
+
+
+async def run_on_model(
+    request: Request,
+    config: Config,
+    gmail: GmailClient,
+    model: ModelRunner,
+    action: ActionDef,
+    body: s.RunActionRequest,
+    *,
+    deadline: float,
+) -> StoredResponse:
+    """A library skill answered now by a model, and not stored. No database connection is held while Gmail or the
+    model is waited for, and it all ends by ``deadline`` (``time.monotonic``)."""
+    ids = _checked_ids(action, body)
+    async with own_connection(request) as conn:
+        await require_loaded(conn, config, gmail)
+        view = await load_view(request, conn, config)
+    if view is None:
+        raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
+    check_section(view, action, body.section_key, ids)
+    skill = _library_skill(config, model, action, ids)
+    with one_of_few(request):
+        try:
+            async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
+                threads = await read_inbox_threads(request, gmail, ids, strict=True)
+        except TimeoutError:
+            raise too_slow() from None
+        pairs = [(_input(view, t, None), threads[t]) for t in ids]
+        run = await run_now(request, config, model, skill, action, pairs, deadline)
+    async with own_connection(request) as conn:
+        return await _answer(request, conn, config, [run])
+
+
+async def _run_library(
+    request: Request,
+    conn: Any,
+    config: Config,
+    gmail: GmailClient,
+    runner: SkillRunner,
+    view: InboxView,
+    action: ActionDef,
+    ids: list[str],
+) -> StoredResponse:
+    """A library skill. The listing alone says which emails and how much of each are handed over: the action's
+    own settings (input mode) are not looked at."""
+    skill = _library_skill(config, runner, action, ids)
+    await release(conn)
+    threads = await read_inbox_threads(request, gmail, ids, strict=True)
+    inputs = [_input(view, t, library_text(skill, threads[t], len(ids))[0]) for t in ids]
+    runs = await start_runs(
+        conn,
+        runner,
+        kind="skill",
+        action=action,
+        thread_ids=ids,
+        thread_inputs=inputs,
+        args=None,
+        rules=None,
+        config=config,
+        now=clock.now(),
+        gmail=gmail,
+    )
+    return await _answer(request, conn, config, runs)
 
 
 async def classify_all(request: Request, conn: Any, config: Config, gmail: GmailClient) -> StoredResponse:
@@ -380,7 +481,7 @@ async def _classify(
                     id=thread_id,
                     subject=headers[thread_id].subject,
                     last_message_from_owner=thread.last_message.sent_by_owner,
-                    text=last_message_text(thread),
+                    text=await off_loop(partial(last_message_text, thread)),
                 )
             )
     remaining = len(candidates) - attempted
@@ -444,4 +545,4 @@ async def _archive_done(
         await changes.settle(outcome)
 
 
-__all__ = ["classify_all", "run_action"]
+__all__ = ["classify_all", "run_action", "run_on_model"]

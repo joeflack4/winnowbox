@@ -1,8 +1,8 @@
 """Message text: plain part or stripped HTML, quoted history and signatures (guide sections 9.3, 10.3, 11.4).
 
 Pure. The server picks ``text/plain``; HTML-only mail is reduced to text. Hidden elements
-(``display:none``, the ``hidden`` attribute, scripts, styles) are dropped before ``nh3`` removes
-the remaining markup, so invisible text cannot reach a reader or a classifier.
+(``display:none``, the ``hidden`` attribute, scripts, styles) are dropped, as is all markup, so invisible
+text cannot reach a reader or a classifier.
 Splitting never loses text: ``text`` and ``quoted_text`` together hold every line of the body.
 """
 
@@ -55,10 +55,19 @@ _HIDDEN_STYLE = re.compile(
     r"|(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)",
     re.IGNORECASE,
 )
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _WS = re.compile(r"[ \t\r\n\f]+")
 _SPACES = re.compile(r" {2,}")
 _BLANK_CHARS = " \u200c\u200d\u2007\u2008\u2009\u200a\u034f"
+
+
+def _without_comments(style: str) -> str:
+    """CSS comments removed, in one pass: a regular expression takes quadratic time on many unclosed ones."""
+    kept, at = [], 0
+    while (start := style.find("/*", at)) >= 0 and (end := style.find("*/", start + 2)) >= 0:
+        kept.append(style[at:start])
+        at = end + 2
+    kept.append(style[at:])
+    return "".join(kept)
 
 
 def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
@@ -66,7 +75,7 @@ def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
         if name == "hidden":
             return True
         if name == "style" and value:
-            style = _CSS_COMMENT.sub("", value).replace("\\", "")
+            style = _without_comments(value).replace("\\", "")
             if _HIDDEN_STYLE.search(style):
                 return True
     return False
@@ -83,12 +92,13 @@ class _Frame:
 
 
 class _TextBuilder(HTMLParser):
-    """Rebuilds the visible text as HTML-escaped-safe fragments; ``nh3`` then removes anything left."""
+    """Rebuilds the visible text: the data and the character references, none of the tags."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.parts: list[str] = []
         self.stack: list[_Frame] = []
+        self.open: dict[str, int] = {}  # so an end tag that closes nothing costs nothing
         self.hidden = 0
         self.pre = 0
         self.quote = 0
@@ -113,6 +123,7 @@ class _TextBuilder(HTMLParser):
     def _pop(self, index: int) -> None:
         while len(self.stack) > index:
             frame = self.stack.pop()
+            self.open[frame.tag] -= 1
             self.hidden -= frame.hidden
             self.pre -= frame.is_pre
             self.quote -= frame.is_quote
@@ -132,6 +143,7 @@ class _TextBuilder(HTMLParser):
             return
         frame = _Frame(tag, tag in _ALWAYS_DROPPED or _is_hidden(attrs))
         self.stack.append(frame)
+        self.open[tag] = self.open.get(tag, 0) + 1
         self.hidden += frame.hidden
         self.pre += frame.is_pre
         self.quote += frame.is_quote
@@ -152,6 +164,8 @@ class _TextBuilder(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "br":
             self._newline()
+            return
+        if not self.open.get(tag):
             return
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index].tag == tag:
@@ -199,17 +213,24 @@ class _TextBuilder(HTMLParser):
             self._emit(f"&#{name};")
 
 
+#: What is kept of HTML the parser gave up on: ``nh3`` can take quadratic time, so it reads only this much.
+_UNREADABLE_CHARS = 20_000
+
+
 def html_to_text(source: str) -> str:
     """Reduce HTML to readable text: hidden parts and markup removed, entities decoded, line breaks kept."""
     builder = _TextBuilder()
     try:
         builder.feed(source)
         builder.close()
-        prepared = "".join(builder.parts)
+        # What was rebuilt is text and character references only, so it needs decoding and nothing else.
+        # (``nh3`` over it took quadratic time on many ``&``, and read tags spelled around dropped ones.)
+        readable = "".join(builder.parts)
     except Exception:
-        prepared = source
-    stripped = nh3.clean(prepared, tags=set(), attributes={}, clean_content_tags={"script", "style"})
-    text = _clean(html.unescape(stripped)).replace("\xa0", " ")
+        readable = nh3.clean(
+            source[:_UNREADABLE_CHARS], tags=set(), attributes={}, clean_content_tags={"script", "style"}
+        )
+    text = _clean(html.unescape(readable)).replace("\xa0", " ")
     out: list[str] = []
     blank = 0
     for raw in text.split("\n"):
@@ -371,3 +392,13 @@ def last_message_text(thread: GmailThread) -> str:
     if not thread.messages:
         return ""
     return message_text(thread.last_message, strip_signature=True).text.strip()
+
+
+def thread_text(thread: GmailThread) -> str:
+    """The whole thread as plain text for a run (oldest first). Quoted history is left out; it repeats."""
+    parts: list[str] = []
+    for message in thread.messages:
+        body = message_text(message).text.strip()
+        who = "me" if message.sent_by_owner else message.from_
+        parts.append(f"From: {who}\nDate: {message.date.isoformat()}\n\n{body}")
+    return "\n\n---\n\n".join(parts)

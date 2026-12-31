@@ -26,6 +26,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app import skill_library
 from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -37,7 +38,7 @@ from app.core.stores import (
 )
 from app.domain.classify import render_rules_text
 from app.domain.models import ClassificationRules, JobArgs, Run
-from app.gmail.base import GmailClient, GmailError
+from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound
 from app.gmail.headerstore import store_for
 from app.gmail.sync import refresh_threads
 from app.runner.base import (
@@ -49,7 +50,14 @@ from app.runner.base import (
     RunnerTimeout,
     SkillRunner,
 )
-from app.runner.jobspec import build_job_spec, hash_nonce, make_nonce
+from app.runner.jobspec import (
+    build_job_spec,
+    hash_nonce,
+    library_text,
+    make_nonce,
+    may_run_library,
+    skill_text,
+)
 from app.runner.results import expected_result_kind
 from app.runner.store import fetch_run, transition
 
@@ -190,7 +198,8 @@ async def rebuild_spec(conn: AsyncConnection[Any], run: Run, *, nonce: str, conf
         delivery=config.runner_delivery, public_base_url=config.public_base_url,
         on_multiple=_on_multiple(handler, job_args),
     )  # fmt: skip
-    return replace(spec, skill=run.skill, extra_prompt="" if arow is None else arow["extra_prompt"])
+    extra = "" if arow is None else arow["extra_prompt"]
+    return replace(spec, skill=run.skill, extra_prompt=extra, skill_text=skill_text(run.skill))
 
 
 def _on_multiple(handler: str | None, args: JobArgs | None) -> str | None:
@@ -243,8 +252,43 @@ async def drain(
         run_id, nonce = claimed
         spec = await _spec_for(conn, run_id, nonce, context, config)
         await conn.commit()
+        if skill_library.is_library(spec.skill):
+            try:
+                checked = await _library_spec(spec, runner, config, gmail)
+            except GmailError:  # Gmail's trouble, not the email's: back in the queue, a few times
+                await _refused(conn, run_id, now, "mail_not_read")
+                return
+            if isinstance(checked, str):
+                await _fail(conn, run_id, now, checked)
+                if monotonic() >= deadline:
+                    return
+                continue
+            spec = checked
         if not await _fire(conn, runner, spec, context, now) or monotonic() >= deadline:
             return
+
+
+async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmail: GmailClient | None) -> JobSpec | str:
+    """The last look before a library run is sent: the runner and the listing still allow it, and a run that
+    waited (its spec has no text) has its emails read again. A string is the reason it fails for good; another
+    ``GmailError`` is raised, to try again later."""
+    skill = skill_library.find(spec.skill)
+    if skill is None or not may_run_library(runner, config, spec.skill, len(spec.threads)):
+        return "skill_not_allowed"
+    threads: list[JobThread] = []
+    for thread in spec.threads:
+        if thread.text is None:
+            if gmail is None:
+                return "mail_not_read"
+            try:
+                found = await gmail.get_thread(thread.id, full=True)
+            except GmailNotFound:
+                return "mail_not_read"
+            if INBOX not in found.label_ids:
+                return "mail_not_read"
+            thread = replace(thread, text=library_text(skill, found, len(spec.threads))[0])
+        threads.append(thread)
+    return replace(spec, threads=tuple(threads))
 
 
 async def _fire(
@@ -272,12 +316,7 @@ async def _fire(
         if exc.code == "job_too_large":
             await _fail(conn, spec.run_id, now, exc.code)
             return True
-        cur = await conn.execute("select attempts from runs where id = %s", (spec.run_id,))
-        row: Any = await cur.fetchone()
-        if row is not None and row["attempts"] + 1 < MAX_REFUSALS:
-            await _requeue(conn, spec.run_id, now, now + REFUSAL_BACKOFF, refusal=True)
-        else:
-            await _fail(conn, spec.run_id, now, exc.code)
+        await _refused(conn, spec.run_id, now, exc.code)
         return False
     except BaseException:
         # Unexpected: whether a session started is unknown.
@@ -303,6 +342,16 @@ async def _fire(
     return started.status != "queued"  # a runner that leaves jobs queued would be handed the same one again
 
 
+async def _refused(conn: AsyncConnection[Any], run_id: str, now: datetime, code: str) -> None:
+    """A firing run that couldn't be sent this time: tried again later, up to ``MAX_REFUSALS``."""
+    cur = await conn.execute("select attempts from runs where id = %s", (run_id,))
+    row: Any = await cur.fetchone()
+    if row is not None and row["attempts"] + 1 < MAX_REFUSALS:
+        await _requeue(conn, run_id, now, now + REFUSAL_BACKOFF, refusal=True)
+    else:
+        await _fail(conn, run_id, now, code)
+
+
 async def _fail(
     conn: AsyncConnection[Any], run_id: str, now: datetime, code: str, *, from_statuses: tuple[str, ...] = ("firing",)
 ) -> None:
@@ -324,4 +373,4 @@ async def _requeue(
         (not_before, int(refusal), now, run_id),
     )
     await conn.commit()
-    logger.warning("run put back in the queue: the runner refused it for now")
+    logger.warning("run put back in the queue: it could not be sent for now")

@@ -28,8 +28,9 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | What | How long |
 | --- | --- |
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
+| The addresses of senders whose pictures you chose to always show | Until you take one back or delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
-| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them) | 90 days after a run finishes |
+| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
@@ -49,7 +50,7 @@ What the next paragraphs say about the owner's Gmail then goes for yours as well
 
 In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
 
-Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
+Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored. A skill from the skill gallery can quote your email in its answer. When an AI wrote it, the answer is shown to you and not saved anywhere on the server, in the run history, the export or the logs. Only the made-up example answers about made-up sample mail are kept.
 
 **To stop abuse**
 
@@ -66,13 +67,15 @@ Old records are cleared when the app starts, or when the same kind of thing next
 
 Accounts that are never used are not removed today. [Whether to remove them, and after how long.]
 
+**Pictures in emails.** Pictures that come inside an email are shown with it. Pictures that are elsewhere on the internet, which often tell the sender that you opened the email, are not loaded until you choose "Show images", or "Always show" for that sender (which also needs Gmail's check that the email really is from their domain). The server then fetches them for you, so the sender's side sees the server, not your address or browser, and it sends them no cookies. They can still tell that the email was opened, and when. Winnowbox doesn't keep the pictures or log their addresses.
+
 **Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days. When you come back from Google's page, that address contains Google's one-time code. It is used up at once, and is worth nothing without a secret that only the server has.
 
 **Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
 
 **In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away.
 
-So that it opens quickly, it also saves mail in your browser, on your device. By default that is what the inbox shows: subjects, senders, dates and labels, with your label, action and settings lists and your account's email address. If you choose so in Settings, it also saves the text of emails and the names of attachments (not the files), up to the size you set. These copies are not sent anywhere, except the signed copy of the inbox list described above, which goes back to the server when it has started again. They are not encrypted by Winnowbox, so somebody who can use your browser profile could read them. They are erased when you sign out (in any tab), when your session has ended and you open the app again, when somebody else signs in, with "Erase saved mail", or when you choose to save nothing. In Settings you also choose when the app syncs with Gmail; those choices stay in your browser too.
+So that it opens quickly, it also saves mail in your browser, on your device. By default that is what the inbox shows: subjects, senders, dates and labels, with your label, action and settings lists and your account's email address. If you choose so in Settings, it also saves the text and formatting of emails and the names of attachments (not the files or pictures), up to the size you set. These copies are not sent anywhere, except the signed copy of the inbox list described above, which goes back to the server when it has started again. They are not encrypted by Winnowbox, so somebody who can use your browser profile could read them. They are erased when you sign out (in any tab), when your session has ended and you open the app again, when somebody else signs in, with "Erase saved mail", or when you choose to save nothing. In Settings you also choose when the app syncs with Gmail; those choices stay in your browser too.
 There are no advertising or tracking cookies and no analytics.
 
 ## Who receives what
@@ -86,7 +89,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes you make to your own mailbox | Only for a connected Gmail |
-| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |
+| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, or when the owner runs a gallery skill, when AI is switched on |
 | The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
 | Stripe (payments) | Your email address and an account number of ours. You type card details on Stripe's own page | Only if paid plans are on and you choose one |
@@ -106,6 +109,25 @@ Not sent: your name, address or account, or anything that links the emails to yo
 When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
 
 Winnowbox also marks an email that seems to give the sorting model orders, to warn you. When you ask to see what was read, it is read from the mailbox again: the text is not kept.
+
+### Gallery skills: what goes to an AI model
+
+Off unless the owner switches it on, and then **for the owner's mailbox only**. When the owner runs a skill from the gallery on some emails, Winnowbox sends the same AI service as above:
+
+- the skill's instructions, and any extra text the owner gave that button;
+- the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). Never attachments;
+- with the text, only what that skill's page lists:
+
+| Skill | Who sent each message (name and address; "me" for your own) | When each message was sent |
+| --- | --- | --- |
+| What needs me | no | yes |
+| Find dates | no | yes |
+| Job tracker | yes | no |
+| Draft a reply | yes | no |
+
+A name, address or date written inside an email's own text or subject goes with it. An email that seems to give orders to an AI is left out when others are sent with it. Before the first run, the app says that the emails go to Hugging Face and the company running the model.
+
+The model has no tools: it can't open, change or send anything. Its answer is shown on the page and is not saved. Reload or sign out and it is gone; run the skill again to get one.
 
 ### The help assistant
 
@@ -131,7 +153,7 @@ In your browser, the robot keeps your conversation until you close the tab or si
 
 ## Your choices
 
-**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored). For the owner it doesn't read anything from Gmail.
+**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored, and nor is anything an AI wrote about it; the made-up example answers about sample mail are included). For the owner it doesn't read anything from Gmail.
 
 **Delete your account.** Settings, "Delete my account". This removes the account and its data from the database at once and signs you out. It can't be undone. It does not remove:
 

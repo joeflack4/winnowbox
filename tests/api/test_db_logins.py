@@ -63,6 +63,8 @@ async def test_the_request_login_cannot_get_past_row_level_security(make_wb: WbF
         assert await count(person, "select count(*) as n from settings where user_id = %s", (OWNER_ID,)) == 0
         assert await count(person, "select count(*) as n from settings where user_id = %s", (bea_id,)) > 0
         await person.commit()
+        assert await count(person, "select skill_take_run(current_date, 1)::int as n") == 1
+        await person.commit()
         for statement in (
             "reset role; select * from settings",
             "reset role; select * from users",
@@ -73,6 +75,7 @@ async def test_the_request_login_cannot_get_past_row_level_security(make_wb: WbF
             "truncate settings",
             "create table mine (x int)",
             "create policy all_rows on settings using (true)",
+            "select * from skill_daily",  # only through its two functions
             "select * from account_switches",
             "select protect_user_table('settings')",
         ):

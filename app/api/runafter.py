@@ -49,6 +49,8 @@ def to_payload(
         body = rb.PostingsResult(tuple(_posting(p) for p in result.postings))
     elif isinstance(result, s.SkillsResult):
         body = rb.SkillsResult(tuple(rb.SkillsResultItem(i.name, i.description) for i in result.skills))
+    elif isinstance(result, s.SkillAnswerResult):
+        body = rb.SkillAnswerResult(result.answer)
     elif isinstance(result, s.ProposalResult):
         body = rb.ProposalResult(result.emailed)
     return rb.RunResultPayload(

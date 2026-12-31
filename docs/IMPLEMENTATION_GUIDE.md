@@ -178,7 +178,7 @@ Every requirement from the owner's spec and follow-up messages. "Where" points t
 ### Lead's amendments (these win over the text below)
 
 - **No background work.** Cloud Run gives the container CPU only while it answers a request. Nothing may depend on a background task, timer or thread. A full sync runs in bounded chunks, at most about 20 seconds of work per request, with its progress saved in the database; the client repeats the request until it is complete. Run time-outs and demo-runner delays are worked out from timestamps when runs are read.
-- **No bodies in the database, with no exceptions.** Stored idempotency answers, run results and run arguments never contain message text. A repeat of a send or thread request returns IDs and status, and the client reloads the thread. `output_text` from a run is used and dropped.
+- **No bodies in the database, with no exceptions.** Stored idempotency answers, run results and run arguments never contain message text. A repeat of a send or thread request returns IDs and status, and the client reloads the thread. `output_text` from a run is used and dropped. A library skill's answer can quote an email. What a model answers is never stored (the owner's decision, #202): it goes back in the response to the click and the run keeps counts and IDs. Only the stand-in's answers about made-up mail are stored.
 - **Agent results in flight.** Setting a run to `applying` is an atomic claim, so two posts of the same result cannot both change Gmail. A claim left behind by a crash becomes `unknown`, never retried for anything that sends mail.
 - **Sign-in throttling** must survive a restart, so its counters live in the database.
 - **Commits.** Coders do not commit, push or create cloud resources. The lead does.
@@ -928,7 +928,7 @@ Conventions:
 - JSON in and out. Times are ISO 8601 in UTC.
 - Errors: `{"error": {"code": "snake_case", "message": "short text"}}` with a matching HTTP status.
 - Session routes need the cookie. State-changing ones also need `X-CSRF-Token` and `Idempotency-Key`.
-- 401 without a session, 403 for a failed CSRF or Origin check, 409 for a repeat in flight, 422 for invalid input, 429 with `Retry-After` for limits, 502 with `gmail_unavailable` or `runner_unavailable`.
+- 401 without a session, 403 for a failed CSRF or Origin check, 409 for a repeat in flight, 422 for invalid input, 429 with `Retry-After` for limits, 502 with `gmail_unavailable` or `runner_unavailable`. A mailbox somebody connected themselves and whose access has ended is 409 `gmail_unavailable`: only they can fix it, and a 5xx sets off the error alert.
 
 ### 13.1 Session
 

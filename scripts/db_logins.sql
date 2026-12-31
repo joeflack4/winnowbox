@@ -63,12 +63,16 @@ revoke all on function winnowbox_purge() from public;
 grant execute on function winnowbox_purge() to winnowbox_request;
 
 -- The other SECURITY DEFINER functions stay as their migrations left them; said again so that this file is the
--- whole list. The app's role may call the two counters (0007); nobody but the owner may call the policy maker (0006).
+-- whole list. The app's role may call the counters (0007, 0020); nobody but the owner may call the policy maker (0006).
 revoke all on function fresh_start_take_units(date, integer, integer) from public;
 revoke all on function fresh_start_return_units(date, integer) from public;
 revoke all on function protect_user_table(regclass) from public;
+revoke all on function skill_take_run(date, integer) from public;
+revoke all on function skill_return_run(date) from public;
 grant execute on function fresh_start_take_units(date, integer, integer) to winnowbox_app;
 grant execute on function fresh_start_return_units(date, integer) to winnowbox_app;
+grant execute on function skill_take_run(date, integer) to winnowbox_app;
+grant execute on function skill_return_run(date) to winnowbox_app;
 
 -- ---------------------------------------------------------------- the auth login
 

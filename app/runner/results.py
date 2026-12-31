@@ -18,7 +18,9 @@ The claim is atomic: the first call moves the run from ``firing``/``running`` to
 result change Gmail once. A crash after the claim leaves ``applying``, which becomes ``unknown`` when
 read later (``service.get_run``); a send is never repeated automatically.
 
-Stored results hold counts and codes only, never message text.
+Stored results hold counts and codes only, never message text. The one exception is a library skill's answer
+from the stand-in about made-up mail; anything else is refused here, and a model's answer never comes this way
+(``app/api/skill_runs.py``).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from urllib.parse import urlsplit
 
 from psycopg import AsyncConnection
 
+from app import skill_library
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.core.stores import get_classification_rules, get_grouping_settings, upsert_skills
@@ -39,6 +42,8 @@ from app.domain.classify import validate_classify_result
 from app.domain.mime import build_reply
 from app.domain.models import Run, RunOutcome, RunStatus
 from app.domain.organize import build_organize_body, self_reply_recipients
+from app.domain.text import message_text
+from app.fresh_start.detect import gives_instructions
 from app.gmail.base import (
     GmailAuthError,
     GmailClient,
@@ -60,10 +65,13 @@ from app.runner.base import (
     PostingsResult,
     ProposalResult,
     RunResultPayload,
+    SkillAnswerResult,
     SkillsResult,
 )
-from app.runner.jobspec import hash_nonce
+from app.runner.jobspec import hash_nonce, library_text, may_run_library
 from app.runner.store import action_handler, build_result_json, fetch_run, transition
+from app.skill_library.answers import AnswerInvalid, check_answer
+from app.skill_library.demo import has_example
 
 #: Statuses a result may arrive in. ``queued`` is not one: the local runner marks a job ``running`` when it hands it out.
 CLAIMABLE: tuple[str, ...] = ("firing", "running")
@@ -80,7 +88,7 @@ NO_LINK = "link in email"  # the skill writes this for a posting with no clean l
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_./\-]{0,99}$")
 
-ResultKind = str  # "classify" | "organize" | "postings" | "skills" | "proposal" | "none"
+ResultKind = str  # "classify" | "organize" | "postings" | "skills" | "proposal" | "library" | "none"
 
 
 # ---------------------------------------------------------------- small pure helpers
@@ -143,6 +151,8 @@ def expected_result_kind(kind: str, handler: str | None, skill: str | None) -> R
         return "skills"
     if kind == "propose_skill_update":
         return "proposal"
+    if skill_library.is_library(skill):  # before the handler: a listing never widens what comes back
+        return "library"
     if handler in ("classify", "classify_all") or skill in ("classify-emails", "classify-all-emails"):
         return "classify"
     if handler == "organize_hierarchy" or (skill or "").endswith("organize-hierarchy"):
@@ -185,6 +195,7 @@ class _Done:
     error_message: str | None = None
     question: str | None = None
     postings: tuple[Posting, ...] | None = None
+    answer: dict[str, Any] | None = None
 
 
 class _Invalid(Exception):
@@ -213,6 +224,7 @@ async def apply_run_result(
     gmail: GmailClient | None,
     config: Config,
     now: datetime,
+    runner: object | None = None,
 ) -> Run:
     """Validate ``payload`` against ``run``, claim the run atomically, make the Gmail change, store counts.
 
@@ -226,9 +238,11 @@ async def apply_run_result(
     await conn.commit()
     try:
         handler, skill = await action_handler(conn, claimed.action_id)
-        done = await _finish(
-            conn, claimed, payload, expected_result_kind(claimed.kind, handler, skill), gmail, config, now
-        )
+        expected = expected_result_kind(claimed.kind, handler, skill)
+        if expected == "library":
+            done = await _finish_library(claimed, payload, skill, gmail, config, runner)
+        else:
+            done = await _finish(conn, claimed, payload, expected, gmail, config, now)
     except _Invalid:
         await _store(
             conn,
@@ -253,7 +267,11 @@ async def apply_run_result(
 
 async def _store(conn: AsyncConnection[Any], run: Run, done: _Done, now: datetime) -> Run:
     result = build_result_json(
-        question=done.question, postings=done.postings, outcome=done.outcome, error_message=done.error_message
+        question=done.question,
+        postings=done.postings,
+        outcome=done.outcome,
+        error_message=done.error_message,
+        answer=done.answer,
     )
     stored = await transition(
         conn,
@@ -267,6 +285,55 @@ async def _store(conn: AsyncConnection[Any], run: Run, done: _Done, now: datetim
     )
     await conn.commit()
     return stored if stored is not None else run
+
+
+async def _finish_library(
+    run: Run, payload: RunResultPayload, name: str | None, gmail: GmailClient | None, config: Config, runner: object
+) -> _Done:
+    """A library skill changes nothing: the only thing accepted back is an answer of the listing's type, about the
+    run's own emails, from a runner that was handed only those. No question, no postings, no Gmail write."""
+    skill = skill_library.find(name)
+    if skill is None or not may_run_library(runner, config, name, len(run.thread_ids)):
+        raise _Invalid
+    if payload.postings is not None or payload.question is not None:
+        raise _Invalid
+    if payload.status == "failed":
+        # The session's own words are not kept: they could repeat what an email told it to say.
+        return _Done("failed", error_code="agent_failed", error_message="The skill could not finish")
+    if payload.status != "completed" or not isinstance(payload.result, SkillAnswerResult):
+        raise _Invalid
+    try:
+        answer = check_answer(skill.answer, payload.result.answer, run.thread_ids)
+    except AnswerInvalid:
+        raise _Invalid from None
+    # An answer is stored from here, and it can quote the email: only the stand-in's, about made-up mail.
+    if getattr(runner, "name", None) != "fake" or config.gmail_mode != "demo":
+        raise _Invalid
+    answer |= {"type": skill.answer, "read": len(run.thread_ids), "example": True}
+    answer["no_example_thread_ids"] = [t for t in run.thread_ids if not has_example(skill.slug, t)]
+    answer |= await _check_mail(run, skill, gmail)
+    return _Done("completed", outcome=RunOutcome(), answer=answer)
+
+
+async def _check_mail(run: Run, skill: skill_library.Skill, gmail: GmailClient | None) -> dict[str, list[str]]:
+    """What to tell the person about the run's emails: which seem to give orders to an AI (sender, subject or
+    text), which could not be checked, and which were too long to be handed over whole."""
+    flagged: list[str] = []
+    unchecked: list[str] = []
+    cut: list[str] = []
+    for thread_id in run.thread_ids:
+        try:
+            if gmail is None:
+                raise GmailError("no mailbox")
+            thread = await gmail.get_thread(thread_id, full=True)
+        except GmailError:
+            unchecked.append(thread_id)
+            continue
+        if gives_instructions(*(x for m in thread.messages for x in (m.from_, m.subject, message_text(m).text))):
+            flagged.append(thread_id)
+        if library_text(skill, thread, len(run.thread_ids))[1]:
+            cut.append(thread_id)
+    return {"flagged_thread_ids": flagged, "unchecked_thread_ids": unchecked, "cut_thread_ids": cut}
 
 
 async def _finish(

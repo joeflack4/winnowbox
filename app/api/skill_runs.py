@@ -1,0 +1,317 @@
+"""A library skill run on a model that has no tools (``app.runner.model``), while the person waits.
+
+Nothing the answer says is stored. The run keeps its status, counts and email ids; not even subjects. The answer
+goes back in the response to the click that asked for it (``app/api/actions.py`` adds it after the idempotency layer
+has stored the rest), so a repeat of the request, or a page that was closed, gets the run without it.
+
+No database connection is held while Gmail or the model is waited for: each step opens a short one of the person's
+own. The request has one deadline, and only ``MAX_AT_ONCE`` of them are answered at a time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import date
+from functools import partial
+from typing import Any
+
+from fastapi import Request
+from psycopg.errors import UniqueViolation
+
+from app import skill_library
+from app.api.common import own_connection
+from app.api.images import off_loop
+from app.core import alerts, clock
+from app.core.config import Config
+from app.core.errors import ApiError
+from app.domain.models import ActionDef, Run, RunOutcome
+from app.domain.text import message_text
+from app.fresh_start.detect import gives_instructions
+from app.fresh_start.llm import (
+    FakeProvider,
+    LlmBusy,
+    LlmDown,
+    LlmError,
+    LlmNotConfigured,
+    LlmOutOfCredit,
+    LlmProvider,
+    make_provider,
+)
+from app.gmail.base import GmailMessage, GmailThread
+from app.runner.base import JobSpec, JobThread
+from app.runner.jobspec import build_job_spec, hash_nonce, library_text, make_nonce, new_run_id
+from app.runner.model import MODEL_MIN_SECONDS, ModelRunner, SkillStandIn
+from app.runner.store import build_result_json, fetch_run, transition
+from app.skill_library.answers import AnswerInvalid
+
+__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "run_now", "too_slow"]
+
+logger = logging.getLogger("winnowbox.skills")
+
+#: Skills being answered at once in the whole app.
+MAX_AT_ONCE = 2
+#: How much of one message's source (plain or HTML) is read, and of all the messages of one run together.
+MAX_SOURCE_CHARS = 200_000
+MAX_RUN_SOURCE_CHARS = 2_000_000
+
+_FAILURES: tuple[tuple[type[LlmError], str], ...] = (
+    (LlmNotConfigured, "ai_not_configured"),
+    (LlmOutOfCredit, "ai_out_of_credit"),
+    (LlmBusy, "ai_busy"),
+    (LlmDown, "ai_down"),
+)
+
+
+def model_runner(request: Request, config: Config) -> ModelRunner | None:
+    """The tool-less model, when ``SKILLS_AI`` is on and this is the owner (``config_for`` turns it off for
+    everyone else) and there is a model to ask. ``None``: library skills go as they did before."""
+    if not config.skills_ai or getattr(request.state, "mailbox", None) is not None:
+        return None
+    state = request.app.state
+    provider: LlmProvider | None = getattr(state, "llm", None)
+    if provider is None:  # the same one Fresh Start uses
+        provider = state.llm = make_provider(state.config)
+    if isinstance(provider, FakeProvider):  # the keyword sorter only sorts
+        provider = SkillStandIn()
+    return ModelRunner(provider) if provider.available else None
+
+
+@contextmanager
+def one_of_few(request: Request) -> Iterator[None]:
+    """Holds one of the ``MAX_AT_ONCE`` places for as long as a skill is being answered, or refuses."""
+    state = request.app.state
+    busy = getattr(state, "skills_being_answered", 0)
+    if busy >= MAX_AT_ONCE:
+        message = f"{MAX_AT_ONCE} skills are already running. Try again when one has finished."
+        raise ApiError(429, "rate_limited", message)
+    state.skills_being_answered = busy + 1
+    try:
+        yield
+    finally:
+        state.skills_being_answered -= 1
+
+
+def too_slow() -> ApiError:
+    """Said before the model is asked, so nothing was sent and nothing was taken."""
+    message = "Reading the emails took too long to still ask the AI. Try again, with fewer emails."
+    return ApiError(502, "gmail_unavailable", message)
+
+
+def _units(inputs: list[JobThread]) -> int:
+    """What the run takes of everyone's daily AI limit, shared with Fresh Start: its pass 2 reads about 2,000
+    characters of an email and counts it as 4."""
+    return max(4, sum(len(t.text or "") for t in inputs) // 500)
+
+
+def _capped(message: GmailMessage, limit: int) -> tuple[GmailMessage, bool]:
+    """``message`` with no more than ``limit`` characters of source, and whether that left any out."""
+    plain, html = message.plain, message.html
+    read = plain if plain is not None and plain.strip() else html
+    if read is None or len(read) <= limit:
+        return message, False
+    return replace(message, plain=None if plain is None else plain[:limit], html=html and html[:limit]), True
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    inputs: list[JobThread]
+    flagged: list[str]
+    cut: list[str]
+
+
+def _prepare(skill: skill_library.Skill, threads: list[tuple[JobThread, GmailThread]]) -> _Prepared:
+    """Everything that reads the mail, each message once. Slow on big emails: for the parsing threads."""
+    count = sum(len(thread.messages) for _, thread in threads)
+    limit = min(MAX_SOURCE_CHARS, MAX_RUN_SOURCE_CHARS // max(count, 1))
+    read = []
+    flagged, shortened = [], []
+    for job, thread in threads:
+        capped = [_capped(m, limit) for m in thread.messages]
+        messages = tuple(m for m, _ in capped)
+        parsed = [message_text(m) for m in messages]
+        sent = capped if skill.whole_conversation else capped[-1:]
+        if any(was_cut for _, was_cut in sent):
+            shortened.append(job.id)
+        if gives_instructions(
+            *(x for m, p in zip(messages, parsed, strict=True) for x in (m.from_, m.subject, p.text))
+        ):
+            flagged.append(job.id)
+        read.append((job, replace(thread, messages=messages), parsed))
+    # One request. A thread that gives orders is never in it with any other: the unflagged ones go, or else the first
+    # flagged one by itself. (Who wrote its newest message says nothing about who gave the orders.) The rest are named
+    # to the person, to run on their own.
+    group = [r for r in read if r[0].id not in flagged] or read[:1]
+    inputs, cut = [], []
+    for job, thread, parsed in group:
+        text, too_long = library_text(skill, thread, len(group), parsed)
+        inputs.append(
+            JobThread(id=job.id, subject=job.subject, last_message_from_owner=job.last_message_from_owner, text=text)
+        )
+        if too_long or job.id in shortened:
+            cut.append(job.id)
+    return _Prepared(inputs, flagged, cut)
+
+
+@dataclass(frozen=True)
+class _Taken:
+    day: date
+    units: int
+
+
+async def _start(
+    request: Request, config: Config, action: ActionDef, ids: list[str], units: int
+) -> tuple[Run | None, _Taken | None, str]:
+    """The run, and what it takes of the day's limits, together: a refused or repeated run takes nothing.
+
+    ``(None, taken, run_id)``: go on and ask. ``(run, None, _)``: this is already being answered."""
+    run_id, now = new_run_id(), clock.now()
+    day = now.date()
+    refused: str | None = None
+    async with own_connection(request) as conn:
+        try:
+            # "applying": held by this request. No queue fires it and no callback can report on it, and if this
+            # instance dies it becomes "unknown". No subjects are stored.
+            await conn.execute(
+                "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
+                " created_at, started_at, updated_at)"
+                " values (%s, %s, 'skill', 'applying', %s, '{}', '{}', %s, %s, %s, %s)",
+                (run_id, action.id, ids, hash_nonce(make_nonce()), now, now, now),
+            )
+            for thread_id in sorted(ids):
+                await conn.execute(
+                    "insert into run_threads (run_id, thread_id, action_id) values (%s, %s, %s)",
+                    (run_id, thread_id, action.id),
+                )
+            cur = await conn.execute("select skill_take_run(%s, %s) as ok", (day, config.skills_daily_limit))
+            row = await cur.fetchone()
+            if row is None or not row["ok"]:
+                refused = "skills"
+            else:
+                cur = await conn.execute(
+                    "select fresh_start_take_units(%s, %s, %s) as taken",
+                    (day, units, config.fresh_start_daily_limit),
+                )
+                row = await cur.fetchone()
+                if row is None or row["taken"] != units:
+                    refused = "everyone"
+            if refused:
+                await conn.rollback()
+            else:
+                await conn.commit()
+        except UniqueViolation:  # already being answered: that run, without a second request to the model
+            await conn.rollback()
+            cur = await conn.execute(
+                "select run_id from run_threads where active and action_id = %s and thread_id = any(%s) limit 1",
+                (action.id, ids),
+            )
+            row = await cur.fetchone()
+            found = None if row is None else await fetch_run(conn, row["run_id"])
+            if found is None:
+                raise ApiError(409, "run_active", "That skill is already running on this email") from None
+            return found, None, found.id
+    if refused == "skills":  # their own limit: the owner's alert is for the units everyone shares
+        raise ApiError(429, "rate_limited", "Today's limit for skill runs is used up. Try again tomorrow.")
+    if refused:
+        await alerts.daily_limit(request.app.state.pool, cap=config.fresh_start_daily_limit, now=now, refused=True)
+        raise ApiError(429, "rate_limited", "Today's AI limit is used up. Try again tomorrow.")
+    return None, _Taken(day, units), run_id
+
+
+async def _finish(
+    request: Request, run_id: str, *, outcome: RunOutcome | None, error: str | None, back: _Taken | None
+) -> Run:
+    """End the run. ``back``: what the day gets back, when nothing was spent."""
+    async with own_connection(request) as conn:
+        if back is not None:
+            await conn.execute("select skill_return_run(%s)", (back.day,))
+            await conn.execute("select fresh_start_return_units(%s, %s)", (back.day, back.units))
+        stored = await transition(
+            conn,
+            run_id,
+            from_statuses=("applying",),
+            to_status="completed" if outcome is not None else "failed",
+            now=clock.now(),
+            result=build_result_json(outcome=outcome, not_kept=outcome is not None),
+            error_code=error,
+            finish=True,
+        )
+        run = stored or await fetch_run(conn, run_id)
+    assert run is not None
+    return run
+
+
+async def run_now(
+    request: Request,
+    config: Config,
+    runner: ModelRunner,
+    skill: skill_library.Skill,
+    action: ActionDef,
+    threads: list[tuple[JobThread, GmailThread]],
+    deadline: float,
+) -> Run:
+    """Ask the model about ``threads`` and finish the run, by ``deadline`` (``time.monotonic``). The answer is left
+    in ``request.state.skill_answers``."""
+    try:
+        async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
+            prepared = await off_loop(partial(_prepare, skill, threads))
+    except TimeoutError:
+        raise too_slow() from None
+    if deadline - time.monotonic() < MODEL_MIN_SECONDS:
+        raise too_slow()
+    inputs = prepared.inputs
+    sent = [t.id for t in inputs]
+    ids = [job.id for job, _ in threads]
+    left_out = [t for t in ids if t not in sent]
+
+    found, taken, run_id = await _start(request, config, action, ids, _units(inputs))
+    if found is not None:
+        return found
+    assert taken is not None
+
+    answer: dict[str, Any] | None = None
+    error: str | None = None
+    back: _Taken | None = None
+    try:
+        job: JobSpec = build_job_spec(
+            run_id=run_id,
+            nonce="",
+            kind="skill",
+            action=action,
+            args=None,
+            threads=inputs,
+            rules=None,
+            delivery="callback",
+            public_base_url=config.public_base_url,
+        )
+        answer = await runner.answer(job, seconds=deadline - time.monotonic())
+    except LlmError as exc:
+        error = next(code for kind, code in _FAILURES if isinstance(exc, kind))
+        back = None if exc.maybe_spent else taken
+    except AnswerInvalid:
+        error = "result_invalid"
+    except Exception as exc:
+        logger.error("skill run failed: %s", type(exc).__name__)  # never its words: they could quote mail
+        error = "unexpected"
+    except BaseException:  # the request is being cancelled: still don't leave the run in progress
+        await asyncio.shield(_finish(request, run_id, outcome=None, error="unexpected", back=None))
+        raise
+
+    outcome = RunOutcome(applied=len(sent), skipped=len(left_out), failed=0) if answer is not None else None
+    run = await _finish(request, run_id, outcome=outcome, error=error, back=back)
+    if answer is not None:
+        answer |= {
+            "type": skill.answer,
+            "read": len(sent),
+            "example": runner.stand_in,
+            "flagged_thread_ids": prepared.flagged,
+            "cut_thread_ids": prepared.cut,
+            "left_out_thread_ids": left_out,
+        }
+        subjects = {job.id: job.subject for job, _ in threads}
+        request.state.skill_answers = {run.id: (answer, [subjects[t] for t in run.thread_ids])}
+    return run

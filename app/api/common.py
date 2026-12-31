@@ -1,7 +1,7 @@
 """Helpers every route module shares: the router class, dependencies, JSON answers and Gmail error mapping.
 
 ``WbRoute`` is the safety net: a Gmail error nobody handled becomes 502 ``gmail_unavailable`` (or
-429, 404) and any other unexpected exception becomes 500 ``internal_error``. Only the exception's
+409, 429, 404) and any other unexpected exception becomes 500 ``internal_error``. Only the exception's
 type is logged, because messages can hold mail content.
 """
 
@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Annotated, Any, cast
 from uuid import UUID
 
@@ -26,7 +26,7 @@ from app.core import clock
 from app.core.auth import User, require_agent, require_session, signed_message
 from app.core.config import Config, get_config
 from app.core.csrf import require_csrf, require_origin
-from app.core.db import get_conn
+from app.core.db import Database, get_conn
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse, run_idempotent
 from app.gmail.base import (
@@ -127,13 +127,21 @@ def gmail_state(request: Request, config: Config) -> GmailState:
     return "disconnected" if getattr(request.app.state, "gmail_disconnected", False) else "connected"
 
 
+def _disconnected(request: Request) -> ApiError:
+    """Google refused our token. Somebody who connected their own mailbox only has to reconnect it, so that is a 409:
+    they can end the access at any time, and a 5xx would set off the error alert. For the deployed (owner's) mailbox
+    it stays a 502, because only the person running the app can fix that."""
+    own = not _user_of(request).is_owner and mailbox_of(request) is not None
+    return ApiError(409 if own else 502, "gmail_unavailable", "Gmail is disconnected")
+
+
 def require_gmail(request: Request, config: Cfg) -> GmailClient:
-    """Dependency: the Gmail client, or 502 ``gmail_unavailable`` when it is missing or disconnected."""
+    """Dependency: the Gmail client, or ``gmail_unavailable`` when it is missing (502) or disconnected."""
     client = gmail_of(request)
     if client is None:
         raise ApiError(502, "gmail_unavailable", "Gmail is not connected")
     if gmail_state(request, config) == "disconnected":
-        raise ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+        raise _disconnected(request)
     return client
 
 
@@ -144,7 +152,7 @@ def mail_not_loaded() -> ApiError:
     return ApiError(409, "mail_not_loaded", "Your inbox is still being loaded. Try again in a moment.")
 
 
-async def _require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
+async def require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
     """Dependency for changes whose answer shows the inbox: refused before anything is done while the server has no
     picture of it (it has just started and keeps no lasting copy). The browser syncs and sends the change again."""
     if config.gmail_mode == "real":
@@ -155,7 +163,7 @@ async def _require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
     return gmail
 
 
-LoadedGm = Annotated[GmailClient, Depends(_require_loaded, scope="function")]
+LoadedGm = Annotated[GmailClient, Depends(require_loaded, scope="function")]
 
 
 def gmail_api_error(request: Request, exc: GmailError) -> ApiError:
@@ -166,7 +174,7 @@ def gmail_api_error(request: Request, exc: GmailError) -> ApiError:
         return ApiError(502, "gmail_unavailable", "Gmail applied the change but could not be re-read. Sync to refresh.")
     if isinstance(exc, GmailAuthError):
         mark_disconnected(request)
-        return ApiError(502, "gmail_unavailable", "Gmail is disconnected")
+        return _disconnected(request)
     if isinstance(exc, GmailRateLimited):
         wait = max(1, math.ceil(exc.retry_after)) if exc.retry_after else 30
         return ApiError(429, "rate_limited", "Gmail is busy. Try again shortly.", headers={"Retry-After": str(wait)})
@@ -302,6 +310,49 @@ async def idempotent(
     if result.body is None:
         return Response(status_code=result.status_code)
     return JSONResponse(result.body, status_code=result.status_code)
+
+
+@asynccontextmanager
+async def own_connection(request: Request) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+    """What ``get_conn`` gives a route (their turn, then their connection), for a block of a handler that must hold
+    neither while it waits for something outside."""
+    db: Database = request.app.state.pool
+    user_id = _user_of(request).id
+    async with db.turn(user_id), db.connection(user_id) as conn:
+        yield conn
+
+
+class ShortConnection:
+    """Stands in for a connection in ``run_idempotent``: opens a real one when a transaction starts and closes it at
+    ``commit`` or ``rollback``, so none is open while the handler works."""
+
+    def __init__(self, open_connection: Callable[[], AbstractAsyncContextManager[Any]], user_id: UUID) -> None:
+        self._open_connection = open_connection
+        self.user_id = user_id
+        """Read by ``run_idempotent``, which limits how many changes one account may make."""
+        self._open: AbstractAsyncContextManager[Any] | None = None
+        self._conn: Any = None
+
+    async def execute(self, *args: Any) -> Any:
+        if self._conn is None:
+            self._open = self._open_connection()
+            self._conn = await self._open.__aenter__()
+        return await self._conn.execute(*args)
+
+    async def _end(self, how: str) -> None:
+        if self._conn is None or self._open is None:
+            return
+        try:
+            await getattr(self._conn, how)()
+        finally:
+            opened, self._open, self._conn = self._open, None, None
+            await opened.__aexit__(None, None, None)
+
+    async def commit(self) -> None:
+        await self._end("commit")
+
+    async def rollback(self) -> None:
+        await self._end("rollback")
 
 
 async def release(conn: AsyncConnection[Any]) -> None:

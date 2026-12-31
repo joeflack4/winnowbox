@@ -1,14 +1,16 @@
 import { ChevronDown, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useActions, useRuns } from "@/api/hooks";
-import { useCancelRun } from "@/api/mutations";
+import { useActions, useInbox, useRuns } from "@/api/hooks";
+import { useCancelRun, useRunAction } from "@/api/mutations";
 import type { Action, Run, RunStatus } from "@/api/models";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { isInFlight, outcomeWords, runTitle } from "@/features/inbox/runs";
 import { Gate, PageHeader } from "@/features/settings/parts";
+import { useHeldAnswer } from "@/features/skills/held";
+import { NOT_KEPT, SkillAnswerView } from "@/features/skills/SkillAnswerView";
 
 /** The three states the owner cares about. `needs_input` still counts as in progress: Claude is waiting for an answer. */
 type Simple = "in_progress" | "failed" | "succeeded";
@@ -90,7 +92,16 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
   const panelId = `run-${run.id}`;
   const words = outcomeWords(run, actions);
   const took = duration(run);
-  const subjects = run.thread_ids.map((id, index) => run.thread_subjects?.[index] ?? null);
+  const held = useHeldAnswer(run.id);
+  const answer = run.answer ?? held?.answer;
+  const inbox = useInbox();
+  const again = useRunAction();
+  // A run whose answer isn't stored has no stored subjects either: take them from the inbox while the email is there.
+  const subjects = run.thread_ids.map(
+    (id, index) => run.thread_subjects?.[index] ?? held?.subjects.get(id) ?? inbox.data?.threads[id]?.subject ?? null,
+  );
+  const named = new Map(run.thread_ids.flatMap((id, index) => (subjects[index] ? [[id, subjects[index]] as const] : [])));
+  const section = inbox.data?.sections.find((s) => s.thread_ids.includes(run.thread_ids[0] ?? ""));
   const first = subjects.find((s) => s);
 
   return (
@@ -180,7 +191,29 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
             </section>
           ) : null}
 
-          {words ? (
+          {answer ? (
+            <section aria-label="Answer">
+              <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Answer</h3>
+              {run.answer_not_kept ? <p className="mb-2 text-xs text-muted">{NOT_KEPT}</p> : null}
+              <SkillAnswerView answer={answer} subjects={named} />
+            </section>
+          ) : null}
+
+          {run.answer_not_kept && !held ? (
+            <section aria-label="Answer" className="space-y-2">
+              <p className="text-text">The answer isn&apos;t here any more: Winnowbox doesn&apos;t save what an AI writes about your mail.</p>
+              <Button
+                size="sm"
+                loading={again.isPending}
+                disabled={!section || !run.action_id}
+                onClick={() => run.action_id && section && again.mutate({ action_id: run.action_id, thread_ids: run.thread_ids, section_key: section.key })}
+              >
+                Run again
+              </Button>
+            </section>
+          ) : null}
+
+          {words && !answer && !run.answer_not_kept ? (
             <section aria-label="Results">
               <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Results</h3>
               <p className="text-text">{words.text}</p>

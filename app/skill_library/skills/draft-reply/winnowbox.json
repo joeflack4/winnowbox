@@ -1,0 +1,7 @@
+{
+  "button": "Draft a reply",
+  "reads": "conversation",
+  "with": ["sender"],
+  "changes": [],
+  "answer": "reply_draft"
+}

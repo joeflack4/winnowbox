@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { seenAnswer, useFreshAnswer, useHeldAnswer } from "@/features/skills/held";
+import { EXAMPLE_NOTE, NOT_KEPT, SkillAnswerView, subjectsOf } from "@/features/skills/SkillAnswerView";
 
 const STATUS_TEXT: Record<RunStatus, string> = {
   queued: "Queued",
@@ -67,9 +69,11 @@ export function isClassifyRun(run: Pick<Run, "action_id" | "skill">, actions: re
 }
 
 /** What a finished run did, in plain words instead of counters. Counts only: no message text is involved. */
-export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome">, actions: readonly Action[] | undefined): OutcomeWords | null {
+export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome" | "answer" | "answer_not_kept">, actions: readonly Action[] | undefined): OutcomeWords | null {
   const outcome = run.outcome;
   if (!outcome) return null;
+  if (run.answer_not_kept) return { text: NOT_KEPT, linkToRules: false };
+  if (run.skill?.startsWith("winnowbox:")) return { text: run.answer?.example ? EXAMPLE_NOTE : "Your answer is ready.", linkToRules: false };
   const { applied, failed, skipped } = outcome;
   if (isClassifyRun(run, actions)) {
     const parts: string[] = [];
@@ -99,10 +103,17 @@ const RunDetailsContext = createContext<RunDetailsApi | null>(null);
 export function RunDetailsProvider({ children }: { children: ReactNode }) {
   const [runId, setRunId] = useState<string | null>(null);
   const value = useMemo(() => ({ openRun: setRunId }), []);
+  // A model's answer opens by itself: it is not saved, so this is the time to read it.
+  const fresh = useFreshAnswer();
+  const shown = fresh ?? runId;
+  const close = () => {
+    seenAnswer();
+    setRunId(null);
+  };
   return (
     <RunDetailsContext.Provider value={value}>
       {children}
-      {runId ? <RunDetailsDialog runId={runId} onClose={() => setRunId(null)} /> : null}
+      {shown ? <RunDetailsDialog runId={shown} onClose={close} /> : null}
     </RunDetailsContext.Provider>
   );
 }
@@ -124,9 +135,11 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
   const data = run.data;
   const title = data ? runTitle(data, actions.data) : "Run details";
   const words = data ? outcomeWords(data, actions.data) : null;
+  const held = useHeldAnswer(runId);
+  const answer = data?.answer ?? held?.answer;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description="What Claude is doing for this request.">
+    <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description={data?.skill?.startsWith("winnowbox:") ? "What your skill answered." : "What Claude is doing for this request."}>
       {run.isPending ? (
         <p className="flex items-center gap-2 text-sm text-muted">
           <Spinner /> Loading
@@ -191,7 +204,15 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
             </section>
           ) : null}
 
-          {data.outcome ? (
+          {answer ? (
+            <section aria-label="Answer">
+              <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Answer</h3>
+              {data.answer_not_kept ? <p className="mb-2 text-xs text-muted">{NOT_KEPT}</p> : null}
+              <SkillAnswerView answer={answer} subjects={held?.subjects ?? subjectsOf(data)} />
+            </section>
+          ) : null}
+
+          {data.outcome && !answer ? (
             <section aria-label="Outcome">
               <h3 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Outcome</h3>
               <p className="text-text">{words?.text}</p>

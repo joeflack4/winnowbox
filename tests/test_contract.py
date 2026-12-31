@@ -65,7 +65,7 @@ def test_spec_is_valid_openapi() -> None:
 def test_every_route_has_unique_operation_id() -> None:
     ids = [op["operationId"] for p in SPEC["paths"].values() for op in p.values() if isinstance(op, dict)]
     assert len(ids) == len(set(ids))
-    assert len(ids) == 75  # frozen: adding or removing a route needs the lead's sign-off
+    assert len(ids) == 81  # frozen: adding or removing a route needs the lead's sign-off
 
 
 def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
@@ -165,5 +165,5 @@ def test_job_spec_to_dict_matches_schema() -> None:
         callback_url="https://app.example.com/x",
     )
     d = spec.to_dict()
-    assert set(d) == set(COMPONENTS["JobSpec"]["properties"])
+    assert set(d) == set(COMPONENTS["JobSpec"]["required"])  # skill_text is for library skills only
     schemas.JobSpec.model_validate(d)

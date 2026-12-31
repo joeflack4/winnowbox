@@ -1,0 +1,7 @@
+{
+  "button": "Find dates",
+  "reads": "conversation",
+  "with": ["date"],
+  "changes": [],
+  "answer": "calendar"
+}

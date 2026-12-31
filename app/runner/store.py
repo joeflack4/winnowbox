@@ -1,7 +1,9 @@
 """Reading and updating ``runs`` rows (private to the runner package).
 
-``runs.result`` (jsonb) holds exactly ``question``, ``postings``, ``outcome`` and ``error_message``;
-never message text. ``Run.skill`` is joined from the action row, not stored on the run.
+``runs.result`` (jsonb) holds ``question``, ``postings``, ``outcome``, ``error_message`` and ``not_kept``;
+never message text. The one exception: ``answer``, a stand-in's
+library answer about made-up mail (``results._finish_library``). A model's answer is never written
+(``app/api/skill_runs.py``); ``not_kept`` says there was one. ``Run.skill`` is joined from the action row, not stored on the run.
 """
 
 from __future__ import annotations
@@ -35,9 +37,14 @@ def build_result_json(
     postings: tuple[Posting, ...] | None = None,
     outcome: RunOutcome | None = None,
     error_message: str | None = None,
+    answer: dict[str, Any] | None = None,
+    not_kept: bool = False,
 ) -> dict[str, Any]:
-    """The only shape ever written to ``runs.result``."""
-    return {
+    """The only shape ever written to ``runs.result``. ``answer`` is for made-up mail only."""
+    extra: dict[str, Any] = {} if answer is None else {"answer": answer}
+    if not_kept:
+        extra["not_kept"] = True
+    return extra | {
         "question": question,
         "postings": postings_to_json(postings),
         "outcome": None
@@ -87,6 +94,8 @@ def run_from_row(row: dict[str, Any]) -> Run:
         error_code=row["error_code"],
         error_message=result.get("error_message"),
         finished_at=row["finished_at"],
+        answer=result.get("answer"),
+        answer_not_kept=bool(result.get("not_kept")),
         started_at=row.get("started_at"),
     )
 

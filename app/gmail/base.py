@@ -37,6 +37,7 @@ GmailOp = Literal[
     "list_unlabelled_thread_ids",
     "get_thread",
     "get_message",
+    "inline_image",
     "modify_thread",
     "trash_thread",
     "send",
@@ -148,6 +149,10 @@ class GmailMessage:
     never kept or opened."""
     attachments: tuple[GmailAttachment, ...] = ()
     """The attached files' names, types and sizes. Filled only for full reads."""
+    from_raw: str = field(default="", repr=False)
+    """The ``From`` header before encoded words are decoded (``""``: ``from_`` is as it arrived)."""
+    authentication_results: str = field(default="", repr=False)
+    """The first ``Authentication-Results`` header (Gmail's own goes on top). Filled only for full reads."""
 
     @property
     def sent_by_owner(self) -> bool:
@@ -239,6 +244,10 @@ class GmailClient(Protocol):
         """One message with its bodies (``messages.get`` format full, 20 units): Gmail's own message ID,
         as found in ``ThreadHeader.last_message_id``. Raises ``GmailNotFound``. Classification reads only
         the last message this way instead of a whole thread."""
+        ...
+
+    async def inline_image(self, message_id: str, content_id: str) -> tuple[str, bytes]:
+        """``(MIME type, bytes)`` of the image part with that ``Content-ID``. Raises ``GmailNotFound``."""
         ...
 
     async def modify_thread(self, thread_id: str, add: list[str], remove: list[str]) -> GmailThread:
