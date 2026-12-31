@@ -20,7 +20,7 @@ export const leftOut = (n: number) => `${plural(n)} that ${n === 1 ? "seems" : "
 
 const UNAVAILABLE = "Unavailable right now. Please check back later. Everything so far is saved.";
 
-export function pauseWords(reason: PauseReason, demoLimit: number, ownAi = false): string {
+export function pauseWords(reason: PauseReason, demoLimit: number, ownAi = false, hosted = false): string {
   if (ownAi && (reason === "out_of_credit" || reason === "not_configured")) {
     const what = reason === "out_of_credit" ? "Your AI account is out of credit, or at its spending limit" : "Your AI account refused the key or can't be used";
     return `${what}. Check it in Settings. Everything so far is saved.`;
@@ -31,6 +31,8 @@ export function pauseWords(reason: PauseReason, demoLimit: number, ownAi = false
     case "demo_limit":
       return `This is a demo version, and you've used its ${demoLimit} emails. Everything so far is saved.`;
     case "daily_limit":
+      if (hosted)
+        return "Today's limit for Winnowbox's hosted AI is used up. Use your own AI (Settings), or press Continue tomorrow. Everything so far is saved.";
       return "This demo has reached today's limit for everyone. Press Continue tomorrow. Everything so far is saved.";
     case "busy":
       return "The AI service is busy. Wait a minute, then press Continue. Everything so far is saved.";

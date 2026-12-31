@@ -116,6 +116,15 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
             "insert into ai_oauth_states (user_id, state_hash, verifier, expires_at) values (%s, %s, 'v', now())",
             (user_id, f"{mark}-ai-state"),
         )
+        await conn.execute(
+            "insert into ai_agreements (user_id, version, agreed_at) values (%s, %s, now())", (user_id, mark)
+        )
+        await conn.execute("insert into ai_spend (user_id, day) values (%s, current_date)", (user_id,))
+        await conn.execute(
+            "insert into ai_spend_holds (user_id, day, micro_usd, shared, expires_at) "
+            "values (%s, current_date, 1, true, now())",
+            (user_id,),
+        )
         cur = await conn.execute("select 1 from fresh_start_batches where user_id = %s", (user_id,))
         assert await cur.fetchone(), "Fresh Start read nothing"
 

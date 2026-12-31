@@ -1,0 +1,352 @@
+"""Winnowbox's hosted AI: nobody's mail reaches it without the switch, its two limits hold, and the money adds up."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from app.ai import hosted as hosting
+from app.ai import who
+from app.ai.base import LlmBusy, LlmDailyLimit, LlmDown, LlmError, LlmNotConfigured, LlmReply
+from app.api.testhooks import _HostedStandIn
+from app.core import clock
+from app.core.config import DEFAULT_LLM_MODEL
+from app.core.db import OWNER_ID
+from tests.api.test_isolation import sign_up
+from tests.api.test_skill_library import add, start
+from tests.conftest import Wb, WbFactory, patch
+from tests.pgfixtures import system_connect
+
+PRICE = hosting.PRICES[DEFAULT_LLM_MODEL]
+ASK: dict[str, Any] = {"system": "s", "user": "u" * 1000, "schema": {}, "max_tokens": 4000}
+MOST = hosting.cost(PRICE, hosting.most_tokens_in("s", "u" * 1000, {}), 4000)
+NOON = datetime(2026, 12, 31, 12, tzinfo=UTC)
+FRESH = {"limit": 30, "scope": "inbox", "depth": "headers", "presets": ["work"]}
+LUNCH = "t08"
+
+
+class Spy(_HostedStandIn):
+    """The deployment's model, keeping what it was sent."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.fail: BaseException | None = None
+        self.wait: asyncio.Event | None = None
+
+    async def complete(self, *, system: str, user: str, schema: dict[str, Any], **kw: Any) -> LlmReply:
+        self.asked.append(user)
+        if self.wait is not None:
+            await self.wait.wait()
+        if self.fail is not None:
+            raise self.fail
+        if not schema:
+            return LlmReply("{}", 100, 10)
+        return await super().complete(system=system, user=user, schema=schema, **kw)
+
+
+async def setup(make_wb: WbFactory, **env: str) -> tuple[Wb, Spy]:
+    """The owner and people who can sign up, with a deployment model that could be offered."""
+    wb = await make_wb(env={"SIGNUPS_OPEN": "1", "SKILLS_AI": "1", **env})
+    spy = wb.app.state.hosted_llm = Spy()
+    return wb, spy
+
+
+async def person(wb: Wb, email: str = "bea@example.com") -> Wb:
+    return await sign_up(wb, email, ["inbox", "fresh_start"])
+
+
+async def switch(wb: Wb, on: bool = True) -> dict[str, Any]:
+    version = (await wb.get("/api/ai/hosted")).json()["version"]
+    r = await wb.send("PUT", "/api/ai/hosted", {"on": on, "version": version})
+    assert r.status_code == 200, r.text
+    view: dict[str, Any] = r.json()
+    return view
+
+
+async def sql(wb: Wb, statement: str, *args: Any) -> list[Any]:
+    async with await system_connect(wb.dsn) as conn:
+        cur = await conn.execute(statement, args or None)
+        rows = await cur.fetchall() if cur.description else []
+        return [next(iter(r.values())) if isinstance(r, dict) else r[0] for r in rows]
+
+
+async def user_id(wb: Wb, email: str = "bea@example.com") -> UUID:
+    found: UUID = (await sql(wb, "select id from users where email = %s", email))[0]
+    return found
+
+
+async def spent(wb: Wb, who_id: UUID) -> int:
+    return int(sum(await sql(wb, "select micro_usd from ai_spend where user_id = %s", who_id)))
+
+
+async def everyone(wb: Wb) -> int:
+    return int(sum(await sql(wb, "select micro_usd from ai_spend_everyone")))
+
+
+async def holds(wb: Wb) -> int:
+    return int((await sql(wb, "select count(*) from ai_spend_holds"))[0])
+
+
+def provider(wb: Wb, who_id: UUID, spy: Spy) -> hosting.HostedProvider:
+    config = wb.app.state.config
+    version = None if who_id == OWNER_ID else hosting.terms_version(spy.model)
+    return hosting.HostedProvider(
+        spy, price=PRICE, db=wb.app.state.pool, user_id=who_id, config=config, version=version
+    )
+
+
+async def inbox_ids(wb: Wb) -> list[str]:
+    """Some emails of this person's inbox that give no orders to a model."""
+    found = [t for x in (await wb.inbox())["sections"] for t in x["thread_ids"]]
+    return [LUNCH, "t09"] if LUNCH in found else found[:2]
+
+
+async def every_path(wb: Wb, action: dict[str, Any]) -> None:
+    """Everything a person can do that could reach a model."""
+    assert (await wb.get("/api/fresh-start")).status_code == 200
+    run = await wb.post("/api/fresh-start/runs", FRESH)
+    assert run.status_code == 201, run.text
+    for _ in range(3):
+        assert (await wb.post(f"/api/fresh-start/runs/{run.json()['id']}/step")).status_code == 200
+    await wb.post(f"/api/fresh-start/runs/{run.json()['id']}/cancel")
+    assert (await start(wb, action, (await inbox_ids(wb))[:1])).status_code == 202
+    assert (await wb.get("/api/skill-library")).status_code == 200
+
+
+async def test_mail_reaches_the_hosted_model_only_with_the_switch_and_the_current_agreement(
+    make_wb: WbFactory,
+) -> None:
+    wb, spy = await setup(make_wb)
+    bea = await person(wb)
+    action = await add(bea, "what-needs-me")
+    await every_path(bea, action)  # never switched on
+    await every_path(wb, await add(wb, "what-needs-me"))  # nor is the owner moved to it
+    assert spy.asked == [] and await everyone(wb) == 0
+
+    bea_id = await user_id(wb)
+    await sql(wb, "insert into ai_choice (user_id, mode, updated_at) values (%s, 'hosted', now())", bea_id)
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert view["on"] and view["needs_agreement"] and view["reader"] == "nobody"
+    await every_path(bea, action)  # chosen, never agreed
+    await sql(wb, "insert into ai_agreements (user_id, version, agreed_at) values (%s, 'old', now())", bea_id)
+    await every_path(bea, action)  # agreed to an earlier text
+    r = await bea.send("PUT", "/api/ai/hosted", {"on": True, "version": "old"})
+    assert r.status_code == 409 and spy.asked == []
+
+    view = await switch(bea)
+    assert view["reader"] == "hosted" and view["recipients"] == ["Hugging Face", "DeepInfra"]
+    assert view["agreed_at"] and not view["needs_agreement"]
+    await every_path(bea, action)
+    assert len(spy.asked) >= 2 and await spent(wb, bea_id) > 0 == await holds(wb)
+    used = (await bea.get("/api/ai/hosted")).json()["used_micro_usd"]
+    assert used == await spent(wb, bea_id) == await everyone(wb)
+
+    run = (await bea.post("/api/fresh-start/runs", FRESH)).json()
+    held = provider(wb, bea_id, spy)  # made while it was still on, as for a step under way
+    asked = len(spy.asked)
+    assert (await switch(bea, on=False))["reader"] == "built_in"
+    assert (await bea.post(f"/api/fresh-start/runs/{run['id']}/step")).status_code == 200
+    with pytest.raises(LlmNotConfigured):
+        await held.complete(**ASK, seconds=5)
+    await every_path(bea, action)
+    assert len(spy.asked) == asked
+
+
+async def test_a_connected_mailbox_stays_behind_the_owners_gate_and_no_key_means_not_available(
+    make_wb: WbFactory,
+) -> None:
+    wb, spy = await setup(make_wb)
+    bea = await person(wb)
+    await switch(bea)
+    patch(who, "mailbox_of", lambda request: None if request.state.user.is_owner else object())
+    run = (await bea.post("/api/fresh-start/runs", FRESH)).json()
+    for _ in range(3):
+        await bea.post(f"/api/fresh-start/runs/{run['id']}/step")
+    assert spy.asked == []
+
+    wb.app.state.hosted_llm = None  # this deployment: no token, and the built-in sorter has no price
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert not view["available"] and view["unavailable_reason"]
+    r = await bea.send("PUT", "/api/ai/hosted", {"on": True, "version": view["version"]})
+    assert r.status_code == 409
+
+
+async def test_requests_at_the_same_moment_cannot_pass_either_limit(make_wb: WbFactory) -> None:
+    room = f"{2 * MOST / 1_000_000:.6f}"  # each person: two requests at the most; everyone: three
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD=room, HOSTED_AI_DAILY_USD_ALL=f"{3 * MOST / 1e6:.6f}")
+    bea, cal = await person(wb), await person(wb, "cal@example.com")
+    ids = []
+    for p, email in ((bea, "bea@example.com"), (cal, "cal@example.com")):
+        await switch(p)
+        ids.append(await user_id(wb, email))
+    spy.wait = asyncio.Event()
+    asks = [asyncio.create_task(provider(wb, i, spy).complete(**ASK, seconds=30)) for i in ids for _ in range(6)]
+    async with asyncio.timeout(20):
+        while sum(t.done() for t in asks) < 9:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    assert len(spy.asked) == 3 and await everyone(wb) == 3 * MOST
+    assert all([await spent(wb, i) <= 2 * MOST for i in ids])
+    spy.wait.set()
+    results = await asyncio.gather(*asks, return_exceptions=True)
+    assert sum(isinstance(r, LlmDailyLimit) for r in results) == 9
+    # Settled to what was reported: 100 tokens in and 10 out.
+    assert await everyone(wb) == 3 * hosting.cost(PRICE, 100, 10) and await holds(wb) == 0
+
+
+async def test_two_clicks_past_the_limit_record_one_run_and_say_why(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD="0.001")  # one action's reservation, not two
+    bea = await person(wb)
+    await switch(bea)
+    action = await add(bea, "draft-reply")
+    spy.wait = asyncio.Event()
+    clicks = [asyncio.create_task(start(bea, action, [t])) for t in await inbox_ids(bea)]
+    async with asyncio.timeout(20):
+        while not any(c.done() for c in clicks):  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    spy.wait.set()
+    answers = await asyncio.gather(*clicks)
+    assert sorted(r.status_code for r in answers) == [202, 429] and len(spy.asked) == 1
+    refused = next(r for r in answers if r.status_code == 429).json()["error"]["message"]
+    assert "Use your own AI" in refused and "tomorrow" in refused
+    assert len((await bea.get("/api/runs")).json()) == 1
+    # Fresh Start pauses with the same limit, and asks nothing.
+    await sql(wb, "update ai_spend set micro_usd = 1000")  # the rest of the day, used
+    run = (await bea.post("/api/fresh-start/runs", FRESH)).json()
+    stepped = (await bea.post(f"/api/fresh-start/runs/{run['id']}/step")).json()
+    assert (stepped["status"], stepped["pause_reason"]) == ("paused", "daily_limit")
+    assert stepped["processed"] == 0 and len(spy.asked) == 1
+
+
+async def test_refunds_lost_answers_crashes_and_midnight(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    bea = await person(wb)
+    await switch(bea)
+    bea_id = await user_id(wb)
+    clock.set_now(NOON)
+
+    async def ask(fail: BaseException | None) -> int:
+        before = await spent(wb, bea_id)
+        spy.fail = fail
+        if fail is None:
+            await provider(wb, bea_id, spy).complete(**ASK, seconds=5)
+        else:
+            with pytest.raises(type(fail)):
+                await provider(wb, bea_id, spy).complete(**ASK, seconds=5)
+        assert await holds(wb) == 0 and await everyone(wb) == await spent(wb, bea_id)
+        return await spent(wb, bea_id) - before
+
+    assert await ask(None) == hosting.cost(PRICE, 100, 10)
+    assert await ask(LlmBusy()) == await ask(LlmDown()) == 0  # nothing was sent or charged
+    assert await ask(LlmDown(maybe_spent=True)) == MOST  # a timeout: nobody knows
+    assert await ask(asyncio.CancelledError()) == MOST
+
+    # The instance dies: the reservation is never settled. It stays counted, and stops taking a place.
+    before = await spent(wb, bea_id)
+    async with wb.app.state.pool.connection(bea_id) as conn:
+        dead = provider(wb, bea_id, spy)
+        for _ in range(hosting.AT_ONCE):
+            assert await dead.reserve(conn, **ASK) is None
+        assert await dead.reserve(conn, **ASK) == "busy"
+    clock.set_now(NOON + timedelta(minutes=6))
+    assert await ask(LlmBusy()) == 0 and await spent(wb, bea_id) == before + hosting.AT_ONCE * MOST
+
+    # Reserved before midnight, settled after: the day it was reserved on is corrected.
+    clock.set_now(datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC))
+    today = await spent(wb, bea_id)
+    spy.fail, spy.wait = None, asyncio.Event()
+    late = asyncio.create_task(provider(wb, bea_id, spy).complete(**ASK, seconds=30))
+    async with asyncio.timeout(10):
+        while await holds(wb) == 0:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    clock.set_now(datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC))
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert view["used_micro_usd"] == 0 and view["resets_at"].startswith("2027-01-02T00:00:00")
+    spy.wait.set()
+    await late
+    by_day = await sql(wb, "select micro_usd from ai_spend where user_id = %s order by day", bea_id)
+    assert by_day == [today + hosting.cost(PRICE, 100, 10)]
+
+
+async def test_the_owner_has_no_limit_and_is_counted_apart(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD="0", HOSTED_AI_DAILY_USD_ALL="0")
+    wb.app.state.llm = spy  # the owner's own deployment, as before (mode none)
+    action = await add(wb, "what-needs-me")
+    for _ in range(12):  # past the old 10 runs a day
+        assert (await start(wb, action, [LUNCH])).json()["answers"]
+    assert len(spy.asked) == 12 and await spent(wb, OWNER_ID) > 0 and await everyone(wb) == 0
+    view = await switch(wb)  # and when the owner chooses the hosted AI
+    assert view["unlimited"] and not view["everyone_used_up"]
+    assert (await start(wb, action, [LUNCH])).json()["answers"] and await everyone(wb) == 0
+    overview = (await wb.get("/api/fresh-start")).json()
+    assert overview["limited"] is False
+
+
+async def test_nobody_sees_or_changes_anothers_tally_or_agreement(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    bea, cal = await person(wb), await person(wb, "cal@example.com")
+    await switch(bea)
+    bea_id, cal_id = await user_id(wb), await user_id(wb, "cal@example.com")
+    async with wb.app.state.pool.connection(bea_id) as conn:
+        assert await provider(wb, bea_id, spy).reserve(conn, **ASK) is None
+    hold = (await sql(wb, "select id from ai_spend_holds"))[0]
+    assert (await cal.get("/api/ai/hosted")).json()["used_micro_usd"] == 0
+    assert (await cal.get("/api/ai/hosted")).json()["agreed_at"] is None
+    async with wb.app.state.pool.connection(cal_id) as conn:
+        for table in ("ai_spend", "ai_spend_holds", "ai_agreements"):
+            assert await (await conn.execute(f"select * from {table}")).fetchall() == []
+        row = await (await conn.execute("select hosted_settle(%s, 0) as total", (hold,))).fetchone()
+        assert row is not None and row["total"] is None
+    for statement in (
+        "update ai_spend set micro_usd = 0",
+        "delete from ai_spend_holds",
+        "insert into ai_spend (day) values (current_date)",
+        "select * from ai_spend_everyone",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            async with wb.app.state.pool.connection(bea_id) as conn:
+                await conn.execute(statement)
+    assert await spent(wb, bea_id) == MOST and await holds(wb) == 1
+
+    exported = (await bea.get("/api/account/export")).json()["tables"]
+    assert exported["ai_spend"][0]["micro_usd"] == MOST and exported["ai_agreements"][0]["version"]
+    r = await bea.post("/api/account/delete", {"password": "bea's own password"})
+    assert r.status_code == 204, r.text
+    for table in ("ai_spend", "ai_spend_holds", "ai_agreements"):
+        assert await sql(wb, f"select * from {table}") == []
+    assert await everyone(wb) == MOST  # it names nobody, so deleting an account doesn't make room
+
+
+async def test_the_owner_is_told_at_half_and_at_all_of_everyones_limit_once_a_day(
+    make_wb: WbFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.ERROR, "winnowbox.errors.report")
+    half = hosting.cost(PRICE, 100, 10)
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD_ALL=f"{(MOST + 3 * half) / 1e6:.6f}")
+    bea = await person(wb)
+    await switch(bea)
+    bea_id = await user_id(wb)
+
+    def told() -> list[str]:
+        return [json.loads(r.message)["message"] for r in caplog.records if "hosted AI" in r.message]
+
+    async def ask(fail: LlmError | None = None) -> None:
+        spy.fail = fail
+        await provider(wb, bea_id, spy).complete(**ASK, seconds=5)
+
+    await ask()
+    assert told() == []
+    with pytest.raises(LlmDown):
+        await ask(LlmDown(maybe_spent=True))  # now past half
+    assert len(told()) == 1 and "half of" in told()[0]
+    for _ in range(2):
+        with pytest.raises(LlmDailyLimit):
+            await ask()  # no longer fits
+    assert len(told()) == 2 and "all of" in told()[1] and "bea" not in "".join(told())
+    assert (await bea.get("/api/ai/hosted")).json()["daily_limit_micro_usd"] == 10_000_000

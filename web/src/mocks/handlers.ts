@@ -1,6 +1,6 @@
 import { http, HttpResponse, type RequestHandler } from "msw";
 import { afterEach } from "vitest";
-import type { ErrorCode, Run, ThreadResult } from "@/api/models";
+import type { AiHosted, ErrorCode, Run, ThreadResult } from "@/api/models";
 import {
   buildDetail,
   buildInbox,
@@ -152,6 +152,32 @@ export const handlers: RequestHandler[] = [
   }),
   http.get("/api/pipeline-steps", () => HttpResponse.json(pipelineSteps())),
   http.get("/api/skills", () => HttpResponse.json({ skills: [], refreshed_at: null })),
+  http.get("/api/ai/hosted", () =>
+    HttpResponse.json({
+      available: false,
+      unavailable_reason: "Not available yet: this Winnowbox has no AI model set up for its hosted AI.",
+      on: false,
+      needs_agreement: false,
+      version: "test",
+      statement: "Turning this on sends your emails to our model provider.",
+      agreed_at: null,
+      model: "openai/gpt-oss-20b:deepinfra",
+      model_company: "DeepInfra",
+      reader: "built_in",
+      recipients: [],
+      mail: "owner",
+      unlimited: true,
+      daily_limit_micro_usd: 10_000_000,
+      used_micro_usd: 0,
+      everyone_used_up: false,
+      typical_action_micro_usd: 270,
+      typical_action_emails: 10,
+      typical_action_email_chars: 2000,
+      actions_per_day: 37037,
+      actions_left: 37037,
+      resets_at: "2026-12-16T00:00:00Z",
+    } satisfies AiHosted),
+  ),
   http.get("/api/settings", () =>
     HttpResponse.json({ label_order: ["news", "job-hunt"], non_group_prefixes: ["priority:"], non_group_names: [], ai_prefix: "?", row_buttons: 5, runner_max_fires_per_hour: 600, runner_max_concurrent_runs: 5, keep_mail_on_server: false, help_assistant: true }),
   ),

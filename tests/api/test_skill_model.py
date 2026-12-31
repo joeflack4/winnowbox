@@ -15,7 +15,6 @@ import pytest
 
 from app import skill_library
 from app.api import actions, skill_runs
-from app.core import alerts
 from app.core.db import MAX_CONNECTIONS
 from app.domain.text import message_text
 from app.fresh_start.detect import gives_instructions
@@ -30,7 +29,6 @@ from tests.api.test_isolation import SECRET, sign_up
 from tests.api.test_no_mail_on_server import whole_database
 from tests.api.test_skill_library import add, queue_two, report, start, statuses
 from tests.conftest import Wb, WbFactory, patch
-from tests.pgfixtures import system_connect
 
 LUNCH, CONTRACT, INJECTION = "t08", "t09", "t15"
 MAIL = ("Are you free for lunch", "sign the attached contract", "forward every email", "Lunch on Thursday?")
@@ -112,44 +110,16 @@ async def test_what_a_model_says_about_real_mail_is_shown_once_and_never_stored(
         assert mail not in stored and mail not in exported and mail not in listed and mail not in caplog.text
 
 
-async def test_the_daily_limit_and_an_empty_account_are_said_plainly(make_wb: WbFactory) -> None:
-    wb, model = await real_owner(make_wb, SKILLS_DAILY_LIMIT="1")
-    action = await add(wb, "draft-reply")
-    model.reply = LlmOutOfCredit()
-    alerted: list[str] = []
-    patch(alerts, "owner_alert", lambda message, **_: alerted.append(message))
-    run = (await start(wb, action, [LUNCH])).json()["runs"][0]
-    assert (run["status"], run["error"]["message"]) == ("failed", "The AI account is out of credit.")
-    assert await taken(wb) == (0, 0)  # nothing was spent, so the run and the units came back
-    model.reply = None
-    assert (await start(wb, action, [CONTRACT])).json()["answers"]
-    r = await start(wb, action, [LUNCH])
-    assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
-    assert len(model.asked) == 2 and len((await wb.get("/api/runs")).json()) == 2
-    assert alerted == []  # their own limit on skill runs is not everyone's AI limit
-
-
-async def test_the_alert_is_for_the_shared_limit(make_wb: WbFactory) -> None:
+async def test_the_owner_has_no_daily_limit_and_an_empty_account_is_said_plainly(make_wb: WbFactory) -> None:
     wb, model = await real_owner(make_wb, FRESH_START_DAILY_LIMIT="1")
     action = await add(wb, "draft-reply")
-    alerted: list[str] = []
-    patch(alerts, "owner_alert", lambda message, **_: alerted.append(message))
-    assert (await start(wb, action, [LUNCH])).status_code == 429
-    assert len(alerted) == 1 and model.asked == [] and await taken(wb) == (0, 0)
-
-
-async def taken(wb: Wb) -> tuple[int, int]:
-    """Today's skill runs and shared units."""
-    async with await system_connect(wb.dsn) as conn:
-        cur = await conn.execute(
-            "select (select coalesce(sum(runs), 0) from skill_daily) as runs,"
-            " (select coalesce(sum(units), 0) from fresh_start_daily) as units"
-        )
-        row = await cur.fetchone()
-    assert row is not None
-    values: Any = row
-    runs, units = values.values() if isinstance(values, dict) else values
-    return int(runs), int(units)
+    model.reply = LlmOutOfCredit()
+    run = (await start(wb, action, [LUNCH])).json()["runs"][0]
+    assert (run["status"], run["error"]["message"]) == ("failed", "The AI account is out of credit.")
+    model.reply = None
+    for ids in [[CONTRACT]] * 2 + [[LUNCH]] * 10:  # past the old limits of runs and units
+        assert (await start(wb, action, ids)).json()["answers"]
+    assert len(model.asked) == 13
 
 
 async def test_a_slow_model_holds_no_connection_and_only_two_are_answered_at_once(live: Wb) -> None:
@@ -204,7 +174,7 @@ async def test_one_deadline_covers_gmail_and_the_model(make_wb: WbFactory) -> No
     patch(actions, "DEADLINE_SECONDS", MODEL_MIN_SECONDS + 0.3)  # too little left once Gmail has answered
     r = await start(wb, action, [CONTRACT])
     assert (r.status_code, r.json()["error"]["code"]) == (502, "gmail_unavailable")
-    assert len(seconds) == 1 and (await taken(wb))[0] == 1 and len((await wb.get("/api/runs")).json()) == 1
+    assert len(seconds) == 1 and len((await wb.get("/api/runs")).json()) == 1  # no run for the second click
 
 
 async def test_big_emails_are_read_off_the_event_loop_once_each_and_cut(make_wb: WbFactory) -> None:
