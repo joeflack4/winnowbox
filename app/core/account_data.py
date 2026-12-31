@@ -68,6 +68,9 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "ai_connections": ("provider", "last4", "model", "state", "confirmed_at", "created_at", "updated_at"),
     "ai_choice": ("mode", "provider", "classify", "updated_at"),
     "ai_oauth_states": ("expires_at",),
+    "ai_agreements": ("version", "agreed_at"),
+    "ai_spend": ("day", "micro_usd"),
+    "ai_spend_holds": ("day", "micro_usd", "expires_at"),
     "payment_customers": ("mode", "customer_id", "created_at"),
     "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
 }  # fmt: skip
@@ -89,6 +92,7 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "gmail_connect_states": ("state_hash", "verifier"),
     "ai_connections": ("sealed",),  # the person's API key
     "ai_oauth_states": ("state_hash", "verifier"),
+    "ai_spend_holds": ("id", "shared"),
 }
 
 #: Tables the role of a request can't read. They are read by the auth connection, always for one person's id.
@@ -170,6 +174,8 @@ _UNUSED = f"""
   and not exists (select 1 from gmail_connections x where x.user_id = u.id)
   and not exists (select 1 from ai_connections x where x.user_id = u.id)
   and not exists (select 1 from ai_choice x where x.user_id = u.id)
+  and not exists (select 1 from ai_agreements x where x.user_id = u.id)
+  and not exists (select 1 from ai_spend x where x.user_id = u.id)
   and not exists (select 1 from sample_mailboxes x where x.user_id = u.id)
   and not exists (select 1 from payment_customers x where x.user_id = u.id)
   and not exists (select 1 from idempotency_keys x where x.user_id = u.id)

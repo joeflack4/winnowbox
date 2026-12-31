@@ -191,10 +191,11 @@ async def test_a_jump_in_sign_ups_alerts_once_an_hour(make_wb: WbFactory, caplog
 
 async def test_the_daily_ai_limit_alerts_once_a_day(make_wb: WbFactory, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.ERROR, "winnowbox.errors.report")
-    wb = await make_wb(env={"FRESH_START_DAILY_LIMIT": "3"})
+    wb = await make_wb(env={"FRESH_START_DAILY_LIMIT": "3", "SIGNUPS_OPEN": "1"})
     db, now = wb.app.state.pool, clock.now()
     await alerts.daily_limit(db, cap=3, now=now, refused=False)
     assert sent(caplog) == []
+    wb = await sign_up(wb, "bea@example.com", ["fresh_start"])  # the owner has no limit
     r = await wb.post("/api/fresh-start/runs", {"limit": 30, "scope": "all_mail", "depth": "headers",
                                                 "presets": ["work"]})  # fmt: skip
     assert r.status_code == 201, r.text

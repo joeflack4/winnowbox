@@ -47,6 +47,7 @@ function useSettingsChange<V>(send: (vars: V) => Promise<AiSettings>, errorTitle
     onSuccess: (data) => {
       client.setQueryData(queryKeys.aiSettings, data);
       void client.invalidateQueries({ queryKey: queryKeys.status }); // who Classify asks
+      void client.invalidateQueries({ queryKey: queryKeys.hostedAi });
       void client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY });
       void client.invalidateQueries({ queryKey: queryKeys.freshStart });
       done?.();
@@ -83,7 +84,9 @@ function YourAi({ data }: { data: AiSettings }) {
       {warning ? <Banner tone="warn">{warning}</Banner> : null}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2.5">
         <p className="min-w-0 flex-1 basis-52" role="status" aria-label="Who answers now">
-          {chosen ? (
+          {data.mode === "hosted" ? (
+            "Winnowbox’s hosted AI. Its switch and daily limit are just above."
+          ) : chosen ? (
             <>
               <strong className="font-medium">{chosen.name}</strong> answers: {aiNotice(chosen.name, chosen.passes_on)}.
               {data.mail !== "owner"

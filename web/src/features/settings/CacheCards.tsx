@@ -156,14 +156,12 @@ function ServerCopy({ keeps }: { keeps: boolean | undefined }) {
   );
 }
 
-/** What this browser keeps, and when it syncs. Device choices, never sent to the server, except `ServerCopy`. */
-export function CacheCards() {
+/** What is kept of the mail: in this browser (a device choice) and, for the owner, on the server. */
+export function SavedMailCard() {
   const settings = useCacheSettings();
-  const auto = settings.sync === "auto";
   const account = useSettings();
   const owner = useSession().data?.user.is_owner ?? false;
   return (
-    <>
       <Card
         id="saved-mail-heading"
         title="Mail saved on this device"
@@ -203,6 +201,14 @@ export function CacheCards() {
           <SavedNow />
         </div>
       </Card>
+  );
+}
+
+/** When this browser syncs. Device choices, never sent to the server. */
+export function SyncCard() {
+  const settings = useCacheSettings();
+  const auto = settings.sync === "auto";
+  return (
       <Card id="sync-heading" title="Sync with Gmail" intro="When this browser asks Gmail for news. The Sync button always works.">
         <div className="space-y-4">
           <Radios
@@ -248,6 +254,5 @@ export function CacheCards() {
           </div>
         </div>
       </Card>
-    </>
   );
 }

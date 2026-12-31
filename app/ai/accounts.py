@@ -55,6 +55,7 @@ class AiAccounts:
         #: Tests set this to answer in place of the providers.
         self.transport: httpx.AsyncBaseTransport | None = None
         self.places = Places()
+        self.hosted_places = Places()  # the same shares, apart, for skills on the hosted AI
 
     def __repr__(self) -> str:
         return "AiAccounts(<redacted>)"

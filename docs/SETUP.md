@@ -121,7 +121,8 @@ gh variable set RUNNER_DELIVERY --body callback
 | `GOOGLE_SIGN_IN` | `0`, `1` | `1` turns on "Continue with Google" on the sign-in page. Needs the secret `winnowbox-google` first (step 11). Unset means off |
 | `LLM_MODE`, `LLM_MODEL` | `off`, `huggingface`; a model name | Who suggests labels in Fresh Start. `huggingface` needs the secret `winnowbox-hf` |
 | `SKILLS_AI` | `0`, `1` | `1` lets the model of `LLM_MODE` answer the owner's gallery skills. Needs `LLM_MODE=huggingface`. Unset means off (see below) |
-| `SKILLS_DAILY_LIMIT` | whole number | Gallery skill runs that may ask the model per day. Default 10 |
+| `HOSTED_AI` | `0`, `1` | `1` lets every account switch on the hosted AI, on your Hugging Face token. Unset means off. Needs `LLM_MODE=huggingface` (see below) |
+| `HOSTED_AI_DAILY_USD`, `HOSTED_AI_DAILY_USD_ALL` | dollars, such as `10` or `0.50` | The hosted AI's limit per UTC day for one person, and for everyone together. Default 10 each. `0` lets nobody but you use it |
 | `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
 
 Before the first deploy, check that the planned address is free, so that no other service is replaced. The service is called `winnowbox`, and its address is `https://winnowbox-PROJECTNUMBER.REGION.run.app`. Request it and expect a 404:
@@ -364,10 +365,26 @@ The app's limits (`FRESH_START_DEMO_LIMIT`, `FRESH_START_DAILY_LIMIT`) are its o
 Off by default. With it on, the subject and text of the emails you run a skill on (and, for some skills, the sender or date) go to Hugging Face and the company running the model ([privacy](PRIVACY.md)); the answer is not saved. Sample accounts and connected mailboxes are not affected.
 
 1. Set up the model as for Fresh Start: a Hugging Face account with a limit (above), the secret `winnowbox-hf`, and the repository variable `LLM_MODE=huggingface`. `LLM_MODEL` chooses another model. This also gives Fresh Start a real model.
-2. Before switching on, test the model with made-up attacks: `WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py`, and read what it prints.
-3. Set the repository variable `SKILLS_AI=1`, and `SKILLS_DAILY_LIMIT` if 10 runs a day is not right, then deploy. To turn it off, set `SKILLS_AI=0` and deploy. A run is one call to the model: a skill on several emails can share one, but one set to **One email at a time**, or Draft a reply, takes a run for each email.
 
-Each run is one request, at most two are answered at once, and each has about 50 seconds in all. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
+   What starts costing you: `LLM_MODE=huggingface` makes your own Fresh Start runs use your token, and `SKILLS_AI=1` your own skill runs. Neither lets anyone else spend it: that takes `HOSTED_AI=1` (below).
+2. Before switching on, test the model with made-up attacks: `WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py`, and read what it prints.
+3. Set the repository variable `SKILLS_AI=1`, then deploy. To turn it off, set `SKILLS_AI=0` and deploy. A run is one call to the model: a skill on several emails can share one, but one set to **One email at a time**, or Draft a reply, takes a run for each email.
+
+Each run is one request, at most two are answered at once, and each has about 50 seconds in all. You have no daily limit; what your runs cost is counted. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
+
+### Offer the hosted AI to other people
+
+Other people can switch on **Use Winnowbox's hosted AI** under Settings, Privacy: your Hugging Face token answers for them, within a daily limit in dollars. It is off for each of them until they agree to the text shown there. It is off for the whole deployment until you set `HOSTED_AI=1`; until then, or without a token, the switch shows as not available.
+
+What starts costing you: from `HOSTED_AI=1` on, other accounts that switch it on spend your Hugging Face credit, up to `HOSTED_AI_DAILY_USD_ALL` (10 dollars) a day for all of them together. `LLM_MODE=huggingface` alone costs only for your own use.
+
+1. Set up the model as for Fresh Start: the secret `winnowbox-hf` and the repository variable `LLM_MODE=huggingface` (this also gives Fresh Start on your own mailbox the real model). Then set the repository variable `HOSTED_AI=1`.
+2. `LLM_MODEL` must be a model with a price in `app/ai/hosted.py` (`PRICES`): today only the default, `openai/gpt-oss-20b:deepinfra`. Another one is not offered, because it would look free. Check the price there against the provider's before switching on.
+3. Set `HOSTED_AI_DAILY_USD` (each person) and `HOSTED_AI_DAILY_USD_ALL` (everyone) if 10 dollars a day is not right, then deploy.
+4. Cap the spending at Hugging Face as well (above).
+5. People who connected their own Gmail also need `CONNECTED_GMAIL_AI`; without it no AI reads their mail, switch or not.
+
+The cost of each request is counted from the tokens the provider reports, reserved at the most it can be before asking. You are alerted when half of everyone's limit is used, and when all of it is (once a day each). You have no limit, and your use doesn't count towards everyone's. `FRESH_START_DEMO_LIMIT` and `FRESH_START_DAILY_LIMIT` now limit only the built-in sorter of sample mailboxes, which costs nothing.
 
 ### People's own AI accounts
 
@@ -389,7 +406,7 @@ The app logs every unhandled error with its stack frames and exception type only
 
 - Put `alert_email = "you@example.com"` in your private `winnowbox.tfvars` (never in the repository) and apply as in step 4. It adds the Error Reporting and Monitoring APIs, an email notification channel "Winnowbox error alerts (email)" and an alert policy "Winnowbox: error in logs". The policy fires on any log entry of severity ERROR or worse from the `winnowbox` service, sends at most one email per 30 minutes, and closes itself after a day. Leave `alert_email` empty to skip the alert.
 - Look at the errors: [jf4.dev/winnowbox-logs](https://jf4.dev/winnowbox-logs) opens Error Reporting for the service. For raw logs, use Logs Explorer with `resource.type="cloud_run_revision" resource.labels.service_name="winnowbox" severity>=ERROR`.
-- **Alerts to you** use the same policy, as entries that start "Winnowbox owner alert:". One is sent when the daily AI limit for everyone is reached (once a day), and one when sign-ups jump: more than 10 new accounts in an hour, at most once an hour. Change the 10 with `gh variable set SIGNUP_ALERT_PER_HOUR --body 25` and deploy. Because the policy emails at most once per 30 minutes, an alert right after another error may not send its own email: the entry is still in the log.
+- **Alerts to you** use the same policy, as entries that start "Winnowbox owner alert:". One is sent when the daily AI limit for everyone is reached (once a day), two for the hosted AI (at half and at all of everyone's limit, once a day each), and one when sign-ups jump: more than 10 new accounts in an hour, at most once an hour. Change the 10 with `gh variable set SIGNUP_ALERT_PER_HOUR --body 25` and deploy. Because the policy emails at most once per 30 minutes, an alert right after another error may not send its own email: the entry is still in the log.
 - Test the alert without touching the app (this sends one email): `gcloud logging write winnowbox-test-error --project YOUR_PROJECT --severity ERROR --payload-type json --monitored-resource-type cloud_run_revision --monitored-resource-labels service_name=winnowbox,revision_name=test,location=YOUR_REGION '{"severity":"ERROR","message":"TEST: winnowbox error alert check\nTraceback (most recent call last):\n  File \"/app/x.py\", line 1, in f\nRuntimeError","serviceContext":{"service":"winnowbox"}}'`
 
 ## 13. Remove everything

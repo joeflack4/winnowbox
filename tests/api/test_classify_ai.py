@@ -12,16 +12,16 @@ import pytest
 
 from app.ai.adapters import _error_of
 from app.ai.base import LlmNotConfigured, LlmRefused
-from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, HOSTED_NOT_YET, NO_AI_ON_CONNECTED
+from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, HOSTED_NAME, NO_AI_ON_CONNECTED
 from tests.api import test_gmail_connection
 from tests.api.runhelpers import advance, freeze, install_recorder, names_of
 from tests.api.test_ai_accounts import add_key, choose, rows
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
+from tests.api.test_hosted_ai import Spy, holds, person, spent, switch, user_id
 from tests.api.test_isolation import sign_up
 from tests.api.test_skill_model import INJECTION, real_owner
 from tests.api.test_together import mail
 from tests.conftest import Wb, WbFactory
-from tests.pgfixtures import system_connect
 
 google = test_gmail_connection.google  # the fixture: a stand-in for Google
 
@@ -305,18 +305,33 @@ async def test_the_switch_holds_for_one_account_and_the_page_that_says_claude_se
     assert (await wb.get("/api/ai")).json()["classify_with_chosen"] is False
 
 
-async def test_the_hosted_ai_does_not_classify_until_its_agreement_says_so(live: Wb) -> None:
-    bea = await sign_up(live, features=["inbox"])
-    async with await system_connect(live.dsn) as conn:
-        await conn.execute(
-            "insert into ai_choice (user_id, mode, updated_at) "
-            "select id, 'hosted', now() from users where email = 'bea@example.com'"
-        )
-        await conn.commit()
-    r = await classify_all(bea)
-    assert r.json()["error"]["message"] == HOSTED_NOT_YET
-
-
 def test_a_filtered_input_is_not_a_bad_key() -> None:
     body = {"error": {"code": 403, "metadata": {"flagged_input": "..."}}}
     assert isinstance(_error_of(403, body), LlmRefused) and isinstance(_error_of(403, {}), LlmNotConfigured)
+
+
+async def test_classify_on_the_hosted_ai_counts_each_call_and_the_limit_leaves_no_run(make_wb: WbFactory) -> None:
+    wb = await make_wb(env={"SIGNUPS_OPEN": "1", "HOSTED_AI_DAILY_USD": "0.001"})
+    spy = wb.app.state.hosted_llm = Spy()
+    bea = await person(wb)
+    await switch(bea)
+    status = (await bea.get("/api/status")).json()["classify"]
+    assert (status["by"], status["name"], status["ai"].startswith("hosted:")) == ("ai", HOSTED_NAME, True)
+    first = (await classify_all(bea)).json()
+    assert first["runs"][0]["status"] == "completed" and first["ai"] == status["ai"]
+    bea_id = await user_id(wb)
+    one = await spent(wb, bea_id)
+    assert one > 0 and await holds(wb) == 0
+    done = first["runs"][0]["thread_ids"]
+    for _ in range(40):
+        r = await classify_all(bea, skip_thread_ids=done, ai=first["ai"])
+        if r.status_code != 202:
+            break
+        done += [t for run in r.json()["runs"] for t in run["thread_ids"]]
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "rate_limited")
+    assert "limit for Winnowbox's hosted AI is used up" in r.json()["error"]["message"]
+    assert await rows(wb, "select 1 from runs where status <> 'completed'") == [] and await holds(wb) == 0
+    calls = len(spy.asked)
+    assert calls == len(await rows(wb, "select 1 from runs")) and await spent(wb, bea_id) <= 1000
+    await switch(bea, on=False)
+    assert (await classify_all(bea, ai=first["ai"])).status_code == 422 and len(spy.asked) == calls

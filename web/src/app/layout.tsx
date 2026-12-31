@@ -259,7 +259,7 @@ function InboxTools() {
             open={asking}
             onOpenChange={setAsking}
             title={`${classifyLabel} with ${classify?.name ?? "your AI"}?`}
-            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}. You can stop it part way; what is done is kept.`}
+            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}. You can stop it part way; what is done is kept.`}
             confirmLabel={classifyLabel}
             tone="primary"
             onConfirm={() => void startClassifyAll()}

@@ -25,6 +25,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from app.ai.base import LlmError, LlmRefused
+from app.ai.hosted import HostedProvider
 from app.ai.who import gate_allows, who_answers
 from app.api import schemas as s
 from app.api import skill_runs
@@ -95,7 +96,11 @@ MAX_NEW_LABEL_CHARS = 40
 NO_AI_ON_CONNECTED = "This Winnowbox doesn't let any AI read a connected Gmail."
 CLICKS_ONLY = "On a connected Gmail, Classify all is off: tick the emails you want and click Classify."
 CHOOSE_FIRST = "Choose who answers first: connect your AI in Settings, under Your AI, then classify."
-HOSTED_NOT_YET = "Classify doesn't work with Winnowbox's hosted AI yet. Choose your own AI account in Settings."
+HOSTED_NOT_USABLE = (
+    "Winnowbox's hosted AI can't be used right now. Check it in Settings, under AI and your email: you may be asked "
+    "to agree again."
+)
+HOSTED_NAME = "Winnowbox's hosted AI"
 LOCAL_NOT_YET = "Classify can't run on a model on your own computer yet. Choose another AI in Settings."
 NOT_USABLE = "The AI you chose can't be used right now. Check it in Settings, under Your AI."
 NO_LABELS = (
@@ -142,10 +147,8 @@ async def classify_by(request: Request, conn: AsyncConnection[Any], *, every: bo
         return ClassifyBy(problem=CLICKS_ONLY if every and gate_allows(config, "skill") else NO_AI_ON_CONNECTED)
     if who.mode == "local":
         return ClassifyBy(problem=LOCAL_NOT_YET)
-    if who.mode == "hosted":  # not until what a person agrees to for the hosted AI names Classify (#253)
-        return ClassifyBy(problem=HOSTED_NOT_YET)
     if not who.provider.available:
-        return ClassifyBy(problem=NOT_USABLE)
+        return ClassifyBy(problem=HOSTED_NOT_USABLE if who.mode == "hosted" else NOT_USABLE)
     return ClassifyBy(runner=ModelRunner(who.provider, own=who.own, passes_on=who.passes_on))
 
 
@@ -156,7 +159,8 @@ async def classify_status(request: Request, conn: AsyncConnection[Any]) -> s.Cla
         return s.ClassifyStatus(by="blocked", reason=some.problem, all_reason=every.problem)
     if some.runner is None:  # "default" is sent back too: a page that says Claude never sends to another
         return s.ClassifyStatus(by="default", ai=DEFAULT_AI, all_reason=every.problem)
-    return s.ClassifyStatus(by="ai", name=some.runner.provider.name, ai=some.label, all_reason=every.problem)
+    name = HOSTED_NAME if some.label.startswith("hosted:") else some.runner.provider.name
+    return s.ClassifyStatus(by="ai", name=name, ai=some.label, all_reason=every.problem)
 
 
 def _labels(names: Sequence[str], rules: ClassificationRules) -> list[RunLabel]:
@@ -330,13 +334,33 @@ def classify_items(names: Sequence[str], text: str, ids: Sequence[str], *, new_l
     return items
 
 
+@dataclass(frozen=True)
+class _Request:
+    """One call, built before its run is recorded so that the hosted AI's money is reserved with it."""
+
+    system: str
+    user: str
+    schema: dict[str, Any]
+    max_tokens: int
+    new_labels: bool
+
+
 async def _record(
-    request: Request, action: ActionDef, group: list[JobThread], *, apart: bool, ai: str
+    request: Request,
+    action: ActionDef,
+    group: list[JobThread],
+    runner: ModelRunner,
+    call: _Request,
+    *,
+    apart: bool,
+    ai: str,
 ) -> tuple[Run | None, str]:
     """The run, held by this request ("applying": no queue fires it, and if this instance dies it becomes
     "unknown"). No subjects are kept. ``(run, _)``: these emails are already being classified."""
     run_id, now = new_run_id(), clock.now()
     ids = [j.id for j in group]
+    hosted = runner.provider if isinstance(runner.provider, HostedProvider) else None
+    refused: str | None = None
     async with own_connection(request) as conn:
         try:
             await conn.execute(
@@ -351,7 +375,14 @@ async def _record(
                     "insert into run_threads (run_id, thread_id, action_id) values (%s, %s, %s)",
                     (run_id, thread_id, action.id),
                 )
-            await conn.commit()
+            if hosted is not None:  # counted with the run: a refused call leaves neither
+                refused = await hosted.reserve(
+                    conn, system=call.system, user=call.user, schema=call.schema, max_tokens=call.max_tokens
+                )
+            if refused:
+                await conn.rollback()
+            else:
+                await conn.commit()
         except UniqueViolation:
             await conn.rollback()
             cur = await conn.execute(
@@ -363,6 +394,9 @@ async def _record(
             if found is None:
                 raise ApiError(409, "run_active", "Classify is already running on these emails") from None
             return found, found.id
+    if refused and hosted is not None:
+        await hosted.refused(refused)  # tells the owner when it is everyone's limit
+        raise ApiError(429, "rate_limited", skill_runs._HOSTED_REFUSALS[refused])
     return None, run_id
 
 
@@ -462,13 +496,25 @@ async def classify_on_model(
                 deferred += [j.id for j in group]
                 continue
             assert current.runner is not None
-            existing, run_id = await _record(request, action, group, apart=apart, ai=current.label)
+            # A model never names a label for email that gives orders.
+            new_labels = start.rules.allow_new_labels and not apart
+            system, user, schema = classify_request(start, _emails(group, found.threads), new_labels=new_labels)
+            call = _Request(system, user, schema, 1000 + 60 * len(group), new_labels)
+            try:
+                existing, run_id = await _record(
+                    request, action, group, current.runner, call, apart=apart, ai=current.label
+                )
+            except ApiError:
+                if number == 0:  # nothing was done yet: say why. Else the next request does.
+                    raise
+                deferred += [j.id for j in group]
+                continue
             if existing is not None:
                 runs.append(existing)
                 continue
             run, unlabelled, again = await _classify_group(
-                request, gmail, current.runner, start, run_id, group, found.threads,
-                apart=apart, applied=applied_threads, deadline=deadline,
+                request, gmail, current.runner, start, run_id, group, call,
+                applied=applied_threads, deadline=deadline,
             )  # fmt: skip
             runs.append(run)
             unsorted += unlabelled
@@ -508,24 +554,21 @@ async def _classify_group(
     start: _Start,
     run_id: str,
     group: list[JobThread],
-    threads: dict[str, GmailThread],
+    call: _Request,
     *,
-    apart: bool,
     applied: list[GmailThread],
     deadline: float,
 ) -> tuple[Run, list[str], list[str]]:
     """Ask about ``group``, apply what passes the checks and end the run. Also the emails left without a label, and
     those to ask about again one at a time (a call with several gave nothing usable)."""
     ids = [j.id for j in group]
-    # A model never names a label for email that gives orders.
-    new_labels = start.rules.allow_new_labels and not apart
+    new_labels = call.new_labels
     try:
-        system, user, schema = classify_request(start, _emails(group, threads), new_labels=new_labels)
         reply = await runner.provider.complete(
-            system=system,
-            user=user,
-            schema=schema,
-            max_tokens=1000 + 60 * len(group),
+            system=call.system,
+            user=call.user,
+            schema=call.schema,
+            max_tokens=call.max_tokens,
             seconds=deadline - time.monotonic(),
         )
         items = classify_items(start.names, reply.text, ids, new_labels=new_labels)
@@ -547,6 +590,9 @@ async def _classify_group(
     except BaseException:  # the request is being cancelled: still don't leave the run in progress
         await asyncio.shield(_finish(request, run_id, "failed", None, "unexpected", None))
         raise
+    finally:
+        if isinstance(runner.provider, HostedProvider):
+            await asyncio.shield(runner.provider.release())  # nothing is left to give back once it was asked
     run = await _finish(request, run_id, status, outcome, code, message)
     return run, [t for t in ids if t not in handled], []
 

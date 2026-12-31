@@ -31,6 +31,7 @@ from app.fresh_start.labels import RunLabel
 from app.fresh_start.learn import Lesson
 from app.fresh_start.llm import (
     LlmBusy,
+    LlmDailyLimit,
     LlmDown,
     LlmError,
     LlmNotConfigured,
@@ -72,6 +73,7 @@ monotonic = time.monotonic  # a module attribute so tests can move time
 
 _REASONS: tuple[tuple[type[LlmError], str], ...] = (
     (LlmNotConfigured, "not_configured"),
+    (LlmDailyLimit, "daily_limit"),
     (LlmOutOfCredit, "out_of_credit"),
     (LlmBusy, "busy"),
     (LlmDown, "provider_down"),
