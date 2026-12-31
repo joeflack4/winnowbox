@@ -17,7 +17,7 @@ from fastapi import Query, Request, Response
 from psycopg import AsyncConnection
 
 from app.ai.local import LocalProvider
-from app.ai.who import who_answers
+from app.ai.who import Answerer, who_answers
 from app.api import schemas as s
 from app.api.common import (
     Cfg,
@@ -90,10 +90,12 @@ def _deployed(request: Request) -> Config:
     return config
 
 
-def _limits(request: Request, *, own: bool = False) -> Limits:
-    """On a person's own AI account nothing of Winnowbox's is counted or used up."""
+def _limits(request: Request, who: Answerer) -> Limits:
+    """These two limits are for the built-in sorter. On a person's own AI account nothing of Winnowbox's is counted,
+    the hosted AI has its money limits instead (``app/ai/hosted.py``), and the owner has none."""
     config = _deployed(request)
-    return Limits(config.fresh_start_demo_limit, config.fresh_start_daily_limit, counted=not own)
+    counted = not (who.own or who.hosted or request.state.user.is_owner)
+    return Limits(config.fresh_start_demo_limit, config.fresh_start_daily_limit, counted=counted)
 
 
 # ---------------------------------------------------------------- views
@@ -150,7 +152,7 @@ async def overview(request: Request, config: Cfg) -> Response:
         own = classify_label_names(labels, await get_grouping_settings(conn))
     matched = match_presets(own)
     who = await who_answers(request, "fresh_start")
-    provider, limits, used = who.provider, _limits(request), await store.used_emails(db)
+    provider, limits, used = who.provider, _limits(request, who), await store.used_emails(db)
     latest = await store.latest_run(db)
     return answer(
         s.FreshStartOverview(
@@ -159,6 +161,8 @@ async def overview(request: Request, config: Cfg) -> Response:
             ai_available=provider.available,
             own_ai=who.own,
             local_ai=isinstance(provider, LocalProvider),
+            hosted_ai=who.hosted,
+            limited=limits.counted,
             provider=s.FreshStartProvider(
                 id=who.label, name=provider.name, model=provider.model, passes_on=who.passes_on
             ),
@@ -256,22 +260,23 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
             if not now.provider.available:
                 return "not_configured"
             # A run with nothing stored was never on anybody's own account.
-            same = now.label == run["ai"] if run["ai"] is not None else not now.own
+            same = now.label == run["ai"] if run["ai"] is not None else not (now.own or now.hosted)
             return None if same and now.label == who.label else "ai_changed"
 
         if isinstance(who.provider, LocalProvider):  # the page reads this run itself (app/api/local_ai.py)
             raise ApiError(409, "ai_unavailable", "This run is read by your computer. Reload the page and continue.")
-        worker = Worker(db, gmail, who.provider, _limits(request, own=who.own), clock.now(), check)
+        worker = Worker(db, gmail, who.provider, _limits(request, who), clock.now(), check)
         places = request.app.state.ai.places
         with gmail_guard(request), places.one(request.state.user.id) if who.own else nullcontext():
             await step(worker, id)
         view = _run_view(await _run_or_404(db, id))
-        await alerts.daily_limit(
-            request.app.state.pool,
-            cap=worker.limits.daily,
-            now=worker.now,
-            refused=view.pause_reason == "daily_limit",
-        )
+        if worker.limits.counted:
+            await alerts.daily_limit(
+                request.app.state.pool,
+                cap=worker.limits.daily,
+                now=worker.now,
+                refused=view.pause_reason == "daily_limit",
+            )
         return stored(view)
 
     return await _once(request, key, handler)

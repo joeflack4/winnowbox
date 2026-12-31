@@ -100,7 +100,7 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
                     ? `The rest would go to ${overview.provider.name}${overview.own_ai ? ", on your own account" : ""}${overview.provider.passes_on ? ", which passes it to the company that runs the model" : ""}.`
                     : "No AI can be used for it now. See Your AI in Settings."
                 }`
-              : pauseWords(run.pause_reason, overview.demo.limit, overview.own_ai)}
+              : pauseWords(run.pause_reason, overview.demo.limit, overview.own_ai, overview.hosted_ai)}
           </Banner>
         ) : null}
         {run.status === "ready" && run.total === 0 ? <p className="text-sm text-muted">No unlabelled emails were found.</p> : null}

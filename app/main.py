@@ -37,6 +37,7 @@ from app.api import (
     freshstart,
     gmail_connection,
     google,
+    hosted,
     images,
     inbox,
     labels,
@@ -62,6 +63,7 @@ Send = Callable[[Message], Awaitable[None]]
 ROUTERS: tuple[APIRouter, ...] = (
     session.router,
     skill_library.router,
+    hosted.router,
     account.router,
     google.router,
     gmail_connection.router,

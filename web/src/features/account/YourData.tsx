@@ -17,7 +17,6 @@ export function YourData({ user }: { user: AccountUser }) {
   const [deleting, setDeleting] = useState(false);
   return (
     <div>
-      <h3 className="mb-2 text-sm font-medium text-text">Your data</h3>
       <p className="mb-2 text-xs text-muted">
         Export a file with what Winnowbox stores about your account. Passwords and keys are never in it. Read the drafts of the{" "}
         <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={link}>

@@ -54,6 +54,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0020_skill_daily.sql",
             "0021_action_together.sql",
             "0022_ai_accounts.sql",
+            "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
         ]
         assert await migrate(c) == []
@@ -79,6 +80,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0020_skill_daily.sql",
             "0021_action_together.sql",
             "0022_ai_accounts.sql",
+            "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
         ]
     finally:
@@ -143,10 +145,11 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0020_skill_daily.sql",
             "0021_action_together.sql",
             "0022_ai_accounts.sql",
+            "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 21}
+        assert await cur.fetchone() == {"n": 22}
     finally:
         for c in conns:
             await c.close()

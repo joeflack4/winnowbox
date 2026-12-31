@@ -14,6 +14,8 @@ from tests.api import test_gmail_connection
 from tests.api.runhelpers import install_recorder
 from tests.api.test_ai_accounts import RUN, rows, stand_in
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
+from tests.api.test_hosted_ai import setup as hosted_setup
+from tests.api.test_hosted_ai import switch as hosted_switch
 from tests.api.test_isolation import sign_up
 from tests.api.test_no_mail_on_server import whole_database
 from tests.api.test_skill_library import add
@@ -223,3 +225,27 @@ async def test_a_job_on_the_owners_computer_takes_none_of_the_runners_places(mak
     r = await wb.post("/api/classify-all")
     assert r.status_code in (200, 202), r.text
     assert len(runner.jobs) == 1  # started at once, not left queued behind the job
+
+
+async def test_a_local_model_uses_none_of_the_hosted_ais_money_or_places(make_wb: WbFactory) -> None:
+    wb, spy = await hosted_setup(make_wb)
+    bea = await sign_up(wb, features=["inbox", "fresh_start"])
+    hosted = (await hosted_switch(bea))["version"]
+    await use_local(bea)
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert view["reader"] == "local" and view["on"] is False and view["recipients"] == []
+    started, action = await ask(bea, 2)
+    assert (await post(bea, started["local_job"], answer_for(started["local_job"]))).status_code == 200
+    run = (await bea.post("/api/fresh-start/runs", {**RUN, "limit": 3})).json()
+    assert (await bea.post(f"/api/local-ai/fresh-start/runs/{run['id']}/next")).json()["job"]
+    for table in ("ai_spend", "ai_spend_holds", "ai_spend_everyone"):
+        assert await rows(wb, f"select 1 from {table}") == [], table
+    assert spy.asked == [] and not wb.app.state.ai.hosted_places.busy
+    # A click that began on the hosted AI doesn't go on to this computer, nor the other way round.
+    section = (await bea.inbox())["sections"][0]
+    body = {"thread_ids": section["thread_ids"][-1:], "section_key": section["key"], "ai": f"hosted:{hosted}"}
+    changed = await bea.post(f"/api/actions/{action['id']}/run", body)
+    assert changed.status_code == 422 and "changed" in changed.json()["error"]["message"]
+    await hosted_switch(bea)
+    changed = await bea.post(f"/api/actions/{action['id']}/run", body | {"ai": "own:Your computer"})
+    assert changed.status_code == 422 and spy.asked == []

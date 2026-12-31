@@ -65,7 +65,7 @@ def test_spec_is_valid_openapi() -> None:
 def test_every_route_has_unique_operation_id() -> None:
     ids = [op["operationId"] for p in SPEC["paths"].values() for op in p.values() if isinstance(op, dict)]
     assert len(ids) == len(set(ids))
-    assert len(ids) == 93  # frozen: adding or removing a route needs the lead's sign-off
+    assert len(ids) == 96  # frozen: adding or removing a route needs the lead's sign-off
 
 
 def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
@@ -84,6 +84,7 @@ def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
         "testAiKey",
         "removeAiKey",
         "chooseAi",
+        "switchHostedAi",  # harmless to repeat
         "startOpenRouter",
         "finishOpenRouter",
         # A job is its own and used once; a stored response would hold a prompt or an answer.
@@ -98,6 +99,7 @@ def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
         "testGmailAddMessage",
         "testRunnerComplete",
         "testClock",
+        "testHostedAi",
     }
     for path, item in SPEC["paths"].items():
         for method, op in item.items():

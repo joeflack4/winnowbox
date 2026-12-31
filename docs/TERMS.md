@@ -26,7 +26,7 @@ Don't:
 - overload the service;
 - use it to break the law, or put other people's private information or unlawful content in it.
 
-There are limits on sign-ups, sign-in tries, changes and AI reading. The owner may limit, suspend or remove an account that breaks these terms or puts the service at risk.
+There are limits on sign-ups, sign-in tries, changes and AI reading. The hosted AI, which you choose to switch on, has a daily limit shown in Settings; it may be lowered, or the hosted AI withdrawn, at any time. The owner may limit, suspend or remove an account that breaks these terms or puts the service at risk.
 
 ## AI suggestions
 

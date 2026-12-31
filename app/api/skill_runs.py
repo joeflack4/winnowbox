@@ -16,7 +16,6 @@ import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
-from datetime import date
 from functools import partial
 from typing import Any
 
@@ -25,6 +24,8 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 
 from app import skill_library
+from app.ai.base import LlmRefused
+from app.ai.hosted import HostedProvider
 from app.ai.local import LocalProvider
 from app.ai.places import Places
 from app.ai.who import who_answers
@@ -32,7 +33,7 @@ from app.api import local_jobs
 from app.api.common import own_connection
 from app.api.images import off_loop
 from app.api.local_skill import drop_earlier, make_job
-from app.core import alerts, clock
+from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
 from app.domain.models import ActionDef, Run, RunOutcome
@@ -41,6 +42,7 @@ from app.fresh_start.detect import gives_instructions
 from app.fresh_start.llm import (
     FakeProvider,
     LlmBusy,
+    LlmDailyLimit,
     LlmDown,
     LlmError,
     LlmNotConfigured,
@@ -50,7 +52,7 @@ from app.fresh_start.llm import (
 from app.gmail.base import GmailMessage, GmailThread
 from app.runner.base import JobSpec, JobThread
 from app.runner.jobspec import build_job_spec, hash_nonce, library_text, make_nonce, new_run_id
-from app.runner.model import MODEL_MIN_SECONDS, ModelRunner, SkillStandIn
+from app.runner.model import MAX_ANSWER_TOKENS, MODEL_MIN_SECONDS, ModelRunner, SkillStandIn, model_request
 from app.runner.store import build_result_json, fetch_run, transition
 from app.skill_library.answers import AnswerInvalid
 
@@ -60,6 +62,8 @@ logger = logging.getLogger("winnowbox.skills")
 
 #: Skills being answered at once in the whole app.
 MAX_AT_ONCE = 2
+#: Of a subject, as much as is sent (a stranger writes it).
+MAX_SUBJECT_CHARS = 500
 #: How much of one message's source (plain or HTML) is read, and of all the messages of one run together.
 MAX_SOURCE_CHARS = 200_000
 MAX_RUN_SOURCE_CHARS = 2_000_000
@@ -68,6 +72,7 @@ _FAILURES: tuple[tuple[type[LlmError], str], ...] = (
     (LlmNotConfigured, "ai_not_configured"),
     (LlmOutOfCredit, "ai_out_of_credit"),
     (LlmBusy, "ai_busy"),
+    (LlmDailyLimit, "ai_busy"),  # reserved before the run is recorded, so this is not expected
     (LlmDown, "ai_down"),
 )
 
@@ -96,18 +101,25 @@ def ai_changed() -> ApiError:
 
 
 def who_label(model: ModelRunner | None) -> str:
-    """Who answers, as said to the browser: whose account and which company."""
+    """Who answers, as said to the browser: whose account and which company. A repeat that sends back another one
+    is refused, so a changed choice or a withdrawn agreement stops the rest of a click."""
     if model is None:
         return "none"
+    if isinstance(model.provider, HostedProvider) and model.provider.version is not None:
+        return f"hosted:{model.provider.version}"  # the text agreed to names the model too
     return f"{'own' if model.own else 'winnowbox'}:{model.provider.name}"
 
 
 def place_for(request: Request, model: ModelRunner) -> AbstractContextManager[None]:
-    """One of the places for a skill being answered: a person's own account has its own (``app/ai/places.py``)."""
-    if not model.own:
+    """One of the places for a skill being answered (``app/ai/places.py``). Own accounts and the hosted AI give each
+    person one place at a time, out of a few for all of them; the owner's places on the deployment's model are apart,
+    so nobody can fill them."""
+    accounts = request.app.state.ai
+    user = request.state.user
+    if not model.own and user.is_owner:
         return one_of_few(request)
-    places: Places = request.app.state.ai.places
-    return places.one(request.state.user.id)
+    places: Places = accounts.places if model.own else accounts.hosted_places
+    return places.one(user.id)
 
 
 @contextmanager
@@ -129,12 +141,6 @@ def too_slow() -> ApiError:
     """Said before the model is asked, so nothing was sent and nothing was taken."""
     message = "Reading the emails took too long to still ask the AI. Try again, with fewer emails."
     return ApiError(502, "gmail_unavailable", message)
-
-
-def _units(inputs: list[JobThread]) -> int:
-    """What the run takes of everyone's daily AI limit, shared with Fresh Start: its pass 2 reads about 2,000
-    characters of an email and counts it as 4."""
-    return max(4, sum(len(t.text or "") for t in inputs) // 500)
 
 
 def _capped(message: GmailMessage, limit: int) -> tuple[GmailMessage, bool]:
@@ -184,34 +190,37 @@ def _prepare(skill: skill_library.Skill, threads: list[tuple[JobThread, GmailThr
     for job, thread, parsed in group:
         # Whole, or for the next call: only an email too big for a call of its own is cut.
         text, too_long = library_text(skill, thread, 1, parsed)
-        if inputs and size + len(text) > skill_library.MAX_TEXT_CHARS:
+        subject = job.subject[:MAX_SUBJECT_CHARS]
+        if inputs and size + len(text) + len(subject) > skill_library.MAX_TEXT_CHARS:
             later.append(job.id)
             continue
-        size += len(text)
+        size += len(text) + len(subject)
         inputs.append(
-            JobThread(id=job.id, subject=job.subject, last_message_from_owner=job.last_message_from_owner, text=text)
+            JobThread(id=job.id, subject=subject, last_message_from_owner=job.last_message_from_owner, text=text)
         )
         if too_long or job.id in shortened:
             cut.append(job.id)
     return _Prepared(inputs, flagged, cut, later)
 
 
-@dataclass(frozen=True)
-class _Taken:
-    day: date
-    units: int
+#: What a person is told when the hosted AI won't take a request (``app/ai/hosted.py``). Nothing was sent.
+_HOSTED_REFUSALS = {
+    "person": "Today's limit for Winnowbox's hosted AI is used up. Use your own AI (Settings), or try again tomorrow.",
+    "everyone": "Winnowbox's hosted AI has reached today's limit for everyone. Use your own AI (Settings), "
+    "or try again tomorrow.",
+    "busy": "Too many of your requests are running. Try again when one has finished.",
+    "off": "Winnowbox's hosted AI is switched off for your account.",
+}
 
 
 async def _start(
-    request: Request, config: Config, action: ActionDef, ids: list[str], units: int, *, limited: bool, ai: str
-) -> tuple[Run | None, _Taken | None, str]:
-    """The run, and what it takes of the day's limits, together: a refused or repeated run takes nothing. On the
-    person's own AI account (not ``limited``) there are none to take.
-
-    ``(None, taken, run_id)``: go on and ask. ``(run, None, _)``: this is already being answered."""
-    run_id, now = new_run_id(), clock.now()
-    day = now.date()
+    request: Request, action: ActionDef, ids: list[str], run_id: str, runner: ModelRunner, job: JobSpec, *, ai: str
+) -> Run | None:
+    """Record the run. On the hosted AI its cost is reserved in the same transaction: a refused or repeated run
+    takes nothing. ``None``: go on and ask. A run: this is already being answered."""
+    now = clock.now()
     refused: str | None = None
+    hosted = runner.provider if isinstance(runner.provider, HostedProvider) else None
     async with own_connection(request) as conn:
         try:
             # "applying": held by this request. No queue fires it and no callback can report on it, and if this
@@ -227,20 +236,14 @@ async def _start(
                     "insert into run_threads (run_id, thread_id, action_id) values (%s, %s, %s)",
                     (run_id, thread_id, action.id),
                 )
-            row = None
-            if limited:
-                cur = await conn.execute("select skill_take_run(%s, %s) as ok", (day, config.skills_daily_limit))
-                row = await cur.fetchone()
-                if row is None or not row["ok"]:
-                    refused = "skills"
-            if limited and not refused:
-                cur = await conn.execute(
-                    "select fresh_start_take_units(%s, %s, %s) as taken",
-                    (day, units, config.fresh_start_daily_limit),
-                )
-                row = await cur.fetchone()
-                if row is None or row["taken"] != units:
-                    refused = "everyone"
+            if hosted is not None:
+                system, user, schema = model_request(job)
+                try:
+                    refused = await hosted.reserve(
+                        conn, system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS
+                    )
+                except LlmRefused:
+                    refused = "too_big"
             if refused:
                 await conn.rollback()
             else:
@@ -255,23 +258,19 @@ async def _start(
             found = None if row is None else await fetch_run(conn, row["run_id"])
             if found is None:
                 raise ApiError(409, "run_active", "That skill is already running on this email") from None
-            return found, None, found.id
-    if refused == "skills":  # their own limit: the owner's alert is for the units everyone shares
-        raise ApiError(429, "rate_limited", "Today's limit for skill runs is used up. Try again tomorrow.")
-    if refused:
-        await alerts.daily_limit(request.app.state.pool, cap=config.fresh_start_daily_limit, now=now, refused=True)
-        raise ApiError(429, "rate_limited", "Today's AI limit is used up. Try again tomorrow.")
-    return None, _Taken(day, units) if limited else None, run_id
+            return found
+    if refused and hosted is not None:
+        if refused == "too_big":
+            message = "These emails are too long to send to the AI in one go. Run it on fewer of them."
+            raise ApiError(422, "validation_error", message)
+        await hosted.refused(refused)  # tells the owner when it is everyone's limit
+        raise ApiError(429, "rate_limited", _HOSTED_REFUSALS[refused])
+    return None
 
 
-async def _finish(
-    request: Request, run_id: str, *, outcome: RunOutcome | None, error: str | None, back: _Taken | None
-) -> Run:
-    """End the run. ``back``: what the day gets back, when nothing was spent."""
+async def _finish(request: Request, run_id: str, *, outcome: RunOutcome | None, error: str | None) -> Run:
+    """End the run."""
     async with own_connection(request) as conn:
-        if back is not None:
-            await conn.execute("select skill_return_run(%s)", (back.day,))
-            await conn.execute("select fresh_start_return_units(%s, %s)", (back.day, back.units))
         stored = await transition(
             conn,
             run_id,
@@ -322,45 +321,45 @@ async def run_now(
         async with own_connection(request) as conn:
             if await local_jobs.full(conn, now=clock.now()):
                 raise ApiError(429, "rate_limited", local_jobs.FULL)
-    found, taken, run_id = await _start(
-        request, config, action, ids, _units(inputs), limited=not runner.own, ai=who_label(runner)
+    run_id = new_run_id()
+    job: JobSpec = build_job_spec(
+        run_id=run_id,
+        nonce="",
+        kind="skill",
+        action=action,
+        args=None,
+        threads=inputs,
+        rules=None,
+        delivery="callback",
+        public_base_url=config.public_base_url,
     )
+    found = await _start(request, action, ids, run_id, runner, job, ai=who_label(runner))
     if found is not None:
         return found, prepared.later
 
     answer: dict[str, Any] | None = None
     error: str | None = None
-    back: _Taken | None = None
     try:
-        job: JobSpec = build_job_spec(
-            run_id=run_id,
-            nonce="",
-            kind="skill",
-            action=action,
-            args=None,
-            threads=inputs,
-            rules=None,
-            delivery="callback",
-            public_base_url=config.public_base_url,
-        )
         if local:  # the person's browser asks the model: the run waits for what it brings back
             run = await make_job(request, skill, job, prepared.flagged, prepared.cut, left_out, threads)
             return run, prepared.later
         answer = await runner.answer(job, seconds=deadline - time.monotonic())
     except LlmError as exc:
         error = next(code for kind, code in _FAILURES if isinstance(exc, kind))
-        back = None if exc.maybe_spent else taken
     except AnswerInvalid:
         error = "result_invalid"
     except Exception as exc:
         logger.error("skill run failed: %s", type(exc).__name__)  # never its words: they could quote mail
         error = "unexpected"
     except BaseException:  # the request is being cancelled: still don't leave the run in progress
-        await asyncio.shield(_finish(request, run_id, outcome=None, error="unexpected", back=None))
+        await asyncio.shield(_finish(request, run_id, outcome=None, error="unexpected"))
         raise
+    finally:
+        if isinstance(runner.provider, HostedProvider):
+            await asyncio.shield(runner.provider.release())  # nothing is left to give back once it was asked
 
     outcome = RunOutcome(applied=len(sent), skipped=len(left_out), failed=0) if answer is not None else None
-    run = await _finish(request, run_id, outcome=outcome, error=error, back=back)
+    run = await _finish(request, run_id, outcome=outcome, error=error)
     if answer is not None:
         answer |= {
             "type": skill.answer,

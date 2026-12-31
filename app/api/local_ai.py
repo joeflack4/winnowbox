@@ -191,7 +191,7 @@ async def next_step(id: UUID, request: Request, gmail: Gm, config: Cfg) -> Respo
     async def check() -> str | None:
         return None if run["ai"] == who.label else "ai_changed"
 
-    worker = Worker(db, gmail, who.provider, _limits(request, own=True), clock.now(), check)
+    worker = Worker(db, gmail, who.provider, _limits(request, who), clock.now(), check)
     async with own_connection(request) as conn:
         if await local_jobs.full(conn, now=clock.now()):
             raise ApiError(429, "rate_limited", local_jobs.FULL)

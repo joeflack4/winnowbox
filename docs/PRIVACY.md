@@ -33,6 +33,9 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
+| While a model on your own computer is being asked: which emails the request is for (their numbers, never their text) | Until it is answered or stopped, else about half an hour at most while the server runs |
+| If you switched on the hosted AI: when you agreed, and to which version of the text | Until you delete your account |
+| What your requests to the hosted AI cost, a figure per day. No email text | 90 days, or until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
 | If paid plans are on: the payment provider's number for you, your plan, its state and dates. Never card details | Until you delete your account |
 
@@ -70,6 +73,7 @@ The key is never shown again, never in your export, and never written to a log. 
 | Sign-ups and sign-ins with Google: a keyed hash of the internet address | About a day at most |
 | When an account is deleted within a day of being made: that time, with no name, so that the daily sign-up limit holds | About a day |
 | A count of how much AI reading everyone did each day. It names nobody | Kept |
+| What the hosted AI cost for everyone together each day. It names nobody | 90 days |
 | If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
 | If the help assistant is on: how many questions each account asked it that day, under the made-up id below, and how many everyone did. No question is kept with them | About two days |
 
@@ -99,7 +103,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes you make to your own mailbox | Only for a connected Gmail |
-| Hugging Face, and the company that runs the AI model | See below | Only for the owner's Fresh Start runs and gallery skills, when AI is switched on |
+| Hugging Face, and the company that runs the AI model | See below | Only if you switched on the hosted AI and run a skill or Fresh Start; and for the owner's mailbox, when AI is switched on |
 | The AI provider you connected (and, for Hugging Face and OpenRouter, the company that runs the model) | See below | Only if you chose it, when you run a skill or Fresh Start |
 | The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
@@ -113,9 +117,13 @@ If you connect an AI account and choose it, the text described below under Fresh
 
 While you have chosen none, nothing goes to an account of yours. For anyone but the owner, nothing then goes to an AI (the made-up sample mail has a built-in sorter). For the owner, the deployment's own setup answers as before: Fresh Start and gallery skills go to Hugging Face, as described below. Whatever is chosen here, the owner's Classify and own skills go to Claude.
 
+### The hosted AI
+
+Off for everyone until they switch it on in Settings, Privacy. Turning it on sends the emails you use it on through Winnowbox's servers to Hugging Face, and on to the company that runs the AI model (DeepInfra for the model used today). Winnowbox pays, within a daily limit per person and for everyone together, which the switch shows. What is sent is what the next two sections list, for your emails. Switch it off and nothing more is sent; a request already on its way can't be called back. If the text you agreed to changes, another company runs the model, or you connect your own Gmail after agreeing on a sample mailbox, nothing is sent until you agree again. A skill's answer is not saved. The labels Fresh Start suggests are saved with its run, as in the table above.
+
 ### Fresh Start: what goes to an AI model
 
-Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose. When the owner chose none, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model; when anyone else chose none, it is nobody:
+Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose, a model on your own computer (see below), or the hosted AI if you switched it on. When the owner chose neither, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model (the hosted AI goes the same way); when anyone else chose neither, it is nobody:
 
 - the sender and subject of each email;
 - if you chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
@@ -129,9 +137,9 @@ Winnowbox also marks an email that seems to give the sorting model orders, to wa
 
 ### Gallery skills: what goes to an AI model
 
-For the owner: off unless switched on. For anyone else: only with an AI account of their own that they chose. When a skill from the gallery runs on some emails, Winnowbox sends the AI that answers for you:
+For the owner: off unless switched on. For anyone else: only with an AI account of their own or a model on their own computer that they chose, or the hosted AI that they switched on. When a skill from the gallery runs on some emails, Winnowbox sends the AI that answers for you:
 
-- the skill's instructions, and any extra text the owner gave that button;
+- the skill's instructions, and any extra text given to that button;
 - the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). Never attachments;
 - with the text, only what that skill's page lists:
 

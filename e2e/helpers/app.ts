@@ -45,6 +45,8 @@ export class Hooks {
   /** Report a run's result as the Claude session would. */
   completeRun = (run_id: string, extra: { status?: string; result?: unknown; question?: string; postings?: Posting[] } = {}) =>
     this.post("/api/test/runner/complete", { run_id, ...extra });
+  /** Offer the hosted AI, answered by a stand-in, until the next reset. */
+  hostedAi = () => this.post("/api/test/hosted-ai");
   setClock = (now: string | null) => this.post("/api/test/clock", { now });
   /** Stop the demo runner finishing by itself (its delay is worked out from the clock), so a test decides when. */
   freezeClock = () => this.setClock(new Date().toISOString());

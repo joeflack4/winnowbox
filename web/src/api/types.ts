@@ -1294,6 +1294,27 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/hosted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who reads this person's email, Winnowbox's hosted AI, its daily limit and what is used */
+        get: operations["getHostedAi"];
+        /**
+         * Switch Winnowbox's hosted AI on (agreeing to the shown text) or off
+         * @description On saves when and to which text the person agreed, and chooses the hosted AI. 409 `ai_unavailable` when it isn't offered here or the text has changed. Off takes the choice back to nobody.
+         */
+        put: operations["switchHostedAi"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/choice": {
         parameters: {
             query?: never;
@@ -1591,6 +1612,23 @@ export type paths = {
         put?: never;
         /** Deliver a result for a run as if the Claude session had posted it (same code path as the agent route). */
         post: operations["testRunnerComplete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/test/hosted-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer the hosted AI, answered by a stand-in with no network, until the next reset */
+        post: operations["testHostedAi"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2508,6 +2546,10 @@ export type components = {
             /** @description The person's model is on their own computer. The page reads the run. */
             local_ai?: boolean;
             provider: components["schemas"]["FreshStartProvider"];
+            /** @description Winnowbox's hosted AI reads: its money limit applies. */
+            hosted_ai: boolean;
+            /** @description Whether `demo` applies. */
+            limited: boolean;
             demo: components["schemas"]["FreshStartDemo"];
             max_per_run: number;
             presets: components["schemas"]["PresetLabel"][];
@@ -2664,7 +2706,7 @@ export type components = {
             remaining: number;
         };
         /**
-         * @description Who answers a person's skills and Fresh Start. local and hosted can't be chosen yet.
+         * @description Who answers a person's skills and Fresh Start. local can't be chosen yet; hosted is switched on at /api/ai/hosted.
          * @enum {string}
          */
         AiMode: "none" | "own" | "local" | "hosted";
@@ -2703,6 +2745,39 @@ export type components = {
             mail: components["schemas"]["AiMail"];
             providers: components["schemas"]["AiProvider"][];
             connections: components["schemas"]["AiConnection"][];
+        };
+        /** @description Money is in millionths of a US dollar. Days are UTC. */
+        AiHosted: {
+            available: boolean;
+            unavailable_reason: string | null;
+            /** @description Chosen. With needs_agreement nothing is sent until agreed again. */
+            on: boolean;
+            needs_agreement: boolean;
+            version: string;
+            statement: string;
+            /** Format: date-time */
+            agreed_at: string | null;
+            model: string;
+            model_company: string;
+            /** @enum {string} */
+            reader: "nobody" | "built_in" | "deployment" | "own" | "local" | "hosted";
+            recipients: string[];
+            mail: components["schemas"]["AiMail"];
+            unlimited: boolean;
+            daily_limit_micro_usd: number;
+            used_micro_usd: number;
+            everyone_used_up: boolean;
+            typical_action_micro_usd: number;
+            typical_action_emails: number;
+            typical_action_email_chars: number;
+            actions_per_day: number;
+            actions_left: number;
+            /** Format: date-time */
+            resets_at: string;
+        };
+        AiHostedRequest: {
+            on: boolean;
+            version?: string | null;
         };
         AiKeyRequest: {
             key: string;
@@ -5088,6 +5163,58 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    getHostedAi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiHosted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    switchHostedAi: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiHostedRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiHosted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
     chooseAi: {
         parameters: {
             query?: never;
@@ -5566,6 +5693,24 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    testHostedAi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     testClock: {

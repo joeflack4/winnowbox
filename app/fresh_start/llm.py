@@ -22,6 +22,7 @@ import httpx
 from app.ai.adapters import MAX_REPLY_BYTES, OpenAiStyle
 from app.ai.base import (
     LlmBusy,
+    LlmDailyLimit,
     LlmDown,
     LlmError,
     LlmNotConfigured,
@@ -39,6 +40,7 @@ __all__ = [
     "FakeProvider",
     "HuggingFaceProvider",
     "LlmBusy",
+    "LlmDailyLimit",
     "LlmDown",
     "LlmError",
     "LlmNotConfigured",

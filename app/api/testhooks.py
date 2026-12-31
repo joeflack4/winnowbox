@@ -6,18 +6,24 @@ clock for end-to-end tests.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Request, Response
 
+from app.ai.base import LlmReply
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, WbRoute, answer, gmail_of, runner_of
 from app.api.runafter import refresh_after_run, to_payload
 from app.api.views import run_view
 from app.core import clock
 from app.core.auth import act_as_owner, session_cache
+from app.core.config import DEFAULT_LLM_MODEL
 from app.core.errors import ApiError
 from app.core.seed import seed
+from app.fresh_start.llm import FakeProvider
 from app.gmail.base import FakeGmailControls
 from app.runner.fake import FakeRunner
+from app.runner.model import SkillStandIn
 from app.runner.results import apply_run_result
 from app.runner.service import get_run
 
@@ -26,6 +32,8 @@ router = APIRouter(route_class=WbRoute, dependencies=[Depends(act_as_owner)])  #
 _RESET_TABLES = (
     "fresh_start_runs",  # cascades to its emails and batches
     "fresh_start_usage",
+    "ai_choice",
+    "ai_agreements",
     "sample_mailboxes",
     "runs",  # cascades to run_threads
     "idempotency_keys",
@@ -38,6 +46,21 @@ _RESET_TABLES = (
     "ai_choice",  # a test that chose who answers doesn't leave the next one with it
     "local_ai_jobs",
 )
+
+
+class _HostedStandIn:
+    """Winnowbox's hosted AI for tests and demos: priced like the real model, no network, no AI."""
+
+    name = "Hugging Face"
+    model = DEFAULT_LLM_MODEL
+    available = True
+
+    async def complete(
+        self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
+    ) -> LlmReply:
+        inner = FakeProvider() if "answers" in schema["properties"] else SkillStandIn()
+        reply = await inner.complete(system=system, user=user, schema=schema, max_tokens=max_tokens, seconds=seconds)
+        return LlmReply(reply.text, len(system + user) // 4, len(reply.text) // 4)
 
 
 def _fake(request: Request) -> FakeGmailControls:
@@ -55,6 +78,7 @@ async def reset(request: Request, conn: Conn) -> Response:
         gmail.reset()
     clock.set_now(None)
     request.app.state.gmail_disconnected = False
+    request.app.state.hosted_llm = None
     for table in _RESET_TABLES:
         await conn.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
     await conn.execute(
@@ -68,6 +92,9 @@ async def reset(request: Request, conn: Conn) -> Response:
         for table in ("login_failures", "signup_attempts", "known_devices", "sessions"):
             await system.execute(f"delete from {table}")  # noqa: S608 (fixed table names)
         await system.execute("delete from fresh_start_daily")
+        await system.execute("delete from ai_spend_holds")
+        await system.execute("delete from ai_spend")
+        await system.execute("delete from ai_spend_everyone")
         await system.execute("delete from owner_alerts")
         await system.execute("delete from account_switches")
         await system.execute("delete from users where not is_owner")
@@ -126,6 +153,19 @@ async def runner_complete(request: Request, body: s.RunnerCompleteRequest, conn:
     applied = await apply_run_result(conn, run, payload, gmail=gmail, config=config, now=now, runner=runner_of(request))
     await refresh_after_run(conn, gmail, config, applied)
     return answer(run_view(applied))
+
+
+@router.post(
+    "/test/hosted-ai",
+    operation_id="testHostedAi",
+    tags=["test hooks"],
+    status_code=204,
+    response_class=Response,
+)
+async def hosted_ai(request: Request) -> Response:
+    """Offer the hosted AI, answered by a stand-in, until the next reset."""
+    request.app.state.hosted_llm = _HostedStandIn()
+    return Response(status_code=204)
 
 
 @router.post("/test/clock", operation_id="testClock", tags=["test hooks"], status_code=204, response_class=Response)

@@ -65,6 +65,11 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute(
         "delete from fresh_start_runs where finished_at is not null and finished_at < %s", (now - RUN_RETENTION,)
     )
+    # The hosted AI's figures (app/ai/hosted.py), also of people who ask nothing more.
+    kept_since = (now - RUN_RETENTION).date()
+    await conn.execute("delete from ai_spend where day < %s", (kept_since,))
+    await conn.execute("delete from ai_spend_holds where day < %s", (kept_since,))
+    await conn.execute("delete from ai_spend_everyone where day < %s", (kept_since,))
     await conn.execute("delete from gmail_connect_states where expires_at < %s", (now,))
     await conn.execute("delete from ai_oauth_states where expires_at < %s", (now,))
     await conn.execute("delete from local_ai_jobs where expires_at < %s", (now,))
