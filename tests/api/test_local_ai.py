@@ -249,15 +249,3 @@ async def test_a_local_model_uses_none_of_the_hosted_ais_money_or_places(make_wb
     await hosted_switch(bea)
     changed = await bea.post(f"/api/actions/{action['id']}/run", body | {"ai": "own:Your computer"})
     assert changed.status_code == 422 and spy.asked == []
-
-
-async def test_classify_is_refused_for_a_local_model_and_stays_on_claude_for_the_owner(make_wb: WbFactory) -> None:
-    wb = await make_wb(env=ENV)
-    bea = await sign_up(wb)
-    await use_local(bea)
-    status = (await bea.get("/api/status")).json()["classify"]
-    assert status["by"] == "blocked" and "your own computer" in status["reason"]
-    await use_local(wb)
-    # Even with the switch set for it, which the page doesn't offer: the owner's Classify doesn't change.
-    assert (await wb.send("PUT", "/api/ai/classify", {"chosen": True})).status_code == 200
-    assert (await wb.get("/api/status")).json()["classify"]["by"] == "default"

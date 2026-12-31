@@ -3105,7 +3105,7 @@ components:
       required: [reason]
       additionalProperties: false
       properties:
-        reason: {type: string, enum: [cancelled, failed]}
+        reason: {type: string, enum: [cancelled, failed, unusable]}
     LocalResult:
       type: object
       properties:

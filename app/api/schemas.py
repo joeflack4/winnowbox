@@ -1263,7 +1263,7 @@ class LocalAnswerRequest(StrictModel):
 
 
 class LocalCancelRequest(StrictModel):
-    reason: Literal["cancelled", "failed"]
+    reason: Literal["cancelled", "failed", "unusable"]
 
 
 class LocalResult(Model):
