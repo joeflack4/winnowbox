@@ -88,7 +88,7 @@ gh secret delete DATABASE_OWNER_URL
 
 - A migration that adds a table with a person's data needs nothing here (`protect_user_table` covers it).
 - A migration that adds a sign-in or payment table must add its rights to `scripts/db_logins.sql`, and you run that script again (with the same passwords).
-- After updating the app to a version that changes `scripts/db_logins.sql`, run it again. Migration `0022` (people's own AI accounts) is such a version: run `db_logins.sql` again after it, or the clean-up may not delete old OpenRouter sign-in values.
+- After updating the app to a version that changes `scripts/db_logins.sql`, run it again. Migrations `0022` (people's own AI accounts) and `0023` (the hosted AI) are such versions: run `db_logins.sql` again after them, or the clean-up may not delete old OpenRouter sign-in values or the hosted AI's old daily figures.
 - Running `db_logins.sql` again sets the passwords to what you give it, and takes billing away unless you add `-v billing=1`.
 
 ## Rolling back migrations

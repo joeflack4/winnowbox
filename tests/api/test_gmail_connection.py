@@ -384,3 +384,22 @@ async def test_connected_mail_is_never_kept_in_the_database(app: Wb, google: Goo
     assert (await ann.send("PATCH", "/api/settings", {"keep_mail_on_server": True})).status_code == 422
     await synced(ann)
     assert await rows(app, "select 1 as x from threads_cache") == []
+
+
+async def test_another_gmail_is_asked_about_the_hosted_ai_again(app: Wb, google: Google) -> None:
+    """What was agreed to is cleared whenever the mailbox changes, so a second Gmail never inherits it."""
+    ann = await sign_up(app, "ann@example.com")
+
+    async def agree() -> None:
+        await rows(
+            app,
+            "insert into ai_agreements (user_id, version, agreed_at) select id, 'v', now() from users"
+            " where email = 'ann@example.com' returning 1",
+        )
+
+    await agree()
+    await connect(ann, google, ROBIN)
+    assert await rows(app, "select 1 from ai_agreements") == []
+    await agree()
+    assert (await ann.send("DELETE", "/api/gmail/connection")).status_code == 200
+    assert await rows(app, "select 1 from ai_agreements") == []
