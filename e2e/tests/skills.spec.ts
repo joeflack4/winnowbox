@@ -37,7 +37,7 @@ test.describe("a real AI, and somebody else at this browser", () => {
   async function addSkill(page: Page) {
     await page.route("**/api/skill-library", async (route) => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...((await response.json()) as object), ai_service: "Hugging Face" } });
+      await route.fulfill({ response, json: { ...((await response.json()) as object), ai_service: "Hugging Face", ai_passes_on: true } });
     });
     await openInbox(page);
     await page.goto("/skills");

@@ -1,6 +1,6 @@
 """``ModelRunner``: a library skill run on a model that has no tools.
 
-The model is Fresh Start's (``app.fresh_start.llm``): one request, text in and text out. It is sent the job and
+The model is whoever answers for this person (``app.ai.who``): one request, text in and text out. It is sent the job and
 nothing else: the skill's instructions, the person's extra text for the button, and the listed emails' subject and
 text (with sender or date only where the listing says so), the emails numbered so that no Gmail id leaves the app. It can't open, change or send anything.
 
@@ -108,8 +108,11 @@ class ModelRunner:
     name = "model"
     runs_library_skills = True
 
-    def __init__(self, provider: LlmProvider) -> None:
+    def __init__(self, provider: LlmProvider, *, own: bool = False, passes_on: bool = False) -> None:
         self.provider = provider
+        #: The person's own account, and whether it hands the text on to another company.
+        self.own = own
+        self.passes_on = passes_on
         #: True when nothing reads the email: the built-in stand-in of demo mode.
         self.stand_in = type(provider) is SkillStandIn
 

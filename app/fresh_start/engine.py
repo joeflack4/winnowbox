@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
@@ -87,6 +87,8 @@ class Worker:
     provider: LlmProvider
     limits: Limits
     now: datetime
+    check: Callable[[], Awaitable[str | None]] | None = None
+    """Asked before anything is sent: why nothing may be (the choice changed, or the key is gone), or ``None``."""
 
 
 async def step(w: Worker, run_id: UUID) -> None:
@@ -117,6 +119,8 @@ async def _work(w: Worker, run: store.Row, token: UUID) -> str | None:
         phase = "pass1"
     if not w.provider.available:
         return "not_configured"
+    if w.check is not None and (reason := await w.check()):
+        return reason
     while monotonic() < deadline:
         c = await store.counts(w.db, run_id, w.limits)
         if c.listed and c.read < BATCH_SIZE[1] and c.demo_left > c.read:
@@ -246,6 +250,9 @@ async def _batch(
             system, user = build_prompt(
                 labels, [_taught(emails[i], learned.get(batch.emails[i].sender_key), labels) for i in group]
             )
+            if w.check is not None and (reason := await w.check()):
+                await store.return_batch(w.db, batch, keep_units=False)
+                return reason
             asking = True
             reply = await w.provider.complete(
                 system=system,

@@ -77,6 +77,9 @@ ErrorCode = Literal[
     "gmail_permission_missing",
     "gmail_in_use",
     "gmail_unavailable",
+    "ai_key_refused",
+    "ai_unavailable",
+    "ai_sign_in_expired",
     "runner_unavailable",
     "internal_error",
 ]
@@ -575,6 +578,9 @@ class RunActionRequest(StrictModel):
     thread_ids: ThreadIdList
     section_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     args: JobArgs | None = None
+    #: A repeat for the emails that are left: ``RunsStarted.ai`` of the first answer, so that the rest goes to the
+    #: same AI or nowhere.
+    ai: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class ClassifyAllRequest(StrictModel):
@@ -658,6 +664,8 @@ class SkillLibrary(Model):
     skills: list[LibrarySkill]
     can_run: bool
     ai_service: str | None
+    ai_passes_on: bool
+    ai: str
 
 
 class SampleEmail(Model):
@@ -691,6 +699,7 @@ class RunsStarted(Model):
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
     answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
+    ai: str | None = None  # library skills: who answered
     held_thread_ids: list[str] = []  # seem to give orders to an AI, and too many such runs are active already
 
 
@@ -846,12 +855,14 @@ class JobSpec(Model):
     skill_text: str | None = None  # library skills only
 
 
-# ---------------------------------------------------------------- Fresh Start and AI accounts
+# ---------------------------------------------------------------- Fresh Start
 
 FreshStartScope = Literal["inbox", "all_mail"]
 FreshStartDepth = Literal["headers", "bodies"]
 FreshStartStatus = Literal["collecting", "pass1", "pass2", "paused", "ready", "cancelled", "failed"]
-PauseReason = Literal["demo_limit", "daily_limit", "out_of_credit", "busy", "provider_down", "not_configured"]
+PauseReason = Literal[
+    "demo_limit", "daily_limit", "out_of_credit", "busy", "provider_down", "not_configured", "ai_changed"
+]
 ProposalStatus = Literal["proposed", "unclear", "applied", "rejected", "failed"]
 Confidence = Literal["high", "medium", "low"]
 
@@ -865,8 +876,10 @@ class PresetLabel(Model):
 
 
 class FreshStartProvider(Model):
+    id: str
     name: str
     model: str
+    passes_on: bool
 
 
 class FreshStartDemo(Model):
@@ -881,6 +894,12 @@ class FreshStartRunRequest(StrictModel):
     depth: FreshStartDepth
     presets: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=60)]], Field(max_length=50)]
     newsletters_by_header: Annotated[bool, Field(strict=True)] = False
+    #: ``FreshStartProvider.id`` as the page showed it: when someone else would read by now, nothing is started.
+    ai: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+
+class FreshStartAiConfirm(StrictModel):
+    ai: Annotated[str, StringConstraints(min_length=1, max_length=200)]
 
 
 class FreshStartRun(Model):
@@ -899,6 +918,7 @@ class FreshStartRun(Model):
     approved: int
     rejected: int
     pause_reason: PauseReason | None
+    ai: str | None
     created_at: datetime
     finished_at: datetime | None
 
@@ -907,6 +927,7 @@ class FreshStartOverview(Model):
     mailbox: Literal["gmail", "sample", "not_connected"]
     unlabelled_count: int | None
     ai_available: bool
+    own_ai: bool
     provider: FreshStartProvider
     demo: FreshStartDemo
     max_per_run: int
@@ -1010,16 +1031,73 @@ class UndoResult(Model):
     remaining: int
 
 
+# ---------------------------------------------------------------- people's own AI accounts
+
+#: Who answers a person's skills and Fresh Start. "local" and "hosted" can't be chosen yet.
+AiMode = Literal["none", "own", "local", "hosted"]
+AiProblem = Literal["bad_key", "out_of_credit", "busy", "down", "model_refused", "bad_answer"]
+#: Whose mail the person has here, and whether an AI may read it.
+AiMail = Literal["owner", "sample", "connected_off", "connected_clicks", "connected_all"]
+ProviderKey = Annotated[str, StringConstraints(pattern=r"^[a-z]{1,30}$")]
+ModelName = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+
 class AiProvider(Model):
     key: str
     name: str
-    how: str
-    enabled: Literal[False]
-    note: str
+    models: list[str]
+    data_note: str
+    key_url: str
+    key_help: str
+    passes_on: bool
+    confirm: str | None
+    sign_in: bool
 
 
-class AiProviderList(Model):
-    items: list[AiProvider]
+class AiConnection(Model):
+    provider: str
+    last4: str
+    model: str
+    state: Literal["ok", "refused"]
+    created_at: datetime
+
+
+class AiSettings(Model):
+    can_connect: bool
+    mode: AiMode
+    provider: str | None
+    mail: AiMail
+    providers: list[AiProvider]
+    connections: list[AiConnection]
+
+
+class AiKeyRequest(StrictModel):
+    key: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    model: ModelName | None = None
+    confirmed: Annotated[bool, Field(strict=True)] = False
+
+
+class AiModelRequest(StrictModel):
+    model: ModelName
+
+
+class AiChoiceRequest(StrictModel):
+    mode: AiMode
+    provider: ProviderKey | None = None
+
+
+class AiTestResult(Model):
+    ok: bool
+    problem: AiProblem | None
+
+
+class AiSignInStart(Model):
+    url: str
+
+
+class AiSignInFinish(StrictModel):
+    state: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    code: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
 
 
 # ---------------------------------------------------------------- test hooks

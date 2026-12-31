@@ -63,7 +63,7 @@ def value(wb: Wb, sql: str) -> Any:
 
 
 def use_model(wb: Wb, provider: FakeProvider) -> FakeProvider:
-    wb.app.state.llm = provider
+    wb.app.state.llm = wb.app.state.sample_llm = provider  # the sample mailbox gets the built-in one
     return provider
 
 

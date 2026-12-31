@@ -22,7 +22,7 @@ from app.api.common import gmail_guard, own_connection, release, require_loaded,
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
 from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
-from app.api.skill_runs import model_runner, one_of_few, run_now, too_slow
+from app.api.skill_runs import model_runner, place_for, run_now, too_slow
 from app.api.views import run_view
 from app.core import clock
 from app.core.config import Config
@@ -345,10 +345,10 @@ async def run_action(
     return await _answer(request, conn, config, runs, held=held)
 
 
-def can_run_library(request: Request, config: Config) -> bool:
+async def can_run_library(request: Request, config: Config, conn: Any) -> bool:
     """Only a runner that hands the model the job and nothing else can be held to a skill's listing."""
     try:
-        runner = model_runner(request, config) or runner_of(request)
+        runner = await model_runner(request, conn) or runner_of(request)
     except ApiError:
         return False
     return any(may_run_library(runner, config, k.action_skill, 1) for k in skill_library.LIBRARY.values())
@@ -400,7 +400,7 @@ async def run_on_model(
     skill = _library_skill(config, model, action)
     # One request, one call: ``remaining`` says how many are left, and the browser asks again for those.
     now, later = ids[: emails_per_call(action)], ids[emails_per_call(action) :]
-    with one_of_few(request):
+    with place_for(request, model):
         try:
             async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
                 threads = await read_inbox_threads(request, gmail, now, strict=True)

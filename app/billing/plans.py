@@ -42,7 +42,7 @@ PLANS: tuple[Plan, ...] = (
         "Pro",
         19,
         "Keeping it sorted",
-        ("Everything in Plus", "Planned: your own AI account", "Planned: new email labelled as it arrives"),
+        ("Everything in Plus", "Planned: new email labelled as it arrives"),
     ),
 )
 

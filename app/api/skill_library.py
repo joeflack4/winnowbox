@@ -8,7 +8,7 @@ from app import skill_library
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
 from app.api.runflow import can_run_library
-from app.api.skill_runs import model_runner
+from app.api.skill_runs import model_runner, who_label
 from app.api.views import action_view
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -59,10 +59,18 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
         )
         for k in skill_library.LIBRARY.values()
     ]
-    can_run = can_run_library(request, config)
-    model = model_runner(request, config) if can_run else None
-    ai_service = None if model is None or model.stand_in else model.provider.name
-    return answer(s.SkillLibrary(skills=skills, can_run=can_run, ai_service=ai_service))
+    can_run = await can_run_library(request, config, conn)
+    model = await model_runner(request, conn) if can_run else None
+    real = model is not None and not model.stand_in and model.provider.available
+    return answer(
+        s.SkillLibrary(
+            skills=skills,
+            can_run=can_run,
+            ai_service=model.provider.name if model is not None and real else None,
+            ai_passes_on=model is not None and real and model.passes_on,
+            ai=who_label(model),
+        )
+    )
 
 
 @router.get(
@@ -86,7 +94,7 @@ async def add(slug: str, request: Request, conn: Conn, config: Cfg, key: IdemKey
 
     async def handler() -> StoredResponse:
         skill = _skill(slug)
-        if not can_run_library(request, config):
+        if not await can_run_library(request, config, conn):
             raise ApiError(422, "action_not_allowed_here", "Library skills can't run with your current AI yet")
         # One at a time per person, so two clicks at once can't make two buttons.
         await conn.execute(

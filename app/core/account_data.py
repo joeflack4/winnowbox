@@ -44,7 +44,8 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "classification_rules": ("id", "version", "skill_synced_version", "general", "categories", "archive_done",
                              "allow_new_labels", "updated_at"),
     "runs": ("id", "action_id", "kind", "status", "thread_ids", "thread_subjects", "args", "session_url", "result",
-             "error_code", "fired_at", "created_at", "updated_at", "finished_at", "started_at", "not_before", "attempts", "apart"),
+             "error_code", "fired_at", "created_at", "updated_at", "finished_at", "started_at", "not_before", "attempts",
+             "apart", "ai"),
     "run_threads": ("run_id", "thread_id", "action_id", "active"),
     "idempotency_keys": ("key", "route", "status", "response_code", "created_at"),
     "sync_state": ("id", "history_id", "full_synced_at", "synced_at", "complete", "phase", "total", "done",
@@ -53,7 +54,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "threads_cache": ("id", "subject", "sender", "last_date", "last_message_id", "last_from_owner", "label_ids",
                       "history_id", "marker", "counterpart", "sender_kind"),
     "fresh_start_runs": ("id", "scope", "depth", "requested", "phase", "pause_reason", "labels", "input_tokens",
-                         "output_tokens", "created_at", "finished_at", "header_label"),
+                         "output_tokens", "created_at", "finished_at", "header_label", "ai"),
     "fresh_start_approvals": ("id", "run_id", "created_at"),
     "fresh_start_batches": ("id", "run_id", "emails", "units", "day", "state"),
     "fresh_start_emails": ("id", "run_id", "position", "thread_id", "message_id", "sender", "sender_key", "subject",
@@ -64,6 +65,9 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "sample_mailboxes": ("state", "updated_at"),
     "gmail_connections": ("connected_at",),
     "gmail_connect_states": ("expires_at",),
+    "ai_connections": ("provider", "last4", "model", "state", "confirmed_at", "created_at", "updated_at"),
+    "ai_choice": ("mode", "provider", "updated_at"),
+    "ai_oauth_states": ("expires_at",),
     "payment_customers": ("mode", "customer_id", "created_at"),
     "subscriptions": ("id", "customer_id", "status", "plan", "ends_at", "period_ends_at", "updated_at"),
 }  # fmt: skip
@@ -83,6 +87,8 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "payment_customers": ("open_checkout_id",),
     "gmail_connections": ("id", "sealed", "mailbox_hash"),
     "gmail_connect_states": ("state_hash", "verifier"),
+    "ai_connections": ("sealed",),  # the person's API key
+    "ai_oauth_states": ("state_hash", "verifier"),
 }
 
 #: Tables the role of a request can't read. They are read by the auth connection, always for one person's id.
@@ -162,6 +168,8 @@ _UNUSED = f"""
   and not exists (select 1 from fresh_start_runs x where x.user_id = u.id)
   and not exists (select 1 from fresh_start_usage x where x.user_id = u.id and x.emails > 0)
   and not exists (select 1 from gmail_connections x where x.user_id = u.id)
+  and not exists (select 1 from ai_connections x where x.user_id = u.id)
+  and not exists (select 1 from ai_choice x where x.user_id = u.id)
   and not exists (select 1 from sample_mailboxes x where x.user_id = u.id)
   and not exists (select 1 from payment_customers x where x.user_id = u.id)
   and not exists (select 1 from idempotency_keys x where x.user_id = u.id)

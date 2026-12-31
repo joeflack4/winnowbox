@@ -129,7 +129,7 @@ class RoutineRunner:
                     self._url, headers=headers, json={"text": text}, timeout=self._timeout, follow_redirects=False
                 )
             else:
-                async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
+                async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False, trust_env=False) as client:
                     response = await client.post(self._url, headers=headers, json={"text": text})
         except httpx.ConnectError:
             raise RunnerUnavailable("Could not reach Claude", code="runner_unavailable") from None

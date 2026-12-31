@@ -445,4 +445,22 @@ describe("a skill that takes several requests", () => {
     expect(onClear).not.toHaveBeenCalled();
     expect(screen.getByRole("alert", { name: "" })).toHaveTextContent("Today's limit is used up.");
   });
+
+  it("never sends a held-back email again in the repeats", async () => {
+    const user = userEvent.setup();
+    const ids = [THREAD.invoice, THREAD.lunch];
+    const sent: unknown[] = [];
+    server.use(
+      http.post("/api/actions/:id/run", async ({ request }) => {
+        sent.push(((await request.json()) as { thread_ids: string[] }).thread_ids);
+        const patch = { labels: mockDb.labels, sections: [], threads: {}, removed_thread_ids: [] };
+        const answer = { runs: [], archived: [], inbox_patch: patch, held_thread_ids: sent.length === 1 ? [ids[0]] : [], remaining: sent.length === 1 ? 1 : 0 };
+        return HttpResponse.json(answer, { status: 202 });
+      }),
+    );
+    setup(ids.map((id) => item(id, U)));
+    await openMenu(user, /^Actions/);
+    await user.click(screen.getByRole("menuitem", { name: "Organize hierarchy" }));
+    await waitFor(() => expect(sent).toEqual([ids, [ids[1]]]));
+  });
 });

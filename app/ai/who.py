@@ -1,0 +1,104 @@
+"""Who answers for this person: the one place that decides (docs/plans/ai-accounts.md).
+
+Rules it keeps: it never falls back from one to another; the deployment's token is never used for a person who did
+not choose Winnowbox's hosted AI (the owner's own deployment is the owner's); and a mailbox somebody connected gets
+no AI unless ``CONNECTED_GMAIL_AI`` allows it.
+
+``local`` and ``hosted`` can be stored but not chosen yet: each gets its branch in ``who_answers``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from fastapi import Request
+from psycopg import AsyncConnection
+
+from app.ai.accounts import AiAccounts, AiMode
+from app.ai.base import LlmProvider, OffProvider
+from app.ai.providers import PROVIDERS
+from app.api.common import mailbox_of, own_connection
+from app.core.config import Config
+from app.fresh_start.llm import FakeProvider, make_provider
+
+__all__ = ["Answerer", "Use", "gate_allows", "who_answers"]
+
+#: ``skill``: a library skill on emails the person ticked and clicked. ``fresh_start``: suggesting labels for mail
+#: nobody picked one by one.
+Use = Literal["skill", "fresh_start"]
+
+
+@dataclass(frozen=True)
+class Answerer:
+    mode: AiMode
+    provider: LlmProvider
+    """Ask this one. Not ``available``: nobody answers (and nobody else may be asked instead)."""
+    own: bool = False
+    """The person's own account: none of Winnowbox's daily limits."""
+    passes_on: bool = False
+    """The company hands the text on to the one that runs the model."""
+    blocked: bool = False
+    """A connected mailbox that ``CONNECTED_GMAIL_AI`` keeps AI away from."""
+
+    @property
+    def label(self) -> str:
+        """Whose account and which company, as kept on a run and said to the browser."""
+        if self.own:
+            return f"own:{self.provider.name}"
+        return f"winnowbox:{self.provider.name}" if self.provider.available else "none"
+
+
+def gate_allows(config: Config, use: Use) -> bool:
+    """May an AI read a mailbox that somebody connected themselves?"""
+    return config.connected_gmail_ai == "all" or (config.connected_gmail_ai == "clicks" and use == "skill")
+
+
+def _deployment(request: Request) -> LlmProvider:
+    state = request.app.state
+    provider: LlmProvider | None = getattr(state, "llm", None)
+    if provider is None:
+        provider = state.llm = make_provider(state.config)
+    return provider
+
+
+def _built_in(request: Request) -> LlmProvider:
+    """The keyword sorter, for made-up mail only."""
+    state = request.app.state
+    provider: LlmProvider | None = getattr(state, "sample_llm", None)
+    if provider is None:
+        provider = state.sample_llm = FakeProvider()
+    return provider
+
+
+async def who_answers(request: Request, use: Use, conn: AsyncConnection[Any] | None = None) -> Answerer:
+    """``conn``: the person's connection, when the caller holds one already (never take a second one)."""
+    if conn is None:
+        async with own_connection(request) as own:
+            return await who_answers(request, use, own)
+    state = request.app.state
+    user = request.state.user
+    connected = not user.is_owner and mailbox_of(request) is not None
+    accounts: AiAccounts = state.ai
+    mode, chosen = await accounts.choice(conn)
+    if connected and not gate_allows(state.config, use):
+        return Answerer(mode, OffProvider(), blocked=True)
+
+    if mode == "own" and chosen in PROVIDERS:
+        spec = PROVIDERS[chosen]
+        provider: LlmProvider | None = await accounts.open(conn, user.id, chosen)
+        if provider is None:
+            provider = OffProvider()
+        return Answerer(mode, provider, own=True, passes_on=spec.passes_on)
+    if mode != "none":  # local and hosted: not built yet, and nobody stands in for them
+        return Answerer(mode, OffProvider())
+
+    if user.is_owner:  # the owner's own deployment, as before
+        if use == "skill" and not state.config.skills_ai:
+            return Answerer(mode, OffProvider())
+        provider = _deployment(request)
+    elif connected or use == "skill":  # sample skills have their written examples (the sample runner)
+        return Answerer(mode, OffProvider())
+    else:
+        provider = _built_in(request)
+    return Answerer(mode, provider, passes_on=provider.name == "Hugging Face")

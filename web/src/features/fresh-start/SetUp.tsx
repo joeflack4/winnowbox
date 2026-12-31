@@ -48,7 +48,7 @@ function WhatIsSent({ provider, depth }: { provider: FreshStartOverview["provide
   return (
     <p>
       The sender and subject of each email, and the names of your labels, are sent to <strong className="font-medium text-text">{provider.name}</strong>
-      {provider.name === "Hugging Face" ? ", which passes them to the company that runs the AI model" : ""} ({provider.model}).
+      {provider.passes_on ? ", which passes them to the company that runs the AI model" : ""} ({provider.model}).
       {depth === "bodies" ? " The start of the newest message of the unclear emails is sent there too." : ""} Attachments are never sent.
     </p>
   );
@@ -69,6 +69,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const validLimit = Number.isInteger(limit) && limit >= 1 && limit <= max;
   const { demo, unlabelled_count: count } = overview;
   const connected = overview.mailbox !== "not_connected";
+  const usedUp = !overview.own_ai && demo.remaining === 0;
   const ownGmail = useSession().data?.user.is_owner === false && overview.mailbox !== "sample";
 
   const start = useApiMutation<FreshStartRunRequest, FreshStartRun>({
@@ -76,8 +77,8 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
       try {
         return await api.post<FreshStartRun>("/api/fresh-start/runs", body, { idempotencyKey: ctx.key });
       } catch (error) {
-        // Another tab started one: show it.
-        if (error instanceof ApiError && error.code === "run_active") void client.invalidateQueries({ queryKey: queryKeys.freshStart });
+        // Another tab started one, or who answers changed: show it as it is now.
+        if (error instanceof ApiError && (error.code === "run_active" || error.code === "action_not_allowed_here")) void client.invalidateQueries({ queryKey: queryKeys.freshStart });
         throw error;
       }
     },
@@ -88,7 +89,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const presets = overview.presets.filter((p) => on.has(p.key) && !p.existing_label).map((p) => p.key);
-    void start.mutateAsync({ limit, scope, depth, presets, newsletters_by_header: byHeader }).catch(() => undefined);
+    void start.mutateAsync({ limit, scope, depth, presets, newsletters_by_header: byHeader, ai: overview.provider.id }).catch(() => undefined);
   };
 
   const toggle = (key: string) =>
@@ -188,24 +189,34 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
             Find newsletters by their unsubscribe link, without the AI
           </label>
           <p className="mt-1.5 text-xs text-muted">
-            Needs the newsletters label on. These don&rsquo;t count against the demo. Shops&rsquo; mailing lists have the link too, so look before you approve.
+            Needs the newsletters label on. {overview.own_ai ? "" : "These don’t count against the demo. "}Shops&rsquo; mailing lists have the link too, so look before you approve.
           </p>
         </div>
 
         <div className="space-y-1.5 rounded-xl border border-border bg-surface-2 p-3 text-sm text-muted">
           <WhatIsSent provider={overview.provider} depth={depth} />
-          <p className="text-text tabular-nums">
-            Demo: {plural(demo.limit)} in total, {demo.remaining} left
-          </p>
-          {demo.remaining > 0 && validLimit && limit > demo.remaining ? <p>The run stops when the demo&rsquo;s emails are used up.</p> : null}
+          {overview.own_ai ? (
+            <p className="text-text">This runs on your own AI account, which bills you.</p>
+          ) : (
+            <>
+              <p className="text-text tabular-nums">
+                Demo: {plural(demo.limit)} in total, {demo.remaining} left
+              </p>
+              {demo.remaining > 0 && validLimit && limit > demo.remaining ? <p>The run stops when the demo&rsquo;s emails are used up.</p> : null}
+            </>
+          )}
         </div>
 
-        {demo.remaining === 0 ? <Banner tone="warn">This is a demo version, and you&rsquo;ve used its {demo.limit} emails.</Banner> : null}
-        {!overview.ai_available ? <Banner tone="warn">{ownGmail ? "AI features are off for connected Gmail, so Fresh Start can't run on it." : "Unavailable right now. Please check back later."}</Banner> : null}
+        {usedUp ? <Banner tone="warn">This is a demo version, and you&rsquo;ve used its {demo.limit} emails.</Banner> : null}
+        {!overview.ai_available ? (
+          <Banner tone="warn">
+            {overview.own_ai ? "Your AI can't be used right now. Check it in Settings." : ownGmail ? "No AI may read your connected Gmail for this. See Your AI in Settings." : "Unavailable right now. Please check back later."}
+          </Banner>
+        ) : null}
         {!connected ? <Banner tone="warn">No mailbox is connected.</Banner> : null}
 
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" loading={start.isPending} disabled={!validLimit || demo.remaining === 0 || !overview.ai_available || !connected}>
+          <Button type="submit" variant="primary" loading={start.isPending} disabled={!validLimit || usedUp || !overview.ai_available || !connected}>
             {start.isPending ? null : <Sparkles aria-hidden className="size-4" />}
             Start
           </Button>

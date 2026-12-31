@@ -60,6 +60,8 @@ class RunActive(Exception):
 class Limits:
     demo: int
     daily: int
+    counted: bool = True
+    """``False``: the person's own AI account reads, so neither limit applies and nothing is counted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,14 +151,15 @@ async def create_run(
     labels: Sequence[RunLabel],
     now: datetime,
     header_label: str | None = None,
+    ai: str | None = None,
 ) -> UUID:
     """Raises ``RunActive`` when there is an unfinished run (enforced by a unique index, not by looking first)."""
     try:
         async with db() as conn:
             await _recover(conn)
             cur = await conn.execute(
-                "insert into fresh_start_runs (requested, scope, depth, labels, created_at, header_label) "
-                "values (%s, %s, %s, %s, %s, %s) returning id",
+                "insert into fresh_start_runs (requested, scope, depth, labels, created_at, header_label, ai) "
+                "values (%s, %s, %s, %s, %s, %s, %s) returning id",
                 (
                     requested,
                     scope,
@@ -164,6 +167,7 @@ async def create_run(
                     Jsonb([{"name": x.name, "about": x.about} for x in labels]),
                     now,
                     header_label,
+                    ai,
                 ),
             )
             row = await cur.fetchone()
@@ -188,6 +192,14 @@ async def cancel_run(db: Db, run_id: UUID, *, now: datetime) -> None:
             (now, run_id),
         )
         await _show_unread(conn, run_id)
+
+
+async def confirm_ai(db: Db, run_id: UUID, ai: str) -> None:
+    """The person said the rest of an unfinished run may go to ``ai``."""
+    async with db() as conn:
+        await conn.execute(
+            f"update fresh_start_runs set ai = %s, pause_reason = null where id = %s and {_ACTIVE}", (ai, run_id)
+        )
 
 
 async def _show_unread(conn: Conn, run_id: UUID) -> None:
@@ -332,7 +344,8 @@ async def counts(db: Db, run_id: UUID, limits: Limits) -> Counts:
         )
         row = await cur.fetchone()
         assert row is not None
-        return Counts(row["listed"], row["read"], row["unsure"], max(0, limits.demo - row["used"]))
+        left = max(0, limits.demo - row["used"]) if limits.counted else 10**9
+        return Counts(row["listed"], row["read"], row["unsure"], left)
 
 
 # ---------------------------------------------------------------- batches
@@ -367,7 +380,7 @@ async def reserve(
         first = call_groups([(r["sender_key"], r["suspicious"]) for r in rows])[0]
         rows = [rows[i] for i in first]
         n = len(rows)
-        if pass_no == 1:
+        if pass_no == 1 and limits.counted:
             await conn.execute("insert into fresh_start_usage (emails) values (0) on conflict do nothing")
             cur = await conn.execute("select emails from fresh_start_usage where user_id = app_user_id() for update")
             usage = await cur.fetchone()
@@ -375,15 +388,18 @@ async def reserve(
             n = min(n, limits.demo - usage["emails"])
             if n <= 0:
                 return "demo_limit"
-        each = UNITS_PER_EMAIL[pass_no]
-        cur = await conn.execute("select fresh_start_take_units(%s, %s, %s) as taken", (day, n * each, limits.daily))
-        taken = (await cur.fetchone() or {})["taken"]
-        n = taken // each
-        if taken > n * each:
-            await conn.execute("select fresh_start_return_units(%s, %s)", (day, taken - n * each))
-        if n == 0:
-            return "daily_limit"
-        charged = n if pass_no == 1 else 0
+        each = UNITS_PER_EMAIL[pass_no] if limits.counted else 0
+        if each:
+            cur = await conn.execute(
+                "select fresh_start_take_units(%s, %s, %s) as taken", (day, n * each, limits.daily)
+            )
+            taken = (await cur.fetchone() or {})["taken"]
+            n = taken // each
+            if taken > n * each:
+                await conn.execute("select fresh_start_return_units(%s, %s)", (day, taken - n * each))
+            if n == 0:
+                return "daily_limit"
+        charged = n if pass_no == 1 and limits.counted else 0
         if charged:  # locked above; touching it only now, after the day's row, could block a batch being returned
             await conn.execute(
                 "update fresh_start_usage set emails = emails + %s where user_id = app_user_id()", (charged,)

@@ -44,13 +44,23 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | A keyed hash of the mailbox's address, so that one mailbox isn't connected to two accounts | The same |
 | While you are at Google's page: a random value for that one trip | Ten minutes at most |
 
-What the next paragraphs say about the owner's Gmail then goes for yours as well, except that no AI reads it. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history of that mailbox. If Google can't be reached, the key is deleted all the same and the app says so: then also remove Winnowbox at [myaccount.google.com/connections](https://myaccount.google.com/connections). Do that too if your account is switched off, because you can't sign in to disconnect then.
+What the next paragraphs say about the owner's Gmail then goes for yours as well, except for AI: none reads it unless you connect and choose your own and the owner allows it for connected mailboxes (not at all by default; see [Your own AI account](#your-own-ai-account)). When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history of that mailbox. If Google can't be reached, the key is deleted all the same and the app says so: then also remove Winnowbox at [myaccount.google.com/connections](https://myaccount.google.com/connections). Do that too if your account is switched off, because you can't sign in to disconnect then.
 
 **For a connected Gmail**, the server reads mail from Gmail and passes it to your browser. To show the inbox it holds the subject, sender name, the other person in the conversation, date and labels of inbox emails **in its memory only**. They are gone when the server stops, which it does by itself soon after nobody uses it. Your browser keeps a signed copy of the same data and gives it back when the server has started again.
 
 In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
 
 Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored. A skill from the skill gallery can quote your email in its answer. When an AI wrote it, the answer is shown to you and not saved anywhere on the server, in the run history, the export or the logs. Only the made-up example answers about made-up sample mail are kept.
+
+**If you connect your own AI account**
+
+| What | How long |
+| --- | --- |
+| Your API key, encrypted with a key that is not in the database, its last 4 characters, the model, what you confirmed, and when | Until you remove it or delete your account |
+| Which AI you chose to answer | The same |
+| While you are at OpenRouter's page: a random value for that one trip | It works for ten minutes. Deleted when used, otherwise at a later clean-up |
+
+The key is never shown again, never in your export, and never written to a log. Removing it deletes our copy; delete the key at the provider too.
 
 **To stop abuse**
 
@@ -89,30 +99,37 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes you make to your own mailbox | Only for a connected Gmail |
-| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, or when the owner runs a gallery skill, when AI is switched on |
+| Hugging Face, and the company that runs the AI model | See below | Only for the owner's Fresh Start runs and gallery skills, when AI is switched on |
+| The AI provider you connected (and, for Hugging Face and OpenRouter, the company that runs the model) | See below | Only if you chose it, when you run a skill or Fresh Start |
 | The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
 | Stripe (payments) | Your email address and an account number of ours. You type card details on Stripe's own page | Only if paid plans are on and you choose one |
 
 Each of these companies has its own privacy rules.
 
+### Your own AI account
+
+If you connect an AI account and choose it, the text described below under Fresh Start and gallery skills goes from our server to that provider, on your account: OpenAI, Anthropic, Google (Gemini), Hugging Face, OpenRouter, Groq, Together, DeepInfra, Fireworks or Mistral. Its own terms then apply to it, including how long it keeps it and whether it learns from it. Winnowbox asks OpenAI not to store the request, and asks OpenRouter to use only hosts that keep nothing and don't train. Google's free Gemini tier and some Mistral plans may train on what is sent, so those two ask you to confirm that yours doesn't. Winnowbox never switches from one AI to another by itself: a Fresh Start run that you started with one stops until you say, by name, that the rest may go to another.
+
+While you have chosen none, nothing goes to an account of yours. For anyone but the owner, nothing then goes to an AI (the made-up sample mail has a built-in sorter). For the owner, the deployment's own setup answers as before: Fresh Start and gallery skills go to Hugging Face, as described below. Whatever is chosen here, the owner's Classify and own skills go to Claude.
+
 ### Fresh Start: what goes to an AI model
 
-Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model:
+Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose. When the owner chose none, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model; when anyone else chose none, it is nobody:
 
 - the sender and subject of each email;
 - if you chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
 - the names of your labels, and what you wrote about those labels on the Classification page.
 
-Not sent: your name, address or account, or anything that links the emails to you other than what the emails say. Winnowbox pays for this with its own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
+Not sent: your name, address or account, or anything that links the emails to you other than what the emails say. For the owner who chose no account, this is paid with the deployment's own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
 
-When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
+A sample mailbox whose person chose no AI uses a simple built-in sorter, and nothing is sent anywhere.
 
 Winnowbox also marks an email that seems to give the sorting model orders, to warn you. When you ask to see what was read, it is read from the mailbox again: the text is not kept.
 
 ### Gallery skills: what goes to an AI model
 
-Off unless the owner switches it on, and then **for the owner's mailbox only**. When the owner runs a skill from the gallery on some emails, Winnowbox sends the same AI service as above:
+For the owner: off unless switched on. For anyone else: only with an AI account of their own that they chose. When a skill from the gallery runs on some emails, Winnowbox sends the AI that answers for you:
 
 - the skill's instructions, and any extra text the owner gave that button;
 - the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). Never attachments;

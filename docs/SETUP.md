@@ -317,7 +317,7 @@ Off until you do all of this. Without it, everybody but you works on the sample 
 
 **What is kept.** One row for each person in `gmail_connections`: Google's refresh token and the mailbox's address, encrypted with AES-256-GCM and tied to that person, plus a keyed hash of the address. The key is only in Secret Manager. If it is lost or replaced, everybody has to connect again. Disconnecting, and deleting the account, revoke the token at Google and delete the row (with `GMAIL_CONNECT` at `1` or `paused`).
 
-**No AI on connected mail.** Classify, Claude skills and Fresh Start stay off for these mailboxes, until [Google's rule for AI tools](research/google-ai-tools-rule.md) is settled.
+**No AI on connected mail, unless you say so.** Classify and Claude skills stay off for these mailboxes. Whether a person's own AI may read their connected Gmail is the repository variable `CONNECTED_GMAIL_AI`: `off` (the default), `clicks` (only gallery skills on emails they tick) or `all` (Fresh Start too). Read [Google's rule for AI tools](research/google-ai-tools-rule.md) before you change it, then deploy.
 
 **Try it on your computer** without Google: `e2e/fake_google.py` stands in for it, with made-up people and mail (`npm test -- gmail-connect` in `e2e/`).
 
@@ -368,6 +368,16 @@ Off by default. With it on, the subject and text of the emails you run a skill o
 3. Set the repository variable `SKILLS_AI=1`, and `SKILLS_DAILY_LIMIT` if 10 runs a day is not right, then deploy. To turn it off, set `SKILLS_AI=0` and deploy. A run is one call to the model: a skill on several emails can share one, but one set to **One email at a time**, or Draft a reply, takes a run for each email.
 
 Each run is one request, at most two are answered at once, and each has about 50 seconds in all. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
+
+### People's own AI accounts
+
+People can connect their own AI account under **Your AI** in Settings ([plan](plans/ai-accounts.md)): an API key of OpenAI, Anthropic, Google Gemini, Hugging Face, OpenRouter, Groq, Together, DeepInfra, Fireworks or Mistral, or a sign-in with OpenRouter, which needs no registration. They choose who answers; nothing changes that by itself. Their provider bills them, and your daily limits don't apply to them. Each person has one request to their provider under way at a time, and six at once for everyone but you.
+
+**It needs the secret `winnowbox-gmail-connect`** (step 7 of the section above): their keys are encrypted with a key derived from it, so there is no new secret. The app is given that secret only when `GMAIL_CONNECT` is `1` or `paused`; without it, Settings says accounts can't be connected. If the secret is replaced, people have to enter their keys again.
+
+On a sample mailbox, a person who chose no AI gets the built-in examples and keyword sorter. Your `LLM_MODE` model, on your token, is used for you only.
+
+For your own computer, `e2e/fake_ai.py` stands in for every provider (`npm test -- own-ai` in `e2e/`).
 
 ### Separate database logins (optional)
 

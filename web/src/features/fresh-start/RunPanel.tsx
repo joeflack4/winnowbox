@@ -50,11 +50,22 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
     errorTitle: "Couldn't stop the run",
   });
 
+  // The one who answers now is named on the button: only pressing it sends the rest there.
+  const confirm = useApiMutation<void, FreshStartRun>({
+    send: (_vars, ctx) => api.post(`/api/fresh-start/runs/${run.id}/confirm-ai`, { ai: overview.provider.id }, { idempotencyKey: ctx.key }),
+    onSuccess: (data) => {
+      storeRun(client, data);
+      void driver.drive(run.id);
+    },
+    errorTitle: "Couldn't go on",
+  });
+
+  const changed = run.pause_reason === "ai_changed";
   const reading = isReading(run);
   const stopped = run.status === "cancelled";
   const working = driver.driving && !stopped;
   const unfinished = reading || run.status === "paused";
-  const canContinue = unfinished && !driver.driving && run.pause_reason !== "demo_limit";
+  const canContinue = unfinished && !driver.driving && run.pause_reason !== "demo_limit" && !changed;
   const title = working ? "Reading your emails" : isReading(run) ? "Paused" : ENDED[run.status as keyof typeof ENDED];
 
   return (
@@ -81,12 +92,23 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
               ) : undefined
             }
           >
-            {pauseWords(run.pause_reason, overview.demo.limit)}
+            {changed
+              ? `Who answers changed after this run started, so nothing more was sent. ${
+                  overview.ai_available
+                    ? `The rest would go to ${overview.provider.name}${overview.own_ai ? ", on your own account" : ""}${overview.provider.passes_on ? ", which passes it to the company that runs the model" : ""}.`
+                    : "No AI can be used for it now. See Your AI in Settings."
+                }`
+              : pauseWords(run.pause_reason, overview.demo.limit, overview.own_ai)}
           </Banner>
         ) : null}
         {run.status === "ready" && run.total === 0 ? <p className="text-sm text-muted">No unlabelled emails were found.</p> : null}
         {driver.problem && unfinished && !working ? <Banner tone="danger">{driver.problem} Everything so far is saved.</Banner> : null}
         <div className="flex flex-wrap gap-2">
+          {changed && unfinished && overview.ai_available && !driver.driving ? (
+            <Button variant="primary" loading={confirm.isPending} onClick={() => void confirm.mutateAsync().catch(() => void client.invalidateQueries({ queryKey: queryKeys.freshStart }))}>
+              Send the rest to {overview.provider.name}
+            </Button>
+          ) : null}
           {canContinue ? (
             <Button variant="primary" onClick={() => void driver.drive(run.id)}>
               Continue

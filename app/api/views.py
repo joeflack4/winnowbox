@@ -24,7 +24,7 @@ ORGANIZED = "organized"
 _SENTENCES = {
     "skill_not_allowed": "This skill can't run with the current AI.",
     "mail_not_read": "The email couldn't be read. It may have left your inbox.",
-    "ai_not_configured": "The AI account isn't set up.",
+    "ai_not_configured": "The AI account isn't set up, or its key was refused. See Settings.",
     "ai_out_of_credit": "The AI account is out of credit.",
     "ai_busy": "The AI is busy. Try again in a minute.",
     "ai_down": "The AI didn't answer. Run it again.",

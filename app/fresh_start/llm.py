@@ -1,12 +1,12 @@
-"""The language model behind Fresh Start: one small interface, three implementations.
+"""The language model behind Fresh Start when the deployment pays for it.
 
 - ``off``: nothing is configured; every call says so.
 - ``fake``: sensible answers from words in the email, no network. Demo mode, tests and e2e.
-- ``huggingface``: Hugging Face Inference Providers, whose router speaks OpenAI's chat completions.
+- ``huggingface``: Hugging Face Inference Providers, on the deployment's token.
 
-A provider only turns text into text. It gets no tools, and callers check every answer
-(``app.fresh_start.prompt``). Errors say what kind of failure it was and nothing else: a provider's own
-message can repeat the email, so it is neither logged, raised nor stored.
+The interface and the adapters for every provider are in ``app/ai``; people's own accounts are chosen there
+(``app.ai.who``). A provider only turns text into text. It gets no tools, and callers check every answer
+(``app.fresh_start.prompt``).
 """
 
 from __future__ import annotations
@@ -14,17 +14,28 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 
+from app.ai.adapters import MAX_REPLY_BYTES, OpenAiStyle
+from app.ai.base import (
+    LlmBusy,
+    LlmDown,
+    LlmError,
+    LlmNotConfigured,
+    LlmOutOfCredit,
+    LlmProvider,
+    LlmReply,
+    OffProvider,
+)
+from app.ai.providers import PROVIDERS
 from app.core.config import Config
 from app.fresh_start.labels import PRESETS
 
 __all__ = [
+    "MAX_REPLY_BYTES",
     "FakeProvider",
     "HuggingFaceProvider",
     "LlmBusy",
@@ -38,77 +49,13 @@ __all__ = [
     "make_provider",
 ]
 
-HF_URL = "https://router.huggingface.co/v1/chat/completions"
+HF_URL = f"{PROVIDERS['huggingface'].base}/chat/completions"
 """The only address a request may go to. Not a setting on purpose."""
-MAX_REPLY_BYTES = 200_000
-MAX_TRIES = 2
-MAX_RETRY_WAIT = 3.0
 
 
-class LlmError(Exception):
-    """A request that gave no answer. ``maybe_spent``: the provider may have done (and charged) the work."""
-
-    maybe_spent = False
-
-    def __init__(self, *, maybe_spent: bool = False) -> None:
-        super().__init__(type(self).__name__)
-        self.maybe_spent = maybe_spent
-
-
-class LlmNotConfigured(LlmError):
-    """No token, or the provider refused it."""
-
-
-class LlmOutOfCredit(LlmError):
-    """The account has no credit left (402)."""
-
-
-class LlmBusy(LlmError):
-    """Too many requests (429), also after a retry."""
-
-
-class LlmDown(LlmError):
-    """No connection, a timeout, or an answer that is not one."""
-
-
-@dataclass(frozen=True, slots=True)
-class LlmReply:
-    text: str
-    input_tokens: int = 0
-    output_tokens: int = 0
-
-
-class LlmProvider(Protocol):
-    name: str
-    model: str
-
-    @property
-    def available(self) -> bool:
-        """True when a request has a chance of working. Makes no request."""
-        ...
-
-    async def complete(
-        self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
-    ) -> LlmReply:
-        """One answer in the form of ``schema`` within ``seconds`` seconds, or an ``LlmError``."""
-        ...
-
-
-class OffProvider:
-    name = "Off"
-    model = ""
-    available = False
-
-    async def complete(
-        self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
-    ) -> LlmReply:
-        raise LlmNotConfigured
-
-
-class HuggingFaceProvider:
-    """Chat completions through Hugging Face's router, on the token's account."""
-
-    name = "Hugging Face"
+class HuggingFaceProvider(OpenAiStyle):
+    """Chat completions through Hugging Face's router, on the deployment's token. Its model is a setting of the
+    deployment, so it is not held to the list a person's model is."""
 
     def __init__(
         self,
@@ -118,98 +65,7 @@ class HuggingFaceProvider:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        self._token = token
-        self.model = model
-        self._transport = transport
-        self._sleep = sleep
-
-    def __repr__(self) -> str:
-        return "HuggingFaceProvider(<token hidden>)"
-
-    @property
-    def available(self) -> bool:
-        return bool(self._token)
-
-    async def complete(
-        self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
-    ) -> LlmReply:
-        if not self._token:
-            raise LlmNotConfigured
-        body: dict[str, Any] = {
-            "model": self.model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "max_tokens": max_tokens,
-            "temperature": 0,
-            "stream": False,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "answers", "strict": True, "schema": schema},
-            },
-        }
-        if "gpt-oss" in self.model:
-            body["reasoning_effort"] = "low"  # thinking is billed as output; sorting needs little
-        started = time.monotonic()
-        try:
-            async with (
-                asyncio.timeout(seconds),
-                httpx.AsyncClient(
-                    timeout=httpx.Timeout(seconds, connect=5.0), follow_redirects=False, transport=self._transport
-                ) as client,
-            ):
-                for attempt in range(1, MAX_TRIES + 1):
-                    status, retry_after, data = await self._post(client, body)
-                    if status != 429:
-                        break
-                    left = seconds - (time.monotonic() - started)
-                    if attempt == MAX_TRIES or retry_after > min(MAX_RETRY_WAIT, left / 2):
-                        raise LlmBusy
-                    await self._sleep(retry_after)
-        except (httpx.ConnectError, httpx.ConnectTimeout):
-            raise LlmDown from None  # never sent
-        except (httpx.HTTPError, TimeoutError):
-            raise LlmDown(maybe_spent=True) from None
-        return self._reply(status, data)
-
-    async def _post(self, client: httpx.AsyncClient, body: dict[str, Any]) -> tuple[int, float, bytes]:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
-        async with client.stream("POST", HF_URL, json=body, headers=headers) as response:
-            raw = response.headers.get("retry-after", "")
-            retry_after = float(raw) if raw.isdigit() and len(raw) < 7 else 1.0
-            data = b""
-            if response.status_code == 200:
-                async for chunk in response.aiter_bytes():
-                    data += chunk
-                    if len(data) > MAX_REPLY_BYTES:
-                        raise LlmDown(maybe_spent=True)
-            return response.status_code, retry_after, data
-
-    @staticmethod
-    def _reply(status: int, data: bytes) -> LlmReply:
-        if status == 402:
-            raise LlmOutOfCredit
-        if status in (401, 403):
-            raise LlmNotConfigured
-        if status != 200:
-            raise LlmDown(maybe_spent=status >= 500)
-        try:
-            answer = json.loads(data)
-            if "error" in answer:  # the router may put an error in a 200 answer
-                code = answer["error"].get("code")
-                raise LlmOutOfCredit if code == 402 else LlmBusy if code == 429 else LlmDown(maybe_spent=True)
-            text = answer["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
-            raise LlmDown(maybe_spent=True) from None
-        usage = answer.get("usage")
-        usage = usage if isinstance(usage, dict) else {}
-        return LlmReply(
-            text if isinstance(text, str) else "",
-            _count(usage.get("prompt_tokens")),
-            _count(usage.get("completion_tokens")),
-        )
-
-
-def _count(value: Any) -> int:
-    return value if type(value) is int and 0 <= value < 10_000_000 else 0
+        super().__init__(PROVIDERS["huggingface"], token, model, transport=transport, sleep=sleep)
 
 
 # ---------------------------------------------------------------- the fake

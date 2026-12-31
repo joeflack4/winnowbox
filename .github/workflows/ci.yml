@@ -232,6 +232,7 @@ jobs:
       LLM_MODEL: ${{ vars.LLM_MODEL }}
       SKILLS_AI: ${{ vars.SKILLS_AI }}
       SKILLS_DAILY_LIMIT: ${{ vars.SKILLS_DAILY_LIMIT }}
+      CONNECTED_GMAIL_AI: ${{ vars.CONNECTED_GMAIL_AI }}
       GOOGLE_SIGN_IN: ${{ vars.GOOGLE_SIGN_IN }}
       TURNSTILE: ${{ vars.TURNSTILE }}
       GMAIL_CONNECT: ${{ vars.GMAIL_CONNECT }}
