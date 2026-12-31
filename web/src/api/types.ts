@@ -231,7 +231,7 @@ export type paths = {
         put?: never;
         /**
          * The owner says what to do with saved data when their key is for another address.
-         * @description CSRF token and Origin, no idempotency key, a repeat does nothing. 404 for everyone but the owner of a real mailbox.
+         * @description CSRF token and Origin, no idempotency key. 409 `already_answered` when no question is open, and nothing changes. 404 for everyone but the owner of a real mailbox.
          */
         post: operations["answerDifferentGmailMailbox"];
         delete?: never;
@@ -1697,7 +1697,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "ai_key_refused" | "ai_unavailable" | "ai_sign_in_expired" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "already_answered" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "ai_key_refused" | "ai_unavailable" | "ai_sign_in_expired" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -3409,6 +3409,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
         };
     };

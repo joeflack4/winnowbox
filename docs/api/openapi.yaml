@@ -270,7 +270,7 @@ paths:
       tags: [session]
       operationId: answerDifferentGmailMailbox
       summary: The owner says what to do with saved data when their key is for another address.
-      description: CSRF token and Origin, no idempotency key, a repeat does nothing. 404 for everyone but the owner of a real mailbox.
+      description: CSRF token and Origin, no idempotency key. 409 `already_answered` when no question is open, and nothing changes. 404 for everyone but the owner of a real mailbox.
       security: [{sessionCookie: []}]
       parameters: [{$ref: '#/components/parameters/CsrfToken'}]
       requestBody:
@@ -287,6 +287,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
   /api/gmail/connection/start:
@@ -2299,6 +2300,7 @@ components:
         - csrf_failed
         - origin_not_allowed
         - not_found
+        - already_answered
         - validation_error
         - idempotency_key_missing
         - idempotency_key_reused

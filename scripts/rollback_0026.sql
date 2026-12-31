@@ -2,6 +2,9 @@
 -- read again (the policies are put back), and the function winnowbox_purge() (only there with separate database
 -- logins) is put back as it was, with 90 days after a run ends.
 -- What was deleted meanwhile can't be brought back.
+--
+-- NEEDED WITH ONE DATABASE LOGIN TOO, not only with separate ones: without it the older app can't see an expired Fresh
+-- Start run that is still stored, and an unfinished one then blocks a new run ("Finish or stop the run you have first").
 --   psql "$DATABASE_OWNER_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0026.sql
 -- Later migrations must be undone first; this stops if any are applied.
 do $$ begin

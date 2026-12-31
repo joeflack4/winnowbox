@@ -129,15 +129,19 @@ async def finish_connection(request: Request, body: s.GmailConnectionFinish) -> 
              response_model=s.GmailConnection)  # fmt: skip
 async def answer_different_mailbox(request: Request, body: s.GmailDifferentMailbox) -> Response:
     """The owner's answer when the deployment's key is for another address than before. No idempotency key: once
-    answered, a repeat does nothing."""
+    answered, a repeat changes nothing and gets 409 ``already_answered``, so that nobody thinks their answer counted."""
     owner = _owner(request)
     if owner is None:
         raise ApiError(404, "not_found", "No such route")
-    await owner.answer(delete=body.delete_saved)
+    answered = await owner.answer(delete=body.delete_saved)
     if owner.usable and request.app.state.gmail is None:
         config = request.app.state.config
         request.app.state.gmail = sync.make_gmail_client(config, config.gmail_secrets)
         request.app.state.gmail_disconnected = False
+    if not answered:
+        raise ApiError(
+            409, "already_answered", "This was already answered, perhaps in another tab. Nothing was changed."
+        )
     return answer(_owner_view(request, owner), headers={"Cache-Control": "no-store"})
 
 

@@ -103,4 +103,4 @@ for n in 0026 0025 0024 0023 0022 0021 0020 0019 0018 0017 0016 0015 0014 0011 0
 done
 ```
 
-Stop at the version you need. The current app applies them again when it starts (one login) or deploys (separate logins).
+`0026` has to be undone when going back past it **with one login too** (docs/SETUP.md, "Going back to an older version"): without it an unfinished Fresh Start run that has expired can block a new one. Stop at the version you need. The current app applies them again when it starts (one login) or deploys (separate logins).

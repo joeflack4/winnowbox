@@ -56,6 +56,7 @@ ErrorCode = Literal[
     "csrf_failed",
     "origin_not_allowed",
     "not_found",
+    "already_answered",
     "validation_error",
     "idempotency_key_missing",
     "idempotency_key_reused",

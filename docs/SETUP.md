@@ -414,6 +414,16 @@ For your own computer, `e2e/fake_ai.py` stands in for every provider (`npm test 
 
 To give requests and sign-in database logins of their own, so that the running app never holds the database owner's, follow [runbooks/separate-db-logins.md](runbooks/separate-db-logins.md). It is off until you do.
 
+### Going back to an older version
+
+Deploying an older version of the app does not undo the database changes of a newer one. Most need nothing, but **version 0026 (runs kept 30 days) has to be undone, with one database login too.** Without that, the older app can't see an expired Fresh Start run that is still stored, and an unfinished one then stops you starting a new one. Take a backup, deploy the older version, then run, with the database's owner address (`DATABASE_URL`, or `DATABASE_OWNER_URL` with separate logins):
+
+```bash
+psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0026.sql
+```
+
+The newer version applies it again when it is next deployed. What was deleted can't be brought back. [Separate database logins](runbooks/separate-db-logins.md#rolling-back-migrations) has the order for undoing several.
+
 ## 12. Error alerts and the error log
 
 The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.

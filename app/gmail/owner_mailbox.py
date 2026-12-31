@@ -98,23 +98,27 @@ class OwnerMailbox:
             else:
                 self.different = known["hash"] != address
 
-    async def answer(self, *, delete: bool) -> None:
+    async def answer(self, *, delete: bool) -> bool:
         """The owner's answer about an address that changed: ``delete`` what was saved, or keep it (the same mailbox
-        with a new address). Without a question open it does nothing."""
+        with a new address). ``False``, with nothing changed: no question is open (answered already, say in another
+        tab)."""
         async with self._lock:
             secrets = self.secrets
             if secrets is None or not self.different:
-                return
+                return False
             address = _hash("address", plain_address(secrets.address))
             async with self._db.connection(OWNER_ID) as conn:
                 known = await _get(conn, MAILBOX) or {"hash": None, "changes": 0}
-                if known["hash"] != address:  # not answered meanwhile, by another copy of the app
-                    self.changes = known["changes"] + int(delete)
+                open_question: bool = known["hash"] != address  # not answered meanwhile, by another copy of the app
+                self.changes = known["changes"]
+                if open_question:
+                    self.changes += int(delete)
                     if delete:
                         await forget_mail(conn)
                     await _put(conn, MAILBOX, {"hash": address, "changes": self.changes})
             forget_memory(OWNER_ID)
             self.different = False
+            return open_question
 
     async def disconnect(self) -> bool:
         """End the permission at Google, delete what is stored of the mailbox and stop using the key. ``False``: Google

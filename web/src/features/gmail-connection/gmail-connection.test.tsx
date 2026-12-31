@@ -116,4 +116,22 @@ describe("connect your own Gmail", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
     expect(answers).toEqual([{ delete_saved: true }]);
   });
+
+  it("says so when the question was answered already, and shows what is true now", async () => {
+    let asked = true;
+    server.use(
+      http.get("/api/gmail/connection", () =>
+        HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true, state: asked ? "not_connected" : "connected", different_mailbox: asked }),
+      ),
+      http.post("/api/gmail/connection/different-mailbox", () => {
+        asked = false;
+        return apiError(409, "already_answered", "This was already answered, perhaps in another tab. Nothing was changed.");
+      }),
+    );
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Same mailbox, new address: keep" }));
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+    expect(screen.getAllByText(/already answered/).length).toBeGreaterThan(0);
+  });
 });

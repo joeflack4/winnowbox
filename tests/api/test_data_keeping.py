@@ -300,6 +300,10 @@ async def test_the_owner_answers_about_another_address(make_wb: WbFactory, delet
     assert await of(wb, OWNER_ID) == ([0] * len(FROM_MAIL) if delete else mine)
     assert await of(wb, bea) == hers and await counted(wb, KEPT) == kept
     assert (await wb.get("/api/session")).json()["mailbox_id"] == ("owner-1" if delete else None)
+    after = await of(wb, OWNER_ID)
+    late = await wb.post("/api/gmail/connection/different-mailbox", {"delete_saved": True})  # another tab
+    assert late.status_code == 409 and late.json()["error"]["code"] == "already_answered"
+    assert await of(wb, OWNER_ID) == after and await of(wb, bea) == hers
     again = await deploy(make_wb, env)  # answered once
     assert (await again.get("/api/gmail/connection")).json()["different_mailbox"] is False
 

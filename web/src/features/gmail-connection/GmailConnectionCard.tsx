@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { api } from "@/api/client";
+import { api, ApiError } from "@/api/client";
 import type { GmailConnection } from "@/api/models";
 import { useApiMutation } from "@/api/mutations";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Card } from "@/features/settings/parts";
@@ -30,7 +31,12 @@ export function GmailConnectionCard() {
 
   const [deleting, setDeleting] = useState(false);
   const answer = useApiMutation<boolean, GmailConnection>({
-    send: (delete_saved) => api.post("/api/gmail/connection/different-mailbox", { delete_saved }, { idempotent: false }),
+    send: (delete_saved) =>
+      api.post<GmailConnection>("/api/gmail/connection/different-mailbox", { delete_saved }, { idempotent: false }).catch((error: unknown) => {
+        // Answered already, say in another tab: show what is true now, under the reason.
+        if (error instanceof ApiError && error.code === "already_answered") void connection.refetch();
+        throw error;
+      }),
     onSuccess: async () => {
       await forgetMail();
       reload();
@@ -51,6 +57,7 @@ export function GmailConnectionCard() {
   return (
     <Card id="gmail-heading" title="Gmail">
       <div className="space-y-3 text-sm text-text">
+        {answer.error instanceof ApiError && answer.error.code === "already_answered" ? <Banner tone="warn">{answer.error.message}</Banner> : null}
         {owner && data.different_mailbox ? (
           <>
             <p className="break-words">
