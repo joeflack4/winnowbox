@@ -139,7 +139,7 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
   const answer = data?.answer ?? held?.answer;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description="What Claude is doing for this request.">
+    <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description={data?.skill?.startsWith("winnowbox:") ? "What your skill answered." : "What Claude is doing for this request."}>
       {run.isPending ? (
         <p className="flex items-center gap-2 text-sm text-muted">
           <Spinner /> Loading

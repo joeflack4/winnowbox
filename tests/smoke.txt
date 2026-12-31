@@ -141,6 +141,7 @@ tests/scripts/test_deploy_and_infra.py::test_deploy_job_passes_the_six_secrets_a
 
 # --- library skills: what each is handed and what is taken back ---
 tests/api/test_skill_library.py
+tests/api/test_skill_model.py
 
 # --- accounts: people kept apart, sign-in limits, the owner's data ---
 tests/api/test_isolation.py
