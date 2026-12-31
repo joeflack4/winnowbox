@@ -18,6 +18,7 @@ import type {
   Run,
   RunsStarted,
   SendResult,
+  Status,
   ThreadChanges,
   ThreadResult,
 } from "./models";
@@ -196,11 +197,17 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   applyInboxPatch(client, data.inbox_patch, seq);
   addActiveRuns(client, data.runs);
   // A model answers inside the request, so its run is over already and no polling will bring it.
-  if (data.answers) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
+  if (data.answers || (data.ai && data.ai !== "default")) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
 }
 
 /** Most repeats of one click (a safety net: a request takes at most 300 emails, and each repeat handles some). */
 const MAX_REPEATS = 300;
+
+/** Classify on a chosen AI: who the page said would read, so that a click goes there or nowhere. */
+function classifyAi(client: QueryClient): string | null {
+  const classify = client.getQueryData<Status>(queryKeys.status)?.classify;
+  return classify?.by === "ai" ? (classify.ai ?? null) : null;
+}
 
 /** A run that failed (the AI is out of credit, say) stops the repeats: the next would fail the same way. */
 const failed = (data: RunsStarted) => data.runs.some((run) => run.status === "failed");
@@ -269,6 +276,7 @@ async function repeatWhileRemaining(
       archived: [...merged.archived, ...next.archived],
       held_thread_ids: [...(merged.held_thread_ids ?? []), ...(next.held_thread_ids ?? [])],
       left_out: [...(merged.left_out ?? []), ...leftOutIn(next)],
+      unsorted_thread_ids: [...(merged.unsorted_thread_ids ?? []), ...(next.unsorted_thread_ids ?? [])],
     };
     if (!progressed) break;
   }
@@ -287,6 +295,8 @@ export function useRunAction() {
       const asked = answerGeneration();
       // Who the person was told answers. Every request says so: there, or nowhere.
       let ai = await confirmAiSkill(client, vars.action_id);
+      const actions = client.getQueryData<Action[]>(queryKeys.actions);
+      if (actions?.find((a) => a.id === vars.action_id)?.handler === "classify") ai = classifyAi(client);
       const post = async (threadIds: string[], key: string) => {
         const data = await api
           .post<RunsStarted>(
@@ -298,6 +308,7 @@ export function useRunAction() {
           .catch((error: unknown) => {
             // Perhaps who answers changed: ask again before the next click.
             void client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY });
+            void client.invalidateQueries({ queryKey: queryKeys.status });
             throw error;
           });
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
@@ -330,15 +341,25 @@ export function useClassifyAll() {
   const [remaining, setRemaining] = useState<number | null>(null);
   const mutation = useApiMutation<void, RunsStarted>({
     send: async (_vars, ctx) => {
+      let ai = classifyAi(client);
       const post = (key: string, skip: string[] = []) =>
-        api.post<RunsStarted>("/api/classify-all", skip.length > 0 ? { skip_thread_ids: skip } : {}, { idempotencyKey: key });
+        api
+          .post<RunsStarted>(
+            "/api/classify-all",
+            { ...(skip.length > 0 ? { skip_thread_ids: skip } : {}), ...(ai ? { ai } : {}) },
+            { idempotencyKey: key },
+          )
+          .catch((error: unknown) => {
+            void client.invalidateQueries({ queryKey: queryKeys.status }); // perhaps who classifies changed
+            throw error;
+          });
       try {
         const seq = nextSeq();
         const first = await post(ctx.key);
+        ai = first.ai ?? ai;
         applyRunsStarted(client, first, seq);
-        // What was left alone or held back is not asked about again, or it would be read over and over.
-        const skip = (sofar: RunsStarted) => [...sofar.archived.map((item) => item.thread_id), ...(sofar.held_thread_ids ?? [])];
-        return await repeatWhileRemaining(client, first, (_handled, key, sofar) => post(key, skip(sofar)), {
+        // What was dealt with or held back is not asked about again, or it would be read over and over.
+        return await repeatWhileRemaining(client, first, (handled, key) => post(key, [...handled]), {
           onProgress: setRemaining,
         });
       } finally {

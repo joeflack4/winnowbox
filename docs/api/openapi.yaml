@@ -1743,6 +1743,28 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
+  /api/ai/classify:
+    put:
+      tags: [ai]
+      operationId: chooseAiForClassify
+      summary: "The owner's switch: Classify on the chosen AI instead of Claude. Refused for everyone else."
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiClassifyRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
   /api/ai/openrouter/start:
     post:
       tags: [ai]
@@ -2324,6 +2346,7 @@ components:
       type: object
       required: [gmail, runner, sync]
       properties:
+        classify: {allOf: [{$ref: '#/components/schemas/ClassifyStatus'}], nullable: true}
         gmail:
           type: object
           required: [state]
@@ -2342,6 +2365,18 @@ components:
             synced_at: {type: string, format: date-time, nullable: true}
             complete: {type: boolean}
 
+    ClassifyStatus:
+      type: object
+      required: [by]
+      properties:
+        by:
+          type: string
+          enum: [default, ai, blocked]
+          description: '`default`: as `runner` says. `ai`: the AI the person chose. `blocked`: neither, see `reason`.'
+        name: {type: string, nullable: true}
+        ai: {type: string, nullable: true, description: 'Send it with a click, so it goes to the AI shown or nowhere.'}
+        reason: {type: string, nullable: true, description: "Why Classify on chosen emails can't run."}
+        all_reason: {type: string, nullable: true, description: "Why Classify all can't run."}
     Label:
       type: object
       required: [id, name, is_ai, base_name, groupable]
@@ -2844,7 +2879,10 @@ components:
           type: array
           maxItems: 5000
           items: {type: string}
-          description: Threads an earlier request of the same click did not start (`archived`, `held_thread_ids`).
+          description: >-
+            Threads an earlier request of the same click dealt with or did not start (`runs[].thread_ids`, `archived`,
+            `held_thread_ids`).
+        ai: {type: string, nullable: true, maxLength: 200, description: '`RunsStarted.ai` of the first request.'}
     RunsStarted:
       type: object
       required: [runs, archived, inbox_patch, remaining]
@@ -2857,7 +2895,7 @@ components:
             Classify only: threads the app archived itself under the `done` rule (`ok`), threads it left alone
             because a newer reply arrived (`not_applicable`) and threads Gmail could not read (`failed`).
         inbox_patch: {$ref: '#/components/schemas/InboxPatch'}
-        ai: {type: string, nullable: true, description: 'Library skills: who answered. Send it back with a repeat.'}
+        ai: {type: string, nullable: true, description: 'Library skills and Classify: who answered. Send it back with a repeat.'}
         remaining:
           type: integer
           minimum: 0
@@ -2867,13 +2905,18 @@ components:
             threads it did not reach. The client repeats the request, with a new idempotency key (and, for a
             row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
             and stops on any error or when a request makes no progress. A thread already in an active
-            classify run is skipped, so repeating never classifies anything twice.
+            classify run is skipped, so repeating never classifies anything twice. On a chosen AI (`ai` is not
+            `default`) one request reads at most 5 threads and makes one call to the model.
         held_thread_ids:
           type: array
           items: {type: string}
           description: >-
             Not started: they seem to give orders to an AI, and 5 runs of such email (grouped by sender) are already
-            active. Left as they were.
+            active (on a chosen AI: were made in the last ten minutes). Left as they were.
+        unsorted_thread_ids:
+          type: array
+          items: {type: string}
+          description: Classify on a chosen AI only. Asked about and given no label; still Uncategorized.
         answers:
           type: object
           nullable: true
@@ -3423,6 +3466,7 @@ components:
         mode: {$ref: '#/components/schemas/AiMode'}
         provider: {type: string, nullable: true}
         mail: {$ref: '#/components/schemas/AiMail'}
+        classify_with_chosen: {type: boolean, description: 'The owner only: Classify runs on the chosen AI.'}
         providers: {type: array, items: {$ref: '#/components/schemas/AiProvider'}}
         connections: {type: array, items: {$ref: '#/components/schemas/AiConnection'}}
     AiKeyRequest:
@@ -3446,6 +3490,12 @@ components:
       properties:
         mode: {$ref: '#/components/schemas/AiMode'}
         provider: {type: string, pattern: '^[a-z]{1,30}$', nullable: true}
+    AiClassifyRequest:
+      type: object
+      required: [chosen]
+      additionalProperties: false
+      properties:
+        chosen: {type: boolean}
     AiTestResult:
       type: object
       required: [ok, problem]

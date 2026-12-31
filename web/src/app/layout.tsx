@@ -188,6 +188,12 @@ function InboxTools() {
   const offReason = user && !user.is_owner && user.mailbox !== "sample" ? "AI features are off for connected Gmail" : "Claude is not connected";
   const classifyLabel = actions.data?.find((action) => action.handler === "classify_all")?.label ?? "Classify all";
 
+  const classify = status.data?.classify;
+  // On the person's own AI, or kept from it: the server says. Otherwise it is up to the runner, as before.
+  const ready = classify && (classify.by !== "default" || classify.all_reason) ? !classify.all_reason : runnerReady;
+  const why = classify?.all_reason ?? offReason;
+  const asks = classify?.by === "ai" ? classify.name : "Claude";
+
   const startClassifyAll = () =>
     classifyAll.mutateAsync().then(
       (data) => toast(runStartedToast(classifyLabel, data, false, (id) => inbox.data?.threads[id]?.subject)),
@@ -202,13 +208,19 @@ function InboxTools() {
               <span className="hidden md:inline">Sync</span>
             </Button>
           </Tooltip>
-          <Tooltip content={runnerReady ? "Ask Claude to label every Uncategorized email" : offReason}>
+          <Tooltip content={ready ? `Ask ${asks} to label every Uncategorized email` : why}>
             <Button
               variant="primary"
               size="sm"
-              aria-disabled={!runnerReady || undefined}
+              aria-disabled={!ready || undefined}
               disabled={classifyAll.isPending}
-              onClick={runnerReady ? () => void startClassifyAll() : undefined}
+              onClick={
+                ready
+                  ? () => void startClassifyAll()
+                  : classify?.all_reason
+                    ? () => toast({ title: classifyLabel, description: why, tone: "info" }) // a phone shows no tooltip
+                    : undefined
+              }
               aria-label={classifyLabel}
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}

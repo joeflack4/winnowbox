@@ -77,6 +77,21 @@ export function isRunnerReady(status: Status | undefined): boolean {
   return status?.runner.state === "connected" || status?.runner.state === "demo";
 }
 
+/**
+ * Why a skill action on chosen emails can't run, or nothing. Classify may run on the AI the person chose, which
+ * needs no Claude; everything else needs the runner (`runnerOff` says so).
+ */
+export function skillOffReason(
+  action: Pick<Action, "kind" | "handler">,
+  runnerReady: boolean,
+  classify: Status["classify"],
+  runnerOff: string,
+): string | undefined {
+  if (action.kind !== "skill") return undefined;
+  if (action.handler === "classify" && classify && classify.by !== "default") return classify.reason ?? undefined;
+  return runnerReady ? undefined : runnerOff;
+}
+
 /** The cached inbox. Answers merge through the guard in `inbox-cache`, never straight in. */
 export function inboxQuery(client: QueryClient) {
   return queryOptions({

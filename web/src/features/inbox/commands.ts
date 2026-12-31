@@ -46,7 +46,7 @@ export function runStartedToast(
   const held = data.held_thread_ids ?? [];
   const heldText =
     held.length > 0
-      ? `${held.length} not started${named(held, subjectOf)}: ${held.length === 1 ? "it seems" : "they seem"} to give orders to an AI, and only 5 runs of such email go at a time.`
+      ? `${held.length} not started${named(held, subjectOf)}: ${held.length === 1 ? "it seems" : "they seem"} to give orders to an AI, and only 5 runs of such email go ${data.ai && data.ai !== "default" ? "in ten minutes" : "at a time"}.`
       : undefined;
   const leftOut = new Set(data.left_out ?? []);
   const done = new Set(data.runs.filter((run) => run.status !== "failed").flatMap((run) => run.thread_ids).filter((id) => !leftOut.has(id))).size;
@@ -56,6 +56,7 @@ export function runStartedToast(
   if (data.stopped !== undefined || (broke !== undefined && done > 0)) {
     return { title: `${label} stopped`, description: `${done} done, ${unreached} not reached. ${broke ?? ""}`.trim(), tone: "danger" };
   }
+  const onTheirs = data.ai !== undefined && data.ai !== null && data.ai !== "default" && data.runs.every((run) => run.skill?.startsWith("classify"));
   if (data.runs.length === 0 && heldText) return { title: `${label} not started`, description: heldText, tone: "danger" };
   if (data.runs.length === 0) {
     return {
@@ -67,6 +68,21 @@ export function runStartedToast(
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
   const failed = data.runs.find((run) => run.status === "failed");
   if (failed) return { title: `${label} failed`, description: [failed.error?.message, leftText].filter(Boolean).join(" "), tone: "danger" };
+  if (onTheirs) {
+    const suggested = data.runs.reduce((sum, run) => sum + (run.outcome?.applied ?? 0), 0);
+    const unsorted = data.unsorted_thread_ids ?? [];
+    const unsortedText =
+      unsorted.length > 0
+        ? `${unsorted.length} left Uncategorized${named(unsorted, subjectOf)}: the AI gave no label.`
+        : undefined;
+    return {
+      title: `${label} finished`,
+      description: [`${suggested} ${suggested === 1 ? "suggestion" : "suggestions"} to confirm.`, unsortedText, archivedText, heldText, leftText]
+        .filter(Boolean)
+        .join(" "),
+      tone: unsorted.length > 0 || held.length > 0 ? "info" : "ok",
+    };
+  }
   if (data.runs.every((run) => run.answer_not_kept)) {
     return { title: `${label} finished`, description: [NOT_KEPT, heldText, leftText].filter(Boolean).join(" "), tone: "ok" };
   }

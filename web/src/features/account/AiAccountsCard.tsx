@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { browser } from "@/features/gmail-connection/browser";
 import { Card, Gate } from "@/features/settings/parts";
+import { Switch } from "@/features/settings/Switch";
 import { aiNotice, SKILL_LIBRARY_KEY } from "@/features/skills/aiNotice";
 
 const select = "h-9 max-w-full rounded-lg border border-border-strong bg-surface px-2 text-sm text-text";
@@ -27,7 +28,7 @@ const PROBLEMS: Record<NonNullable<AiTestResult["problem"]>, string> = {
 
 const MAIL: Partial<Record<AiSettings["mail"], string>> = {
   connected_off: "This Winnowbox doesn’t let any AI read a connected Gmail, so nothing here applies to your mail yet.",
-  connected_clicks: "On your Gmail, AI is only used by skills you run on emails you tick. Fresh Start can’t use it.",
+  connected_clicks: "On your Gmail, AI is only used by Classify and skills you run on emails you tick. Classify all and Fresh Start can’t use it.",
 };
 
 /** What answers when the person has chosen none of their own. */
@@ -45,6 +46,7 @@ function useSettingsChange<V>(send: (vars: V) => Promise<AiSettings>, errorTitle
     errorTitle,
     onSuccess: (data) => {
       client.setQueryData(queryKeys.aiSettings, data);
+      void client.invalidateQueries({ queryKey: queryKeys.status }); // who Classify asks
       void client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY });
       void client.invalidateQueries({ queryKey: queryKeys.freshStart });
       done?.();
@@ -59,7 +61,7 @@ export function AiAccountsCard() {
     <Card
       id="your-ai-heading"
       title="Your AI"
-      intro="Connect your own AI account and choose it, and it answers your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key."
+      intro="Connect your own AI account and choose it, and it answers Classify, your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key."
     >
       <Gate query={settings} what="your AI accounts" rows={3}>
         {(data) => <YourAi data={data} />}
@@ -84,7 +86,11 @@ function YourAi({ data }: { data: AiSettings }) {
           {chosen ? (
             <>
               <strong className="font-medium">{chosen.name}</strong> answers: {aiNotice(chosen.name, chosen.passes_on)}.
-              {data.mail === "owner" ? " Classify and your own skills still go to Claude." : ""}
+              {data.mail !== "owner"
+                ? ""
+                : data.classify_with_chosen
+                  ? " Your own skills still go to Claude."
+                  : " Classify and your own skills still go to Claude."}
             </>
           ) : (
             nobody(data.mail)
@@ -96,6 +102,7 @@ function YourAi({ data }: { data: AiSettings }) {
           </Button>
         ) : null}
       </div>
+      {data.mail === "owner" && chosen ? <ClassifyToo on={data.classify_with_chosen ?? false} name={chosen.name} /> : null}
       {data.connections.length > 0 ? (
         <ul aria-label="Connected AI accounts" className="space-y-2">
           {data.connections.map((connection) => {
@@ -107,6 +114,28 @@ function YourAi({ data }: { data: AiSettings }) {
         </ul>
       ) : null}
       {data.can_connect ? <Connect providers={data.providers} /> : <p className="text-muted">AI accounts can&rsquo;t be connected on this Winnowbox yet.</p>}
+    </div>
+  );
+}
+
+/** The owner's Classify stays on Claude unless they switch it over. */
+function ClassifyToo({ on, name }: { on: boolean; name: string }) {
+  const change = useSettingsChange<boolean>(
+    (chosen) => api.put("/api/ai/classify", { chosen }, { idempotent: false }),
+    "Couldn't change who classifies",
+  );
+  const id = useId();
+  return (
+    <div className="flex items-start gap-3">
+      <Switch labelledBy={`${id}-label`} describedBy={`${id}-text`} checked={on} disabled={change.isPending} onCheckedChange={(v) => change.mutate(v)} />
+      <div>
+        <p id={`${id}-label`} className="font-medium">
+          Use {name} for Classify too, instead of Claude
+        </p>
+        <p id={`${id}-text`} className="text-muted">
+          Off: Classify and Classify all go to Claude, as before. On: the emails they sort go to {name}, a few at a time.
+        </p>
+      </div>
     </div>
   );
 }
@@ -201,7 +230,7 @@ function Connected({ connection, provider, inUse, use }: { connection: AiConnect
         open={asking}
         onOpenChange={setAsking}
         title={`Send your emails to ${provider.name}?`}
-        description={`When you run a skill or Fresh Start, ${aiNotice(provider.name, provider.passes_on)}. ${provider.data_note}`}
+        description={`When you run Classify, a skill or Fresh Start, ${aiNotice(provider.name, provider.passes_on)}. ${provider.data_note}`}
         confirmLabel={`Use ${provider.name}`}
         tone="primary"
         onConfirm={use}

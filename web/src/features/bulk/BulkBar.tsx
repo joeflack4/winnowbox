@@ -1,4 +1,4 @@
-import { useStatus } from "@/api/hooks";
+import { skillOffReason, useStatus } from "@/api/hooks";
 import { Archive, ChevronDown, CircleAlert, CheckCheck, Eye, EyeOff, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useRef, useState } from "react";
@@ -37,6 +37,8 @@ function callsSentence(action: Action, { calls, apart }: { calls: number; apart:
 }
 
 const CLAUDE_OFF = "Claude is not connected";
+/** Emails in one call to a chosen AI (`GROUP` in app/api/classify_ai.py). */
+const AI_GROUP = 5;
 /** More calls than this and the page says how many before starting. */
 const FEW_CALLS = 3;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -64,7 +66,12 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const confirm = useConfirmClassification();
   const archive = useArchive();
   const trash = useTrash();
-  const standIn = useStatus().data?.runner.state === "demo";
+  const status = useStatus().data;
+  const standIn = status?.runner.state === "demo";
+  const classify = status?.classify;
+  // On a chosen AI, Classify sends a few emails a call, not as many as Claude takes in one run.
+  const asRun = (action: Action) =>
+    action.handler === "classify" && classify?.by === "ai" ? { ...action, per_call_limit: AI_GROUP } : action;
   const runAction = useRunAction();
   const { ignore, stopIgnoring } = useIgnore(labels);
 
@@ -279,14 +286,14 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
             </MenuTrigger>
             <MenuContent className="max-h-72 overflow-y-auto">
               {skillActions.map(({ action, blockedReason }) => {
-                const reason = blockedReason ?? (action.kind === "skill" && !runnerReady ? CLAUDE_OFF : undefined);
+                const reason = blockedReason ?? skillOffReason(action, runnerReady, classify, CLAUDE_OFF);
                 return (
                   <MenuItem
                     key={action.id}
                     icon={iconForAction(action)}
                     disabled={Boolean(reason)}
                     hint={reason}
-                    onSelect={() => (callsFor(action, ids, threads).calls > FEW_CALLS ? setAskRun(action) : void doRun(action.id, action.label))}
+                    onSelect={() => (callsFor(asRun(action), ids, threads).calls > FEW_CALLS ? setAskRun(action) : void doRun(action.id, action.label))}
                   >
                     {action.label}
                   </MenuItem>
@@ -310,7 +317,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
         open={askRun !== null}
         onOpenChange={(open) => !open && setAskRun(null)}
         title={`Run ${askRun?.label ?? ""} on ${plural(count, "email")}?`}
-        description={askRun ? callsSentence(askRun, callsFor(askRun, ids, threads)) : ""}
+        description={askRun ? callsSentence(asRun(askRun), callsFor(asRun(askRun), ids, threads)) : ""}
         confirmLabel="Run"
         tone="primary"
         onConfirm={() => {
