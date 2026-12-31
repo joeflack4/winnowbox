@@ -1,11 +1,13 @@
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Sparkles, Tags } from "lucide-react";
+import { BrainCircuit, Inbox, ListChecks, LogOut, PlayCircle, RefreshCw, Settings, Sparkles, Square, Tags } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import type { Feature } from "@/api/models";
 import { isRunnerReady, useActions, useInbox, useSession, useStatus } from "@/api/hooks";
 import { useClassifyAll } from "@/api/mutations";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -175,6 +177,9 @@ function TopBar({ inbox }: { inbox: boolean }) {
   );
 }
 
+/** Emails in one call to a chosen AI (`GROUP` in app/api/classify_ai.py). */
+const AI_GROUP = 5;
+
 /** Sync and Classify all: only where there is an inbox. */
 function InboxTools() {
   const { syncing, sync } = useSync();
@@ -188,8 +193,21 @@ function InboxTools() {
   const offReason = user && !user.is_owner && user.mailbox !== "sample" ? "AI features are off for connected Gmail" : "Claude is not connected";
   const classifyLabel = actions.data?.find((action) => action.handler === "classify_all")?.label ?? "Classify all";
 
+  const classify = status.data?.classify;
+  // On the person's own AI, or kept from it: the server says. Otherwise it is up to the runner, as before.
+  const ready = classify && (classify.by !== "default" || classify.all_reason) ? !classify.all_reason : runnerReady;
+  const why = classify?.all_reason ?? offReason;
+  const asks = classify?.by === "ai" ? classify.name : "Claude";
+
+  const [asking, setAsking] = useState(false);
+  const theirs = classify?.by === "ai";
+  const waiting = inbox.data?.sections.find((section) => section.kind === "uncategorized")?.thread_ids.length ?? 0;
+  const requests = Math.ceil(waiting / AI_GROUP);
+  const running = theirs && classifyAll.isPending;
+
   const startClassifyAll = () =>
-    classifyAll.mutateAsync().then(
+    // Refused emails cost extra requests: it stops at about twice the number shown (and a group's worth, for few).
+    classifyAll.mutateAsync(theirs ? 2 * requests + AI_GROUP : undefined).then(
       (data) => toast(runStartedToast(classifyLabel, data, false, (id) => inbox.data?.threads[id]?.subject)),
       () => undefined,
     );
@@ -197,26 +215,56 @@ function InboxTools() {
   return (
     <>
           <Tooltip content={`Last synced ${formatSyncedAt(inbox.data?.synced_at ?? null)}`}>
-            <Button variant="ghost" size="sm" onClick={() => void sync()} disabled={syncing} aria-label="Sync">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void sync()}
+              disabled={syncing}
+              aria-label="Sync"
+              className={cn(running && "max-md:hidden")} // a phone's header has no room for Sync and Stop together
+            >
               <RefreshCw aria-hidden className={cn("size-4", syncing && "animate-spin")} />
               <span className="hidden md:inline">Sync</span>
             </Button>
           </Tooltip>
-          <Tooltip content={runnerReady ? "Ask Claude to label every Uncategorized email" : offReason}>
+          <Tooltip content={ready ? `Ask ${asks} to label every Uncategorized email` : why}>
             <Button
               variant="primary"
               size="sm"
-              aria-disabled={!runnerReady || undefined}
+              aria-disabled={!ready || undefined}
               disabled={classifyAll.isPending}
-              onClick={runnerReady ? () => void startClassifyAll() : undefined}
+              onClick={
+                ready
+                  ? // On the person's own AI every request is paid for, so they are told how many first.
+                    () => (theirs && waiting > 0 ? setAsking(true) : void startClassifyAll())
+                  : classify?.all_reason
+                    ? () => toast({ title: classifyLabel, description: why, tone: "info" }) // a phone shows no tooltip
+                    : undefined
+              }
               aria-label={classifyLabel}
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}
               <span className="hidden md:inline">
                 {classifyAll.isPending && classifyAll.remaining ? `${classifyLabel}: ${classifyAll.remaining} left` : classifyLabel}
               </span>
+              {running && classifyAll.remaining ? <span className="md:hidden">{classifyAll.remaining} left</span> : null}
             </Button>
           </Tooltip>
+          {running ? (
+            <Button variant="ghost" size="sm" disabled={classifyAll.stopping} onClick={classifyAll.stop} aria-label={`Stop ${classifyLabel}`}>
+              <Square aria-hidden className="size-3.5 md:hidden" />
+              <span className="hidden md:inline">{classifyAll.stopping ? "Stopping" : "Stop"}</span>
+            </Button>
+          ) : null}
+          <ConfirmDialog
+            open={asking}
+            onOpenChange={setAsking}
+            title={`${classifyLabel} with ${classify?.name ?? "your AI"}?`}
+            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}, more if the AI refuses some. You can stop it part way; what is done is kept.`}
+            confirmLabel={classifyLabel}
+            tone="primary"
+            onConfirm={() => void startClassifyAll()}
+          />
     </>
   );
 }

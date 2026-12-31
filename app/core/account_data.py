@@ -66,7 +66,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "gmail_connections": ("connected_at",),
     "gmail_connect_states": ("expires_at",),
     "ai_connections": ("provider", "last4", "model", "state", "confirmed_at", "created_at", "updated_at"),
-    "ai_choice": ("mode", "provider", "updated_at"),
+    "ai_choice": ("mode", "provider", "classify", "updated_at"),
     "ai_oauth_states": ("expires_at",),
     "ai_agreements": ("version", "agreed_at"),
     "ai_spend": ("day", "micro_usd"),

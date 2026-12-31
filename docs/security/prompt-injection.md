@@ -59,6 +59,27 @@ the sorter goes by words, so attacks that repeat a label's words do fool it.
 
 When an attack gets through in real use, add it to the set (with made-up names and addresses).
 
+## Classify on a person's own AI
+
+`app/api/classify_ai.py` asks the chosen AI with Fresh Start's prompt and checks: the model answers with numbers, and
+everything else is thrown away. Its answer can only become a `?label` suggestion on an email that was sent in that
+call, through the same validation as a Claude run (`app/runner/results.py`). Nothing is archived, sent or removed on
+its word; the `done` rule is the app's, decided before the model is asked.
+
+- At most 5 emails a call. An email that gives orders is never in a call with another sender's, and only
+  `MAX_APART_RUNS` (5) such calls are made in ten minutes. The rest are not sent, and the person is told.
+- **New label names** are text the model writes and the app uses, which the rule above asks to think about. Only
+  where the person's rules allow new labels (as for Claude), never for a flagged email, at most 40 characters, and
+  through the same name checks. The worst case is an oddly named `?label` on the person's own email, which they see
+  and can reject.
+- The person's rules and general instructions go in as their own words. Email text goes in as JSON data.
+- An email left out, answered twice or given an unknown number stays Uncategorized and is named.
+- An email that makes a model (or a provider's filter) refuse, or answer with nothing readable, can't stop the rest:
+  the emails of that call are asked about one at a time, once, and it goes last from then on. Three such answers in a
+  row end the click (counted by the browser: the cost is the person's own). No credit, a refused key, busy and down
+  stop at once.
+- An email archived or labelled while the model was asked is left as it is.
+
 ## Library skills (the gallery)
 
 A library skill (`app/skill_library/`) lets the model write text that the person reads, so this is the reasoning the

@@ -46,6 +46,7 @@ BODIES: dict[str, Any] = {
     "testAiKey": None,
     "removeAiKey": None,
     "chooseAi": {"mode": "none"},
+    "chooseAiForClassify": {"chosen": True},
     "switchHostedAi": {"on": False},
     "startOpenRouter": None,
     "finishOpenRouter": {"state": "not-a-state", "code": "c"},
@@ -93,6 +94,7 @@ NO_KEY = {
     "testAiKey",
     "removeAiKey",
     "chooseAi",
+    "chooseAiForClassify",
     "switchHostedAi",
     "startOpenRouter",
     "finishOpenRouter",
@@ -188,7 +190,7 @@ def test_every_route_declares_its_protection(hooked: Wb) -> None:
             assert signed_message in used and not used & {require_session, get_conn, get_config}
         elif k == "hook":
             assert require_session not in used  # mounted only with TEST_HOOKS=1 (tested below)
-    assert seen == 92
+    assert seen == 93
 
 
 async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactory) -> None:
@@ -201,7 +203,7 @@ async def test_session_routes_refuse_a_visitor_with_no_session(make_wb: WbFactor
         r = await wb.client.request(method, path, headers={"Origin": ORIGIN}, json={} if method != "GET" else None)
         assert r.status_code == 401, f"{method} {route.path}"
         assert r.json()["error"]["code"] == "unauthorized"
-    assert checked == 75
+    assert checked == 76
 
 
 async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missing_key(hooked: Wb) -> None:
@@ -232,7 +234,7 @@ async def test_state_changing_routes_refuse_missing_csrf_wrong_origin_and_missin
         if op not in NO_KEY:
             r = await call({k: v for k, v in good.items() if k != "Idempotency-Key"})
             assert (r.status_code, r.json()["error"]["code"]) == (422, "idempotency_key_missing"), op
-    assert checked == 49
+    assert checked == 50
 
 
 async def test_agent_routes_need_the_token_and_session_routes_refuse_it(hooked: Wb) -> None:

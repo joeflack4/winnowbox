@@ -1,6 +1,7 @@
 import { Archive, Copy, Ellipsis, Eye, FolderInput, Tag, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { Action, Label, ThreadSummary } from "@/api/models";
+import { skillOffReason, useStatus } from "@/api/hooks";
+import type { Status, Action, Label, ThreadSummary } from "@/api/models";
 import { iconForAction } from "@/components/ui/action-icons";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -23,14 +24,19 @@ export interface ActionView {
 }
 
 /** How an action looks on a row: its icon and label, adjusted for Organize's copy stage and for a missing runner. */
-export function actionView(action: Action, thread: ThreadSummary, runnerReady: boolean): ActionView {
+export function actionView(
+  action: Action,
+  thread: ThreadSummary,
+  runnerReady: boolean,
+  classify?: Status["classify"],
+): ActionView {
   if (action.handler === "organize_hierarchy" && thread.organize_stage === "copy" && thread.organize_text) {
     return { label: "Copy hierarchy", icon: Copy };
   }
   return {
     label: action.label,
     icon: iconForAction(action),
-    unavailableReason: action.kind === "skill" && !runnerReady ? CLAUDE_OFF_REASON : undefined,
+    unavailableReason: skillOffReason(action, runnerReady, classify, CLAUDE_OFF_REASON),
   };
 }
 
@@ -111,6 +117,7 @@ export function RowActions({
   onStopIgnoring,
   onToggleLabels,
 }: RowActionsProps) {
+  const classify = useStatus().data?.classify;
   // Stop ignoring takes one of the places, so the buttons still fit on a phone.
   const split = splitRowButtons(onStopIgnoring ? places - 1 : places, actions);
   const labelShown = split.fixed.includes("label");
@@ -151,7 +158,7 @@ export function RowActions({
       ) : null}
       {split.fixed.length > 0 && split.actions.length > 0 ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" /> : null}
       {split.actions.map((action) => {
-        const view = actionView(action, thread, runnerReady);
+        const view = actionView(action, thread, runnerReady, classify);
         return (
           <IconButton
             key={action.id}
@@ -187,7 +194,7 @@ export function RowActions({
           ) : null}
           {split.hiddenFixed.length > 0 && actions.length > 0 ? <MenuSeparator /> : null}
           {actions.map((action) => {
-            const view = actionView(action, thread, runnerReady);
+            const view = actionView(action, thread, runnerReady, classify);
             return (
               <MenuItem
                 key={action.id}

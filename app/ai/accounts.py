@@ -102,6 +102,10 @@ class AiAccounts:
     ) -> None:
         """Add or replace. The choice of who answers is not changed."""
         assert self.box is not None
+        # A new key may be another account: the owner's Classify switch doesn't carry over to it.
+        await conn.execute(
+            "update ai_choice set classify = false where user_id = app_user_id() and provider = %s", (provider,)
+        )
         await conn.execute(
             "insert into ai_connections (provider, sealed, last4, model, confirmed_at, created_at, updated_at) "
             "values (%s, %s, %s, %s, %s, %s, %s) on conflict (user_id, provider) do update set "
@@ -142,10 +146,27 @@ class AiAccounts:
         row = await cur.fetchone()
         return ("none", None) if row is None else (row["mode"], row["provider"])
 
+    async def classify_choice(self, conn: AsyncConnection[Any]) -> bool:
+        """Did the owner say their chosen AI is to do Classify too (instead of Claude)? Off unless they did."""
+        cur = await conn.execute("select classify from ai_choice where user_id = app_user_id()")
+        row = await cur.fetchone()
+        return row is not None and bool(row["classify"])
+
+    async def set_classify(self, conn: AsyncConnection[Any], on: bool, *, now: datetime) -> bool:
+        """``False``: there is no choice of AI to hang it on."""
+        cur = await conn.execute(
+            "update ai_choice set classify = %s, updated_at = %s where user_id = app_user_id() and mode <> 'none'",
+            (on, now),
+        )
+        return cur.rowcount == 1
+
     async def choose(self, conn: AsyncConnection[Any], mode: AiMode, provider: str | None, *, now: datetime) -> None:
         await conn.execute(
             "insert into ai_choice (mode, provider, updated_at) values (%s, %s, %s) on conflict (user_id) "
-            "do update set mode = excluded.mode, provider = excluded.provider, updated_at = excluded.updated_at",
+            "do update set mode = excluded.mode, provider = excluded.provider, updated_at = excluded.updated_at, "
+            # the owner's Classify switch holds only for the account it was turned on for
+            "classify = ai_choice.classify and excluded.mode = ai_choice.mode "
+            "and excluded.provider is not distinct from ai_choice.provider",
             (mode, provider, now),
         )
 
