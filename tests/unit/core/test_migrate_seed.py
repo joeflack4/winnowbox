@@ -146,7 +146,7 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0023_hosted_ai.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 20}
+        assert await cur.fetchone() == {"n": 21}
     finally:
         for c in conns:
             await c.close()

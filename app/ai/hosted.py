@@ -140,7 +140,8 @@ class HostedProvider:
         self._user_id = user_id
         self._cap = micro(config.hosted_ai_daily_usd)
         self._cap_everyone = micro(config.hosted_ai_daily_usd_all)
-        self._version = version
+        self.version = version
+        """The text the person agreed to (the hosted AI), or ``None`` (the owner's own deployment)."""
         self._ready: tuple[_Hold, int] | None = None
 
     @property
@@ -169,7 +170,7 @@ class HostedProvider:
         now = clock.now()
         cur = await conn.execute(
             "select hold, refused from hosted_reserve(%s, %s, %s, %s, %s, %s, %s)",
-            (now.date(), now, most, self._cap, self._cap_everyone, self._version, AT_ONCE),
+            (now.date(), now, most, self._cap, self._cap_everyone, self.version, AT_ONCE),
         )
         row = await cur.fetchone()
         assert row is not None

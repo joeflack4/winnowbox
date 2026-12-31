@@ -95,9 +95,12 @@ def ai_changed() -> ApiError:
 
 
 def who_label(model: ModelRunner | None) -> str:
-    """Who answers, as said to the browser: whose account and which company."""
+    """Who answers, as said to the browser: whose account and which company. A repeat that sends back another one
+    is refused, so a changed choice or a withdrawn agreement stops the rest of a click."""
     if model is None:
         return "none"
+    if isinstance(model.provider, HostedProvider) and model.provider.version is not None:
+        return f"hosted:{model.provider.version}"  # the text agreed to names the model too
     return f"{'own' if model.own else 'winnowbox'}:{model.provider.name}"
 
 

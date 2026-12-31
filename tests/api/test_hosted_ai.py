@@ -224,6 +224,33 @@ async def test_two_clicks_past_the_limit_record_one_run_and_say_why(make_wb: WbF
     assert stepped["processed"] == 0 and len(spy.asked) == 1
 
 
+async def test_one_click_of_several_calls_pays_for_each_and_stops_at_the_first_refusal(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    bea = await person(wb)
+    await switch(bea)
+    bea_id = await user_id(wb)
+    action = await add(bea, "draft-reply")  # one call for each email
+    ids = await inbox_ids(bea)
+    section = (await bea.inbox())["sections"]
+    key = next(x["key"] for x in section if ids[0] in x["thread_ids"])
+    body = {"thread_ids": ids, "section_key": key}
+
+    async def click(**extra: str) -> Any:
+        return await bea.post(f"/api/actions/{action['id']}/run", body | extra)
+
+    first = (await click()).json()
+    assert first["remaining"] == 1 and first["ai"].startswith("hosted:") and len(spy.asked) == 1
+    used = await spent(wb, bea_id)
+    assert used == await everyone(wb) > 0 and await holds(wb) == 0
+    await switch(bea, on=False)  # the agreement is withdrawn before the repeat
+    r = await click(ai=first["ai"])
+    assert r.status_code == 422 and "choice of AI changed" in r.json()["error"]["message"]
+    await switch(bea)
+    await sql(wb, "update ai_spend set micro_usd = 10000000")  # the day is used up before the repeat
+    r = await click(ai=first["ai"])
+    assert r.status_code == 429 and len(spy.asked) == 1 and len((await bea.get("/api/runs")).json()) == 1
+
+
 async def test_refunds_lost_answers_crashes_and_midnight(make_wb: WbFactory) -> None:
     wb, spy = await setup(make_wb)
     bea = await person(wb)
