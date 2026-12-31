@@ -39,7 +39,14 @@ from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
 from app.core.stores import get_classification_rules, list_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, validate_classify_result
-from app.domain.models import ActionDef, ClassificationRules, Run, RunOutcome, RunStatus
+from app.domain.models import (
+    ActionDef,
+    ClassificationRules,
+    GroupingSettings,
+    Run,
+    RunOutcome,
+    RunStatus,
+)
 from app.fresh_start.detect import call_groups
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.prompt import (
@@ -60,7 +67,16 @@ from app.runner.results import apply_classify_now
 from app.runner.service import MAX_APART_RUNS
 from app.runner.store import build_result_json, fetch_run, transition
 
-__all__ = ["DEFAULT_AI", "ClassifyBy", "classify_by", "classify_on_model", "classify_status"]
+__all__ = [
+    "DEFAULT_AI",
+    "ClassifyBy",
+    "apply_answer",
+    "classify_by",
+    "classify_items",
+    "classify_on_model",
+    "classify_request",
+    "classify_status",
+]
 
 logger = logging.getLogger("winnowbox.classify")
 
@@ -226,11 +242,9 @@ def _emails(inputs: Sequence[JobThread], threads: dict[str, GmailThread]) -> lis
     ]
 
 
-async def _ask(
-    runner: ModelRunner, start: _Start, emails: list[EmailInput], ids: list[str], *, new_labels: bool, seconds: float
-) -> list[ClassifyItem]:
-    """One call. The emails that got one label; the others are not in the list. Raises ``LlmError``, or
-    ``ValueError`` for an answer with nothing to read."""
+def classify_request(start: _Start, emails: list[EmailInput], *, new_labels: bool) -> tuple[str, str, dict[str, Any]]:
+    """``(system, user, schema)``: everything a model is sent. Apart from the asking, so that a model the browser
+    asks (on the person's own computer) can be given the same."""
     labels = _labels(start.names, start.rules)
     system, user = build_prompt(labels, emails)
     schema = answer_schema(len(labels), len(emails))
@@ -241,16 +255,19 @@ async def _ask(
         item = schema["properties"]["answers"]["items"]
         item["properties"]["new"] = {"type": "string"}
         item["required"].append("new")
-    reply = await runner.provider.complete(
-        system=system, user=user, schema=schema, max_tokens=1000 + 60 * len(emails), seconds=seconds
-    )
-    if '"answers"' not in reply.text:
+    return system, user, schema
+
+
+def classify_items(names: Sequence[str], text: str, ids: Sequence[str], *, new_labels: bool) -> list[ClassifyItem]:
+    """What an answer says, taken as hostile: the emails of ``ids`` that got exactly one label of ``names`` (or,
+    with ``new_labels``, a short new one). ``ValueError``: nothing to read at all."""
+    if '"answers"' not in text:
         raise ValueError("no answers")
-    answers = read_answers(reply.text, labels=len(labels), emails=len(emails), once=True)
+    answers = read_answers(text, labels=len(names), emails=len(ids), once=True)
     items = []
     for thread_id, found in zip(ids, answers, strict=True):
         if found.label is not None:
-            items.append(ClassifyItem(thread_id, start.names[found.label], ""))
+            items.append(ClassifyItem(thread_id, names[found.label], ""))
         elif new_labels and 0 < len(name := clean_line(found.new, 2 * MAX_NEW_LABEL_CHARS)) <= MAX_NEW_LABEL_CHARS:
             items.append(ClassifyItem(thread_id, name, ""))
     return items
@@ -424,20 +441,17 @@ async def _classify_group(
     # A model never names a label for email that gives orders.
     new_labels = start.rules.allow_new_labels and not apart
     try:
-        emails = _emails(group, threads)
-        items = await _ask(runner, start, emails, ids, new_labels=new_labels, seconds=deadline - time.monotonic())
-        labels = await gmail.list_labels()
-        # Names that don't pass are only left unsorted: a model's odd answer is not a failure of Gmail.
-        accepted = validate_classify_result(
-            items, thread_ids=ids, labels=labels, settings=start.view.settings, allow_new_labels=new_labels
-        ).accepted
-        status, outcome, code, message = await apply_classify_now(
-            await _held_run(request, run_id),
-            tuple(ClassifyItem(t, label, "") for t, label in accepted),
-            gmail,
-            settings=start.view.settings,
-            allow_new_labels=new_labels,
-            changed=applied,
+        system, user, schema = classify_request(start, _emails(group, threads), new_labels=new_labels)
+        reply = await runner.provider.complete(
+            system=system,
+            user=user,
+            schema=schema,
+            max_tokens=1000 + 60 * len(group),
+            seconds=deadline - time.monotonic(),
+        )
+        items = classify_items(start.names, reply.text, ids, new_labels=new_labels)
+        status, outcome, code, message, accepted_ids = await apply_answer(
+            await _held_run(request, run_id), items, gmail, start.view.settings, new_labels=new_labels, applied=applied
         )
     except LlmError as exc:
         kinds = skill_runs._FAILURES
@@ -451,9 +465,37 @@ async def _classify_group(
     except BaseException:  # the request is being cancelled: still don't leave the run in progress
         await asyncio.shield(_finish(request, run_id, "failed", None, "unexpected", None))
         raise
-    accepted_ids = {t for t, _ in accepted}
     run = await _finish(request, run_id, status, outcome, code, message)
     return run, [t for t in ids if t not in accepted_ids]
+
+
+async def apply_answer(
+    run: Run,
+    items: list[ClassifyItem],
+    gmail: GmailClient,
+    settings: GroupingSettings,
+    *,
+    new_labels: bool,
+    applied: list[GmailThread],
+) -> tuple[RunStatus, RunOutcome | None, str | None, str | None, set[str]]:
+    """Add the suggestions that pass the same checks as a Claude run's. Also the emails that got one. Names that
+    don't pass only leave their email unsorted: a model's odd answer is not a failure of Gmail."""
+    accepted = validate_classify_result(
+        items,
+        thread_ids=run.thread_ids,
+        labels=await gmail.list_labels(),
+        settings=settings,
+        allow_new_labels=new_labels,
+    ).accepted
+    status, outcome, code, message = await apply_classify_now(
+        run,
+        tuple(ClassifyItem(t, label, "") for t, label in accepted),
+        gmail,
+        settings=settings,
+        allow_new_labels=new_labels,
+        changed=applied,
+    )
+    return status, outcome, code, message, {t for t, _ in accepted}
 
 
 async def _held_run(request: Request, run_id: str) -> Run:

@@ -120,7 +120,7 @@ When you press Classify or Classify all and an AI account of yours is chosen (fo
 - the sender and subject of each email, and the start of its newest message (at most 2,000 characters). Never attachments;
 - the names of your labels, and what you wrote on the Classification page: your general instructions, and each label's description, keywords and examples.
 
-The model can only answer with a label for each email, and, if your rules allow new labels, a short name for a new one. Each answer becomes a "?label" suggestion that you confirm. An email it gives no label stays Uncategorized. An email that seems to give orders to an AI is never sent with another sender's, gets no new label name, and only a few such requests are made in ten minutes. The answer itself is not stored: the run history keeps which emails (with their subjects, as for Claude), how many, and whether it worked.
+Classify does not work with a model on your own computer yet. The model can only answer with a label for each email, and, if your rules allow new labels, a short name for a new one. Each answer becomes a "?label" suggestion that you confirm. An email it gives no label stays Uncategorized. An email that seems to give orders to an AI is never sent with another sender's, gets no new label name, and only a few such requests are made in ten minutes. The answer itself is not stored: the run history keeps which emails (with their subjects, as for Claude), how many, and whether it worked.
 
 ### Fresh Start: what goes to an AI model
 

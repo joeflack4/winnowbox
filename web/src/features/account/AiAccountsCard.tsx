@@ -102,6 +102,9 @@ function YourAi({ data }: { data: AiSettings }) {
           </Button>
         ) : null}
       </div>
+      {data.mode === "local" ? (
+        <Banner tone="warn">Classify and Classify all don&rsquo;t work with a model on your computer yet.</Banner>
+      ) : null}
       {data.mail === "owner" && chosen ? <ClassifyToo on={data.classify_with_chosen ?? false} name={chosen.name} /> : null}
       {data.connections.length > 0 ? (
         <ul aria-label="Connected AI accounts" className="space-y-2">
