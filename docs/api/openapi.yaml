@@ -35,6 +35,7 @@ tags:
   - {name: fresh start}
   - {name: agent}
   - {name: billing}
+  - {name: ai}
   - {name: owner}
   - {name: test hooks}
 
@@ -1582,20 +1583,180 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
-  /api/ai-providers:
+  /api/ai:
     get:
-      tags: [fresh start]
-      operationId: listAiProviders
-      summary: AI accounts that could be connected later. None can be yet, and no route accepts a key.
+      tags: [ai]
+      operationId: getAiSettings
+      summary: The providers, what this person connected (never a key) and who answers for them.
       security: [{sessionCookie: []}]
       responses:
         '200':
-          description: The list.
+          description: OK.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/AiProviderList'}
+              schema: {$ref: '#/components/schemas/AiSettings'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/ai/connections/{provider}:
+    put:
+      tags: [ai]
+      operationId: addAiKey
+      summary: Check an API key with its provider and keep it encrypted.
+      description: >
+        No idempotency key, so nothing made from the key is kept. 400 `ai_key_refused`; 409 `ai_unavailable` (the provider can't be asked, or keys can't be stored here). The check sends no email.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/AiProviderPath'}, {$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiKeyRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '400':
+          description: Refused.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    patch:
+      tags: [ai]
+      operationId: changeAiModel
+      summary: Choose the model of a connected provider.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/AiProviderPath'}, {$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiModelRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+    delete:
+      tags: [ai]
+      operationId: removeAiKey
+      summary: Delete the stored key. If it was the chosen one, nobody answers any more.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/AiProviderPath'}, {$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/ai/connections/{provider}/test:
+    post:
+      tags: [ai]
+      operationId: testAiKey
+      summary: Check the key and ask the chosen model one tiny made-up question.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/AiProviderPath'}, {$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTestResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/ai/choice:
+    put:
+      tags: [ai]
+      operationId: chooseAi
+      summary: "Choose who answers: nobody, or a connected provider (the others can't be chosen yet)."
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiChoiceRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/ai/openrouter/start:
+    post:
+      tags: [ai]
+      operationId: startOpenRouter
+      summary: Where to send the browser to sign in with OpenRouter (OAuth with PKCE).
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSignInStart'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /api/ai/openrouter/finish:
+    post:
+      tags: [ai]
+      operationId: finishOpenRouter
+      summary: Hand over what OpenRouter sent the browser back with.
+      description: >
+        A state works once, for ten minutes, and only for the person who started. 400 `ai_sign_in_expired`.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiSignInFinish'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '400':
+          description: Refused.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 
   /api/agent/runs/{id}/result:
     post:
@@ -1802,6 +1963,11 @@ components:
       description: AGENT_TOKEN, compared in constant time against a stored hash.
 
   parameters:
+    AiProviderPath:
+      name: provider
+      in: path
+      required: true
+      schema: {type: string}
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -1936,6 +2102,9 @@ components:
         - gmail_permission_missing
         - gmail_in_use
         - gmail_unavailable
+        - ai_key_refused
+        - ai_unavailable
+        - ai_sign_in_expired
         - runner_unavailable
         - internal_error
     ErrorResponse:
@@ -2839,7 +3008,7 @@ components:
         action_id: {type: string, format: uuid, nullable: true}
     SkillLibrary:
       type: object
-      required: [skills, can_run, ai_service]
+      required: [skills, can_run, ai_service, ai_passes_on]
       properties:
         skills: {type: array, items: {$ref: '#/components/schemas/LibrarySkill'}}
         can_run: {type: boolean}
@@ -2849,6 +3018,9 @@ components:
           description: >-
             The service a run sends the emails to, when skills are answered by a real AI model (the page says so
             before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere.
+        ai_passes_on:
+          type: boolean
+          description: The service hands the text on to the company that runs the model.
     SampleEmail:
       type: object
       required: [thread_id, sender, subject]
@@ -2962,10 +3134,11 @@ components:
         existing_label: {type: string, nullable: true, description: 'The person''s own label that stands for this preset. It is used instead.'}
     FreshStartProvider:
       type: object
-      required: [name, model]
+      required: [name, model, passes_on]
       properties:
         name: {type: string}
         model: {type: string}
+        passes_on: {type: boolean, description: 'It hands the text on to the company that runs the model.'}
     FreshStartDemo:
       type: object
       required: [limit, used, remaining]
@@ -2975,11 +3148,12 @@ components:
         remaining: {type: integer, minimum: 0}
     FreshStartOverview:
       type: object
-      required: [mailbox, unlabelled_count, ai_available, provider, demo, max_per_run, presets, existing_labels, latest_run]
+      required: [mailbox, unlabelled_count, ai_available, own_ai, provider, demo, max_per_run, presets, existing_labels, latest_run]
       properties:
         mailbox: {type: string, enum: [gmail, sample, not_connected]}
         unlabelled_count: {type: integer, minimum: 0, nullable: true}
         ai_available: {type: boolean}
+        own_ai: {type: boolean, description: "The person's own AI account reads: no limits of Winnowbox's apply."}
         provider: {$ref: '#/components/schemas/FreshStartProvider'}
         demo: {$ref: '#/components/schemas/FreshStartDemo'}
         max_per_run: {type: integer}
@@ -3134,20 +3308,88 @@ components:
       properties:
         results: {type: array, items: {$ref: '#/components/schemas/DecideItemResult'}}
         remaining: {type: integer}
+    AiMode:
+      type: string
+      enum: [none, own, local, hosted]
+      description: "Who answers a person's skills and Fresh Start. local and hosted can't be chosen yet."
+    AiProblem:
+      type: string
+      enum: [bad_key, out_of_credit, busy, down, model_refused, bad_answer]
+    AiMail:
+      type: string
+      enum: [owner, sample, connected_off, connected_clicks, connected_all]
+      description: "Whose mail the person has here, and whether an AI may read it."
     AiProvider:
       type: object
-      required: [key, name, how, enabled, note]
+      required: [key, name, models, data_note, key_url, key_help, passes_on, confirm, sign_in]
       properties:
         key: {type: string}
-        name: {type: string}
-        how: {type: string, description: 'How a person would connect it.'}
-        enabled: {type: boolean, enum: [false]}
-        note: {type: string}
-    AiProviderList:
+        name: {type: string, description: 'The company that gets the emails.'}
+        models: {type: array, items: {type: string}}
+        data_note: {type: string}
+        key_url: {type: string}
+        key_help: {type: string}
+        passes_on: {type: boolean}
+        confirm: {type: string, nullable: true}
+        sign_in: {type: boolean}
+    AiConnection:
       type: object
-      required: [items]
+      required: [provider, last4, model, state, created_at]
       properties:
-        items: {type: array, items: {$ref: '#/components/schemas/AiProvider'}}
+        provider: {type: string}
+        last4: {type: string, maxLength: 4}
+        model: {type: string}
+        state: {type: string, enum: [ok, refused]}
+        created_at: {type: string, format: date-time}
+    AiSettings:
+      type: object
+      required: [can_connect, mode, provider, mail, providers, connections]
+      properties:
+        can_connect: {type: boolean}
+        mode: {$ref: '#/components/schemas/AiMode'}
+        provider: {type: string, nullable: true}
+        mail: {$ref: '#/components/schemas/AiMail'}
+        providers: {type: array, items: {$ref: '#/components/schemas/AiProvider'}}
+        connections: {type: array, items: {$ref: '#/components/schemas/AiConnection'}}
+    AiKeyRequest:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        key: {type: string, minLength: 1, maxLength: 500, writeOnly: true}
+        model: {type: string, minLength: 1, maxLength: 120, nullable: true}
+        confirmed: {type: boolean, default: false}
+    AiModelRequest:
+      type: object
+      required: [model]
+      additionalProperties: false
+      properties:
+        model: {type: string, minLength: 1, maxLength: 120}
+    AiChoiceRequest:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode: {$ref: '#/components/schemas/AiMode'}
+        provider: {type: string, pattern: '^[a-z]{1,30}$', nullable: true}
+    AiTestResult:
+      type: object
+      required: [ok, problem]
+      properties:
+        ok: {type: boolean}
+        problem: {allOf: [{$ref: '#/components/schemas/AiProblem'}], nullable: true}
+    AiSignInStart:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    AiSignInFinish:
+      type: object
+      required: [state, code]
+      additionalProperties: false
+      properties:
+        state: {type: string, minLength: 1, maxLength: 200}
+        code: {type: string, minLength: 1, maxLength: 2000}
 
     GmailOp:
       type: string

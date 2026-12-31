@@ -77,6 +77,9 @@ ErrorCode = Literal[
     "gmail_permission_missing",
     "gmail_in_use",
     "gmail_unavailable",
+    "ai_key_refused",
+    "ai_unavailable",
+    "ai_sign_in_expired",
     "runner_unavailable",
     "internal_error",
 ]
@@ -646,6 +649,7 @@ class SkillLibrary(Model):
     skills: list[LibrarySkill]
     can_run: bool
     ai_service: str | None
+    ai_passes_on: bool
 
 
 class SampleEmail(Model):
@@ -833,7 +837,7 @@ class JobSpec(Model):
     skill_text: str | None = None  # library skills only
 
 
-# ---------------------------------------------------------------- Fresh Start and AI accounts
+# ---------------------------------------------------------------- Fresh Start
 
 FreshStartScope = Literal["inbox", "all_mail"]
 FreshStartDepth = Literal["headers", "bodies"]
@@ -854,6 +858,7 @@ class PresetLabel(Model):
 class FreshStartProvider(Model):
     name: str
     model: str
+    passes_on: bool
 
 
 class FreshStartDemo(Model):
@@ -894,6 +899,7 @@ class FreshStartOverview(Model):
     mailbox: Literal["gmail", "sample", "not_connected"]
     unlabelled_count: int | None
     ai_available: bool
+    own_ai: bool
     provider: FreshStartProvider
     demo: FreshStartDemo
     max_per_run: int
@@ -997,16 +1003,73 @@ class UndoResult(Model):
     remaining: int
 
 
+# ---------------------------------------------------------------- people's own AI accounts
+
+#: Who answers a person's skills and Fresh Start. "local" and "hosted" can't be chosen yet.
+AiMode = Literal["none", "own", "local", "hosted"]
+AiProblem = Literal["bad_key", "out_of_credit", "busy", "down", "model_refused", "bad_answer"]
+#: Whose mail the person has here, and whether an AI may read it.
+AiMail = Literal["owner", "sample", "connected_off", "connected_clicks", "connected_all"]
+ProviderKey = Annotated[str, StringConstraints(pattern=r"^[a-z]{1,30}$")]
+ModelName = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+
 class AiProvider(Model):
     key: str
     name: str
-    how: str
-    enabled: Literal[False]
-    note: str
+    models: list[str]
+    data_note: str
+    key_url: str
+    key_help: str
+    passes_on: bool
+    confirm: str | None
+    sign_in: bool
 
 
-class AiProviderList(Model):
-    items: list[AiProvider]
+class AiConnection(Model):
+    provider: str
+    last4: str
+    model: str
+    state: Literal["ok", "refused"]
+    created_at: datetime
+
+
+class AiSettings(Model):
+    can_connect: bool
+    mode: AiMode
+    provider: str | None
+    mail: AiMail
+    providers: list[AiProvider]
+    connections: list[AiConnection]
+
+
+class AiKeyRequest(StrictModel):
+    key: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    model: ModelName | None = None
+    confirmed: Annotated[bool, Field(strict=True)] = False
+
+
+class AiModelRequest(StrictModel):
+    model: ModelName
+
+
+class AiChoiceRequest(StrictModel):
+    mode: AiMode
+    provider: ProviderKey | None = None
+
+
+class AiTestResult(Model):
+    ok: bool
+    problem: AiProblem | None
+
+
+class AiSignInStart(Model):
+    url: str
+
+
+class AiSignInFinish(StrictModel):
+    state: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    code: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
 
 
 # ---------------------------------------------------------------- test hooks

@@ -132,11 +132,10 @@ async def run(
     The route opens its own connections: a skill answered by a model must hold none while it waits."""
     deadline = time.monotonic() + DEADLINE_SECONDS
     model = None
-    if config.skills_ai:
-        async with own_connection(request) as conn:
-            found = await get_action(conn, id)
+    async with own_connection(request) as conn:
+        found = await get_action(conn, id)
         if found is not None and skill_library.is_library(found.skill):
-            model = model_runner(request, config)
+            model = await model_runner(request, conn)
 
     async def answered_now(model: ModelRunner) -> Response:
         async def handler() -> StoredResponse:

@@ -63,6 +63,10 @@ Name                   Meaning
 ``HELP_URL``           The help assistant's service (``app/help``), ``https`` (``http`` only for localhost).
 ``HELP_APP_KEY``       Its app key, the value alone. Without both there is no help assistant.
 ``IMAGE_STANDIN_URL``  A local stand-in for the servers emails load pictures from, for tests and demos.
+``CONNECTED_GMAIL_AI``  Whether an AI may read a Gmail that somebody connected themselves: ``off`` (default),
+                       ``clicks`` (only library skills on emails they ticked) or ``all``. The owner decides.
+``AI_STANDIN_URL``     A local stand-in for the AI providers people connect, for tests and demos
+                       (``e2e/fake_ai.py``). Only with the test hooks, on localhost.
 ``TEST_HOOKS``         ``1`` mounts the test routes. Refused with ``GMAIL_MODE=real``.
 ====================== =============================================================================
 
@@ -257,6 +261,8 @@ class Config(BaseSettings):
     gmail_connect: bool = False
     gmail_connect_secrets: GmailConnectSecrets | None = Field(default=None, repr=False)
     google_standin_url: str | None = None
+    connected_gmail_ai: Literal["off", "clicks", "all"] = "off"
+    ai_standin_url: str | None = None
     image_standin_url: str | None = None
 
     @classmethod
@@ -384,17 +390,17 @@ def _gmail_connect_secrets(env: Mapping[str, str]) -> GmailConnectSecrets | None
     return secrets
 
 
-def _image_standin_url(env: Mapping[str, str]) -> str | None:
-    """A local stand-in for the web servers pictures come from, for tests and demos. Only with the test hooks,
-    which are refused with real Gmail."""
-    raw = env.get("IMAGE_STANDIN_URL")
+def _hooked_standin_url(env: Mapping[str, str], name: str) -> str | None:
+    """A local stand-in for outside servers, for tests and demos. Only with the test hooks, which are refused with
+    real Gmail."""
+    raw = env.get(name)
     if not raw:
         return None
     if env.get("K_SERVICE") or not _parse_bool("TEST_HOOKS", env.get("TEST_HOOKS", "")):
-        raise ConfigError("IMAGE_STANDIN_URL needs TEST_HOOKS=1 and is refused on Cloud Run")
+        raise ConfigError(f"{name} needs TEST_HOOKS=1 and is refused on Cloud Run")
     parts = urlsplit(raw)
     if parts.scheme != "http" or parts.hostname not in LOCAL_HOSTS or parts.port is None or parts.path.strip("/"):
-        raise ConfigError("IMAGE_STANDIN_URL must be http://localhost:PORT")
+        raise ConfigError(f"{name} must be http://localhost:PORT")
     return f"http://{parts.netloc}"
 
 
@@ -522,7 +528,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "gmail_connect": _parse_bool("GMAIL_CONNECT", env.get("GMAIL_CONNECT", "")),
         "gmail_connect_secrets": _gmail_connect_secrets(env),
         "google_standin_url": _standin_url(env),
-        "image_standin_url": _image_standin_url(env),
+        "image_standin_url": _hooked_standin_url(env, "IMAGE_STANDIN_URL"),
+        "ai_standin_url": _hooked_standin_url(env, "AI_STANDIN_URL"),
+        "connected_gmail_ai": env.get("CONNECTED_GMAIL_AI") or "off",
     }
     values["help_url"], values["help_app_key"] = _help_settings(env)
     for field, name in (

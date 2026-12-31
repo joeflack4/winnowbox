@@ -65,7 +65,7 @@ def test_spec_is_valid_openapi() -> None:
 def test_every_route_has_unique_operation_id() -> None:
     ids = [op["operationId"] for p in SPEC["paths"].values() for op in p.values() if isinstance(op, dict)]
     assert len(ids) == len(set(ids))
-    assert len(ids) == 81  # frozen: adding or removing a route needs the lead's sign-off
+    assert len(ids) == 88  # frozen: adding or removing a route needs the lead's sign-off
 
 
 def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
@@ -78,6 +78,14 @@ def test_state_changing_session_routes_require_csrf_and_idempotency() -> None:
         "startGmailConnection",
         "finishGmailConnection",
         "deleteGmailConnection",
+        # No idempotency key: it would keep a hash of an API key, and each is harmless to repeat.
+        "addAiKey",
+        "changeAiModel",
+        "testAiKey",
+        "removeAiKey",
+        "chooseAi",
+        "startOpenRouter",
+        "finishOpenRouter",
         "postRunResult",
         "billingWebhook",
         "testReset",

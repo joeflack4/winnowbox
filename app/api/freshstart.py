@@ -1,4 +1,4 @@
-"""Routes: Fresh Start (suggesting labels for unlabelled email) and the list of AI accounts.
+"""Routes: Fresh Start (suggesting labels for unlabelled email). Who reads the mail is ``app.ai.who``'s to say.
 
 These routes do not use the shared request connection: a step or an approval waits for Gmail or the model for many
 seconds, and no database connection may be open meanwhile. ``_db`` opens one for each short transaction instead.
@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from typing import Annotated, Any, cast
 from uuid import UUID, uuid4
 
 from fastapi import Query, Request, Response
 from psycopg import AsyncConnection
 
+from app.ai.who import who_answers
 from app.api import schemas as s
 from app.api.common import (
     Cfg,
@@ -39,10 +40,8 @@ from app.core.idempotency import StoredResponse
 from app.core.stores import get_classification_rules, get_grouping_settings
 from app.domain.classify import classify_label_names
 from app.fresh_start import store
-from app.fresh_start.ai_providers import AI_PROVIDERS
 from app.fresh_start.engine import MAX_PER_RUN, Worker, read_excerpt, step
 from app.fresh_start.labels import PRESETS, match_presets, run_labels, unknown_presets
-from app.fresh_start.llm import FakeProvider, LlmProvider, OffProvider, make_provider
 from app.fresh_start.review import Decisions, UnknownProposal, approve, reject, undo
 from app.fresh_start.store import Conn, Db, Limits, RunActive
 from app.gmail.base import GmailClient, GmailError, GmailLabel, GmailNotFound
@@ -89,27 +88,10 @@ def _deployed(request: Request) -> Config:
     return config
 
 
-def _provider(request: Request) -> LlmProvider:
-    if getattr(request.state, "mailbox", None) is not None:
-        return OffProvider()  # somebody's own Gmail: no AI reads it, and nothing made-up judges it
-    state = request.app.state
-    provider: LlmProvider | None = getattr(state, "llm", None)
-    if provider is None:
-        provider = state.llm = make_provider(_deployed(request))
-    user = getattr(request.state, "user", None)
-    if not provider.available and user is not None and not user.is_owner:
-        # No AI account is set up yet. A sample mailbox holds only made-up emails, so the built-in keyword sorter
-        # may stand in, and the page says so. It never judges real mail: the owner's mailbox waits for a real model.
-        fallback: LlmProvider | None = getattr(state, "sample_llm", None)
-        if fallback is None:
-            fallback = state.sample_llm = FakeProvider()
-        return fallback
-    return provider
-
-
-def _limits(request: Request) -> Limits:
+def _limits(request: Request, *, own: bool = False) -> Limits:
+    """On a person's own AI account nothing of Winnowbox's is counted or used up."""
     config = _deployed(request)
-    return Limits(config.fresh_start_demo_limit, config.fresh_start_daily_limit)
+    return Limits(config.fresh_start_demo_limit, config.fresh_start_daily_limit, counted=not own)
 
 
 # ---------------------------------------------------------------- views
@@ -165,14 +147,16 @@ async def overview(request: Request, config: Cfg) -> Response:
     async with db() as conn:
         own = classify_label_names(labels, await get_grouping_settings(conn))
     matched = match_presets(own)
-    provider, limits, used = _provider(request), _limits(request), await store.used_emails(db)
+    who = await who_answers(request, "fresh_start")
+    provider, limits, used = who.provider, _limits(request), await store.used_emails(db)
     latest = await store.latest_run(db)
     return answer(
         s.FreshStartOverview(
             mailbox="sample" if state == "demo" else "gmail" if state == "connected" else "not_connected",
             unlabelled_count=count,
             ai_available=provider.available,
-            provider=s.FreshStartProvider(name=provider.name, model=provider.model),
+            own_ai=who.own,
+            provider=s.FreshStartProvider(name=provider.name, model=provider.model, passes_on=who.passes_on),
             demo=s.FreshStartDemo(limit=limits.demo, used=used, remaining=max(0, limits.demo - used)),
             max_per_run=MAX_PER_RUN,
             presets=[
@@ -255,8 +239,10 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
 
     async def handler() -> StoredResponse:
         await _run_or_404(db, id)
-        worker = Worker(db, gmail, _provider(request), _limits(request), clock.now())
-        with gmail_guard(request):
+        who = await who_answers(request, "fresh_start")
+        worker = Worker(db, gmail, who.provider, _limits(request, own=who.own), clock.now())
+        places = request.app.state.ai.places
+        with gmail_guard(request), places.one(request.state.user.id) if who.own else nullcontext():
             await step(worker, id)
         view = _run_view(await _run_or_404(db, id))
         await alerts.daily_limit(
@@ -538,9 +524,3 @@ async def _refresh_inbox(db: Db, gmail: GmailClient, config: Config, done: Decis
                 await refresh_label_cache(conn, gmail, config)
     except Exception as exc:
         logger.warning("inbox cache not refreshed: %s", type(exc).__name__)
-
-
-@router.get("/ai-providers", operation_id="listAiProviders", tags=["fresh start"], response_model=s.AiProviderList)
-async def ai_providers() -> Response:
-    """AI accounts that could be connected one day. None can be now."""
-    return answer(s.AiProviderList(items=list(AI_PROVIDERS)))

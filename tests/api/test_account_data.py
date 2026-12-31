@@ -103,6 +103,19 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
             "insert into gmail_connect_states (user_id, state_hash, verifier, expires_at) values (%s, %s, 'v', now())",
             (user_id, f"{mark}-state"),
         )
+        await conn.execute(
+            "insert into ai_connections (user_id, provider, sealed, last4, model, created_at, updated_at) "
+            "values (%s, 'openai', %s, 'ab12', %s, now(), now())",
+            (user_id, f"{mark}-sealed-key".encode(), f"{mark}-model"),
+        )
+        await conn.execute(
+            "insert into ai_choice (user_id, mode, provider, updated_at) values (%s, 'own', 'openai', now())",
+            (user_id,),
+        )
+        await conn.execute(
+            "insert into ai_oauth_states (user_id, state_hash, verifier, expires_at) values (%s, %s, 'v', now())",
+            (user_id, f"{mark}-ai-state"),
+        )
         cur = await conn.execute("select 1 from fresh_start_batches where user_id = %s", (user_id,))
         assert await cur.fetchone(), "Fresh Start read nothing"
 

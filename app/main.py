@@ -31,6 +31,7 @@ from app.api import (
     account,
     actions,
     agent,
+    ai,
     billing,
     classification,
     freshstart,
@@ -74,6 +75,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     agent.router,
     billing.router,
     freshstart.router,
+    ai.router,
     owner.router,
     help_routes.router,
 )
@@ -217,7 +219,7 @@ def _add_static(app: FastAPI, dist: Path) -> None:
                 headers = {"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else {}
                 return FileResponse(candidate, headers=headers)
         headers = {"Cache-Control": "no-cache"}
-        if path == "gmail/callback":  # Google's one-time code is in this address: it goes along to nothing
+        if path in ("gmail/callback", "ai/openrouter/callback"):  # one-time codes: they go along to nothing
             headers |= {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         return FileResponse(index, headers=headers)
 

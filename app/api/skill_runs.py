@@ -14,16 +14,19 @@ import asyncio
 import logging
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import partial
 from typing import Any
 
 from fastapi import Request
+from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 
 from app import skill_library
+from app.ai.places import Places
+from app.ai.who import who_answers
 from app.api.common import own_connection
 from app.api.images import off_loop
 from app.core import alerts, clock
@@ -40,7 +43,6 @@ from app.fresh_start.llm import (
     LlmNotConfigured,
     LlmOutOfCredit,
     LlmProvider,
-    make_provider,
 )
 from app.gmail.base import GmailMessage, GmailThread
 from app.runner.base import JobSpec, JobThread
@@ -49,7 +51,7 @@ from app.runner.model import MODEL_MIN_SECONDS, ModelRunner, SkillStandIn
 from app.runner.store import build_result_json, fetch_run, transition
 from app.skill_library.answers import AnswerInvalid
 
-__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "run_now", "too_slow"]
+__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "place_for", "run_now", "too_slow"]
 
 logger = logging.getLogger("winnowbox.skills")
 
@@ -67,18 +69,29 @@ _FAILURES: tuple[tuple[type[LlmError], str], ...] = (
 )
 
 
-def model_runner(request: Request, config: Config) -> ModelRunner | None:
-    """The tool-less model, when ``SKILLS_AI`` is on and this is the owner (``config_for`` turns it off for
-    everyone else) and there is a model to ask. ``None``: library skills go as they did before."""
-    if not config.skills_ai or getattr(request.state, "mailbox", None) is not None:
+async def model_runner(request: Request, conn: AsyncConnection[Any] | None = None) -> ModelRunner | None:
+    """The tool-less model that answers this person's library skills (``app.ai.who``). ``None``: nobody is chosen
+    and there is none to use, so library skills go as they did before (the sample's written answers, or nothing).
+
+    Somebody who did choose gets that one and no other, also when it can't answer: then the run says so."""
+    who = await who_answers(request, "skill", conn)
+    if who.blocked:
         return None
-    state = request.app.state
-    provider: LlmProvider | None = getattr(state, "llm", None)
-    if provider is None:  # the same one Fresh Start uses
-        provider = state.llm = make_provider(state.config)
-    if isinstance(provider, FakeProvider):  # the keyword sorter only sorts
-        provider = SkillStandIn()
-    return ModelRunner(provider) if provider.available else None
+    provider: LlmProvider = who.provider
+    if who.mode == "none":
+        if not provider.available:
+            return None
+        if isinstance(provider, FakeProvider):  # the keyword sorter only sorts
+            provider = SkillStandIn()
+    return ModelRunner(provider, own=who.own, passes_on=who.passes_on)
+
+
+def place_for(request: Request, model: ModelRunner) -> AbstractContextManager[None]:
+    """One of the places for a skill being answered: a person's own account has its own (``app/ai/places.py``)."""
+    if not model.own:
+        return one_of_few(request)
+    places: Places = request.app.state.ai.places
+    return places.one(request.state.user.id)
 
 
 @contextmanager
@@ -164,9 +177,10 @@ class _Taken:
 
 
 async def _start(
-    request: Request, config: Config, action: ActionDef, ids: list[str], units: int
+    request: Request, config: Config, action: ActionDef, ids: list[str], units: int, *, limited: bool
 ) -> tuple[Run | None, _Taken | None, str]:
-    """The run, and what it takes of the day's limits, together: a refused or repeated run takes nothing.
+    """The run, and what it takes of the day's limits, together: a refused or repeated run takes nothing. On the
+    person's own AI account (not ``limited``) there are none to take.
 
     ``(None, taken, run_id)``: go on and ask. ``(run, None, _)``: this is already being answered."""
     run_id, now = new_run_id(), clock.now()
@@ -187,11 +201,13 @@ async def _start(
                     "insert into run_threads (run_id, thread_id, action_id) values (%s, %s, %s)",
                     (run_id, thread_id, action.id),
                 )
-            cur = await conn.execute("select skill_take_run(%s, %s) as ok", (day, config.skills_daily_limit))
-            row = await cur.fetchone()
-            if row is None or not row["ok"]:
-                refused = "skills"
-            else:
+            row = None
+            if limited:
+                cur = await conn.execute("select skill_take_run(%s, %s) as ok", (day, config.skills_daily_limit))
+                row = await cur.fetchone()
+                if row is None or not row["ok"]:
+                    refused = "skills"
+            if limited and not refused:
                 cur = await conn.execute(
                     "select fresh_start_take_units(%s, %s, %s) as taken",
                     (day, units, config.fresh_start_daily_limit),
@@ -219,7 +235,7 @@ async def _start(
     if refused:
         await alerts.daily_limit(request.app.state.pool, cap=config.fresh_start_daily_limit, now=now, refused=True)
         raise ApiError(429, "rate_limited", "Today's AI limit is used up. Try again tomorrow.")
-    return None, _Taken(day, units), run_id
+    return None, _Taken(day, units) if limited else None, run_id
 
 
 async def _finish(
@@ -268,10 +284,9 @@ async def run_now(
     ids = [job.id for job, _ in threads]
     left_out = [t for t in ids if t not in sent]
 
-    found, taken, run_id = await _start(request, config, action, ids, _units(inputs))
+    found, taken, run_id = await _start(request, config, action, ids, _units(inputs), limited=not runner.own)
     if found is not None:
         return found
-    assert taken is not None
 
     answer: dict[str, Any] | None = None
     error: str | None = None
