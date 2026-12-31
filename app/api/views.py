@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from app.api import schemas as s
+from app.domain.actions import per_call_limit
 from app.domain.grouping import chips_for, to_label_view
 from app.domain.models import (
     ActionDef,
@@ -143,5 +144,7 @@ def action_view(action: ActionDef) -> s.Action:
             "draft": action.draft,
             "forced": action.forced,
             "position": action.position,
+            "together": action.together,
+            "per_call_limit": per_call_limit(action),
         }
     )

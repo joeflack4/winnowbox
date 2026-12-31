@@ -34,8 +34,9 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
   const unchecked = answer.unchecked_thread_ids ?? [];
   const cut = answer.cut_thread_ids ?? [];
   const leftOut = answer.left_out_thread_ids ?? [];
+  const unanswered = answer.unanswered_thread_ids ?? [];
   // An example with nothing for these emails has found nothing out: don't say "Nothing found".
-  const nothing = without.length > 0 ? null : <p className="text-muted">Nothing found.</p>;
+  const nothing = without.length > 0 || unanswered.length > 0 ? null : <p className="text-muted">Nothing found.</p>;
   return (
     <div className="space-y-2 text-sm" data-testid="skill-answer">
       {flagged.length > 0 ? (
@@ -56,6 +57,11 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
         </p>
       ) : null}
       {without.length > 0 ? <p className="text-muted">There is no example answer for: {without.map(about).join(", ")}.</p> : null}
+      {unanswered.length > 0 ? (
+        <p role="alert" className="text-text">
+          No answer for this one: {unanswered.map(about).join(", ")}. Run the skill on it by itself.
+        </p>
+      ) : null}
       {unchecked.length > 0 ? <p className="text-muted">Not checked for instructions: {unchecked.map(about).join(", ")}.</p> : null}
       {cut.length > 0 ? <p className="text-muted">Too long to hand over whole, so only the start was used: {cut.map(about).join(", ")}.</p> : null}
       {answer.type === "text" ? <p className="whitespace-pre-wrap text-text">{answer.text}</p> : null}

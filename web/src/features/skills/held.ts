@@ -13,8 +13,8 @@ export interface Held {
 }
 
 const held = new Map<string, Held>();
-/** The answer that just arrived and hasn't been looked at yet. */
-let fresh: string | null = null;
+/** The answers that arrived and haven't been looked at yet, oldest first: one click can bring several. */
+let fresh: string[] = [];
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 const subscribe = (listener: () => void) => {
@@ -31,7 +31,7 @@ export function holdAnswers(data: RunsStarted): void {
       return subject ? [[id, subject] as const] : [];
     });
     held.set(run.id, { answer, subjects: new Map(subjects) });
-    fresh = run.id;
+    if (!fresh.includes(run.id)) fresh = [...fresh, run.id];
   }
   changed();
 }
@@ -46,15 +46,16 @@ export const answerGeneration = () => generation;
 export function forgetAnswers(): void {
   generation += 1;
   held.clear();
-  fresh = null;
+  fresh = [];
   changed();
   dropAiQuestion();
 }
 
+/** The one being shown was closed: the next one, if any, takes its place. */
 export function seenAnswer(): void {
-  fresh = null;
+  fresh = fresh.slice(1);
   changed();
 }
 
 export const useHeldAnswer = (runId: string) => useSyncExternalStore(subscribe, () => held.get(runId));
-export const useFreshAnswer = () => useSyncExternalStore(subscribe, () => fresh);
+export const useFreshAnswer = () => useSyncExternalStore(subscribe, () => fresh[0] ?? null);

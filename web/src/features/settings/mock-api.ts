@@ -132,7 +132,9 @@ export function installPageMocks(): PageMocks {
         locked: false,
         forced: false,
         position: mockDb.actions.length,
+        per_call_limit: 50,
         ...body,
+        together: body.together ?? true,
       };
       mockDb.actions.push(action);
       return HttpResponse.json(action, { status: 201 });

@@ -180,7 +180,7 @@ describe("publish", () => {
 
 describe("the form", () => {
   it("validates before asking the server", () => {
-    const base = { label: "", icon: "sparkles", skill: "", extra: "", mode: "last_message" as const, where: "all" as const, prefix: "", draft: false };
+    const base = { label: "", icon: "sparkles", skill: "", extra: "", mode: "last_message" as const, where: "all" as const, prefix: "", draft: false, together: true };
     expect(validate(base)).toEqual({ label: "Give the action a label.", skill: "Pick a skill, or turn on Draft to finish this later." });
     expect(validate({ ...base, label: "x", draft: true })).toEqual({});
     expect(validate({ ...base, label: "x", skill: "s", where: "label_prefix" })).toEqual({ prefix: "Type the text the label names start with." });
@@ -223,6 +223,7 @@ describe("the form", () => {
       label: "Ask for a quote",
       icon: "rocket",
       skill: "update-workflowy",
+      together: true,
       extra_prompt: "Be brief.",
       input_mode: "full_thread",
       visibility: { type: "label_prefix", prefix: "job" },

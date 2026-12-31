@@ -204,7 +204,7 @@ async def set_help_assistant(conn: AsyncConnection[Any], on: bool) -> None:
 
 _ACTION_COLUMNS = (
     "id, seed_key, label, icon, kind, handler, skill, extra_prompt, input_mode, visibility, runner, "
-    "locked, draft, position, deleted_at"
+    "locked, draft, position, deleted_at, together"
 )
 
 
@@ -227,6 +227,7 @@ def _action_from_row(row: dict[str, Any]) -> ActionDef:
         position=row["position"],
         deleted=row["deleted_at"] is not None,
         runner=row["runner"],
+        together=row["together"],
     )
 
 
@@ -259,8 +260,8 @@ async def create_action(conn: AsyncConnection[Any], data: ActionInput) -> Action
     if row and row["n"] >= MAX_ACTIONS:
         raise ApiError(422, "validation_error", f"There can be at most {MAX_ACTIONS} actions, deleted ones included")
     cur = await conn.execute(
-        "insert into actions (label, icon, kind, skill, extra_prompt, input_mode, visibility, draft, position) "
-        "values (%s, %s, 'skill', %s, %s, %s, %s, %s, "
+        "insert into actions (label, icon, kind, skill, extra_prompt, input_mode, visibility, draft, together, position) "
+        "values (%s, %s, 'skill', %s, %s, %s, %s, %s, %s, "
         "(select coalesce(max(position), 0) + 1 from actions where coalesce(handler, '') <> all(%s))) "
         f"returning {_ACTION_COLUMNS}",
         (
@@ -271,6 +272,7 @@ async def create_action(conn: AsyncConnection[Any], data: ActionInput) -> Action
             data.input_mode,
             Jsonb(data.visibility.model_dump(exclude_none=True)),
             data.draft,
+            data.together,
             _FORCED,
         ),
     )
@@ -294,7 +296,7 @@ async def update_action(conn: AsyncConnection[Any], action_id: UUID, patch: Acti
         raise ApiError(403, "action_locked", "This action is built in and cannot be edited")
     sets: list[str] = []
     params: list[Any] = []
-    for name in ("label", "icon", "extra_prompt", "input_mode", "draft"):
+    for name in ("label", "icon", "extra_prompt", "input_mode", "draft", "together"):
         value = getattr(patch, name)
         if name in patch.model_fields_set and value is not None:
             sets.append(f"{name} = %s")

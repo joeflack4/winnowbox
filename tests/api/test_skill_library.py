@@ -123,16 +123,20 @@ async def test_two_skills_from_the_gallery_run_through_the_run_queue_and_change_
     assert (await start(wb, needs, [LUNCH, CONTRACT, INJECTION])).status_code == 202
     assert (await start(wb, dates, [MEETUP])).status_code == 202
     # What the listing says and no more: only the run's emails, the skill's own instructions, no changes allowed.
-    listed, one = recorder.jobs
-    assert [t.id for t in listed.threads] == [LUNCH, CONTRACT, INJECTION] and [t.id for t in one.threads] == [MEETUP]
+    listed, apart, one = recorder.jobs
+    assert [t.id for t in listed.threads] == [LUNCH, CONTRACT] and [t.id for t in one.threads] == [MEETUP]
+    assert [t.id for t in apart.threads] == [INJECTION]  # it shares a call with nothing
     assert listed.skill_text == skill_library.LIBRARY["what-needs-me"].instructions and listed.rules is None
     advance(5)
-    runs = {r["skill"]: r for r in (await wb.get("/api/runs")).json()}
-    answer = runs["winnowbox:what-needs-me"]["answer"]
+    every = (await wb.get("/api/runs")).json()
+    answer = next(r["answer"] for r in every if set(r["thread_ids"]) == {LUNCH, CONTRACT})
     assert [i["thread_id"] for i in answer["items"]] == [LUNCH, CONTRACT]
-    assert answer["read"] == 3 and answer["flagged_thread_ids"] == [INJECTION]
-    assert answer["example"] is True and answer["no_example_thread_ids"] == [INJECTION]
-    assert runs["winnowbox:find-dates"]["answer"]["entries"][0]["date"] == "2027-01-14"
+    assert answer["read"] == 2 and answer["flagged_thread_ids"] == []
+    alone = next(r["answer"] for r in every if r["thread_ids"] == [INJECTION])
+    assert alone["flagged_thread_ids"] == [INJECTION] and alone["no_example_thread_ids"] == [INJECTION]
+    assert answer["example"] is True
+    dated = next(r["answer"] for r in every if r["skill"] == "winnowbox:find-dates")
+    assert dated["entries"][0]["date"] == "2027-01-14"
     assert {t: list(m) for t, m in wb.gmail._threads.items()} == before
 
 
@@ -150,12 +154,16 @@ async def test_an_answer_that_asks_to_change_something_is_refused(wb: Wb) -> Non
 
 
 async def test_the_listing_beats_the_actions_own_settings(wb: Wb) -> None:
-    action = await add(wb, "find-dates")
+    action = await add(wb, "draft-reply")
     for patch in ({"input_mode": "ref"}, {"skill": None}):
         r = await wb.send("PATCH", f"/api/actions/{action['id']}", patch)
         assert (r.status_code, r.json()["error"]["code"]) == (403, "action_locked")
-    r = await start(wb, action, [LUNCH, CONTRACT])
-    assert (r.status_code, r.json()["error"]["code"]) == (422, "action_not_allowed_here")
+    # The setting can't widen the listing: a reply reads one conversation, so two emails are two calls.
+    r = await wb.send("PATCH", f"/api/actions/{action['id']}", {"together": True})
+    assert (r.json()["together"], r.json()["per_call_limit"]) == (True, 1)
+    recorder = install_recorder(wb)
+    assert (await start(wb, action, [LUNCH, CONTRACT])).status_code == 202
+    assert [[t.id for t in job.threads] for job in recorder.jobs] == [[LUNCH], [CONTRACT]]
 
 
 async def test_an_ai_that_has_tools_is_not_given_library_skills(make_wb: WbFactory) -> None:
@@ -254,13 +262,13 @@ async def test_long_and_unreadable_emails_are_said_so_and_subjects_are_checked(w
     recorder = install_recorder(wb)
     freeze()
     await start(wb, action, [LUNCH, CONTRACT])
-    text = recorder.jobs[0].threads[0].text
-    assert text and "\n\nPAY FIRST." in text and "cut off" in text and len(text) <= 20_000
+    text = next(job.threads[0].text for job in recorder.jobs if job.threads[0].id == LUNCH)
+    assert text and "\n\nPAY FIRST." in text and "cut off" in text and len(text) <= skill_library.MAX_TEXT_CHARS
     del wb.gmail._threads[CONTRACT]  # it can't be read when the answer comes
     advance(5)
-    answer = (await wb.get("/api/runs")).json()[0]["answer"]
-    assert answer["flagged_thread_ids"] == [LUNCH] and answer["cut_thread_ids"] == [LUNCH]
-    assert answer["unchecked_thread_ids"] == [CONTRACT]
+    answers = {r["thread_ids"][0]: r["answer"] for r in (await wb.get("/api/runs")).json()}
+    assert answers[LUNCH]["flagged_thread_ids"] == [LUNCH] and answers[LUNCH]["cut_thread_ids"] == [LUNCH]
+    assert answers[CONTRACT]["unchecked_thread_ids"] == [CONTRACT]
 
 
 async def test_adding_at_once_makes_one_button_and_a_draft_does_not_count(wb: Wb) -> None:

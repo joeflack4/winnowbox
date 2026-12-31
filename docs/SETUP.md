@@ -365,7 +365,7 @@ Off by default. With it on, the subject and text of the emails you run a skill o
 
 1. Set up the model as for Fresh Start: a Hugging Face account with a limit (above), the secret `winnowbox-hf`, and the repository variable `LLM_MODE=huggingface`. `LLM_MODEL` chooses another model. This also gives Fresh Start a real model.
 2. Before switching on, test the model with made-up attacks: `WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py`, and read what it prints.
-3. Set the repository variable `SKILLS_AI=1`, and `SKILLS_DAILY_LIMIT` if 10 runs a day is not right, then deploy. To turn it off, set `SKILLS_AI=0` and deploy.
+3. Set the repository variable `SKILLS_AI=1`, and `SKILLS_DAILY_LIMIT` if 10 runs a day is not right, then deploy. To turn it off, set `SKILLS_AI=0` and deploy. A run is one call to the model: a skill on several emails can share one, but one set to **One email at a time**, or Draft a reply, takes a run for each email.
 
 Each run is one request, at most two are answered at once, and each has about 50 seconds in all. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
 

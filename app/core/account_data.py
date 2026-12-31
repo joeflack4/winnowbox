@@ -38,7 +38,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "known_devices": ("seen_at",),
     "settings": ("key", "value", "updated_at"),
     "actions": ("id", "seed_key", "label", "icon", "kind", "handler", "skill", "extra_prompt", "input_mode",
-                "visibility", "runner", "locked", "draft", "position", "created_at", "updated_at", "deleted_at"),
+                "visibility", "runner", "locked", "draft", "together", "position", "created_at", "updated_at", "deleted_at"),
     "skills": ("name", "description", "source", "seen_at"),
     "pipeline_steps": ("position", "key", "label", "skill"),
     "classification_rules": ("id", "version", "skill_synced_version", "general", "categories", "archive_done",

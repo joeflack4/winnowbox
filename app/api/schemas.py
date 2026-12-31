@@ -530,6 +530,8 @@ class Action(Model):
     draft: bool
     forced: bool
     position: int
+    together: bool
+    per_call_limit: int
 
 
 class ActionInput(StrictModel):
@@ -540,6 +542,7 @@ class ActionInput(StrictModel):
     input_mode: InputMode
     visibility: Visibility
     draft: bool
+    together: bool = True
 
 
 class ActionPatch(StrictModel):
@@ -550,6 +553,7 @@ class ActionPatch(StrictModel):
     input_mode: InputMode | None = None
     visibility: Visibility | None = None
     draft: bool | None = None
+    together: bool | None = None
     # Use ``model_fields_set`` to tell "omitted" from an explicit null (``skill`` may be cleared).
 
 
@@ -584,7 +588,7 @@ class RunOutcome(Model):
 
 
 SkillAnswerType = Literal["text", "list", "calendar", "table", "reply_draft"]
-SkillReads = Literal["email", "conversation", "selected_emails"]
+SkillReads = Literal["email", "conversation", "selected_emails", "selected_conversations"]
 
 
 class AnswerItem(Model):
@@ -619,6 +623,7 @@ class SkillAnswer(Model):
     unchecked_thread_ids: list[str] = []
     cut_thread_ids: list[str] = []
     left_out_thread_ids: list[str] = []
+    unanswered_thread_ids: list[str] = []
     text: str | None = None
     items: list[AnswerItem] | None = None
     entries: list[AnswerEntry] | None = None

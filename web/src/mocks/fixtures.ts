@@ -66,7 +66,7 @@ const SEED: [string, Seed][] = [
 
 /** The seeded actions, in the server's order (forced first, then the owner's). */
 export function seededActions(): Action[] {
-  return SEED.map(([id, seed], index) => ({ id, ...seed, extra_prompt: "", input_mode: "last_message", draft: false, position: index }));
+  return SEED.map(([id, seed], index) => ({ id, ...seed, extra_prompt: "", input_mode: "last_message", draft: false, position: index, together: true, per_call_limit: ["classify-emails", "classify-all"].includes(seed.key ?? "") ? 50 : 1 }));
 }
 
 export function baseLabels(): Label[] {

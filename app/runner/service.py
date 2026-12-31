@@ -11,7 +11,7 @@ for (committing ``firing`` before the fire request and the outcome after it); ``
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 from app import skill_library
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
+from app.domain.batching import pack
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
 from app.gmail.base import GmailClient
 from app.runner.base import (
@@ -159,8 +160,20 @@ async def cancel_run(conn: AsyncConnection[Any], run_id: str, *, now: datetime) 
 # ---------------------------------------------------------------- starting
 
 
-def _chunks(ids: Sequence[str], size: int) -> list[list[str]]:
-    return [list(ids[i : i + size]) for i in range(0, len(ids), size)]
+def _chunks(
+    action: ActionDef, ids: list[str], inputs: Sequence[JobThread], per_run: int, alone: Collection[str]
+) -> list[list[str]]:
+    """The emails of each run: as few as ``per_run`` allows, those in ``alone`` by themselves. A library skill's
+    model reads only what it is handed, so its runs are also split to keep every text whole. Other skills' sessions
+    read by ID whatever doesn't fit the job spec, so text does not split those."""
+    texts = {t.id: len(t.text or "") for t in inputs}
+    groups = pack(
+        [texts.get(t, 0) for t in ids],
+        most=min(per_run, MAX_THREADS_PER_RUN),
+        budget=skill_library.MAX_TEXT_CHARS if skill_library.is_library(action.skill) else None,
+        alone=[t in alone for t in ids],
+    )
+    return [[ids[i] for i in group] for group in groups]
 
 
 async def _active_runs_for_threads(
@@ -188,9 +201,11 @@ async def start_runs(
     now: datetime,
     label_names: Sequence[str] | None = None,
     gmail: GmailClient | None = None,
+    per_run: int = MAX_THREADS_PER_RUN,
+    alone: Collection[str] = (),
 ) -> list[Run]:
-    """One run per chunk of 50 threads, each queued, then fired while there is room (``dispatch.drain``).
-    The rest stay ``queued``: no request is refused for being large.
+    """One run per chunk of at most ``per_run`` (and 50) threads, see ``_chunks``, each queued, then fired while
+    there is room (``dispatch.drain``). The rest stay ``queued``: no request is refused for being large.
 
     A thread that already has an active run for this action returns that run (the database rule
     ``run_threads_one_active`` decides, not a check-then-insert). A run waiting in ``needs_input`` is
@@ -234,7 +249,7 @@ async def start_runs(
             else:
                 add(found)
         free = [t for t in ids if t not in existing]
-        chunks = _chunks(free, MAX_THREADS_PER_RUN)
+        chunks = _chunks(action, free, thread_inputs, per_run, alone)
         await conn.commit()
     if not chunks:
         return runs

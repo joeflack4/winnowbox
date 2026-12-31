@@ -966,6 +966,12 @@ paths:
         Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
         refused here with 422 `action_not_allowed_here`.
 
+        Several emails may share one run, up to the action's `per_call_limit` when `together` is true, else one each;
+        an email that seems to give orders to an AI never shares a run.
+
+        A library skill answered by a model is one AI call per request: `remaining` counts the emails not reached,
+        and the client asks again (new idempotency key) for those.
+
         A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer and returns
         it in `answers` (never stored, never repeated). The whole request has about 50 seconds: if reading the emails
         leaves too little of it, 502 `gmail_unavailable` and the model is not asked. 429 `rate_limited` when the day's
@@ -2501,7 +2507,7 @@ components:
         type: {type: string, enum: [top_bar]}
     Action:
       type: object
-      required: [id, key, label, icon, kind, handler, skill, extra_prompt, input_mode, visibility, locked, draft, forced, position]
+      required: [id, key, label, icon, kind, handler, skill, extra_prompt, input_mode, visibility, locked, draft, forced, position, together, per_call_limit]
       properties:
         id: {type: string, format: uuid}
         key: {type: string, nullable: true, description: 'The seed key; null for actions the owner made.'}
@@ -2517,6 +2523,8 @@ components:
         draft: {type: boolean}
         forced: {type: boolean, description: 'Its place is fixed by code and it is not in the owner''s order.'}
         position: {type: integer, description: 'Place in the owner''s order; for forced actions, their fixed order.'}
+        together: {type: boolean, description: 'The saved setting: several ticked emails may share one AI call. False: one call each.'}
+        per_call_limit: {type: integer, minimum: 1, description: 'The most emails one call of this action can ever take (a library skill''s listing says); 1 means the setting can''t change anything.'}
     ActionInput:
       type: object
       required: [label, icon, skill, extra_prompt, input_mode, visibility, draft]
@@ -2530,6 +2538,7 @@ components:
         input_mode: {$ref: '#/components/schemas/InputMode'}
         visibility: {$ref: '#/components/schemas/Visibility'}
         draft: {type: boolean}
+        together: {type: boolean, description: 'Several emails in one AI call (true, the default) or one call each.'}
     ActionPatch:
       type: object
       additionalProperties: false
@@ -2541,6 +2550,7 @@ components:
         input_mode: {$ref: '#/components/schemas/InputMode'}
         visibility: {$ref: '#/components/schemas/Visibility'}
         draft: {type: boolean}
+        together: {type: boolean}
     ActionOrderRequest:
       type: object
       required: [ids]
@@ -2777,7 +2787,7 @@ components:
       enum: [text, list, calendar, table, reply_draft]
     SkillReads:
       type: string
-      enum: [email, conversation, selected_emails]
+      enum: [email, conversation, selected_emails, selected_conversations]
     AnswerItem:
       type: object
       required: [thread_id, text]
@@ -2815,6 +2825,7 @@ components:
         unchecked_thread_ids: {type: array, items: {type: string}, description: Emails that could not be checked for instructions.}
         cut_thread_ids: {type: array, items: {type: string}, description: Emails too long to be handed over whole.}
         left_out_thread_ids: {type: array, items: {type: string}, description: Emails kept out of the request because one gives orders to an AI.}
+        unanswered_thread_ids: {type: array, items: {type: string}, description: 'Emails of a shared call that the model skipped or listed twice: no answer for them.'}
         text: {type: string, nullable: true}
         items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}
         entries: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerEntry'}}
