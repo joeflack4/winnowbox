@@ -25,10 +25,12 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 
 from app import skill_library
+from app.ai.local import LocalProvider
 from app.ai.places import Places
 from app.ai.who import who_answers
 from app.api.common import own_connection
 from app.api.images import off_loop
+from app.api.local_skill import drop_earlier, make_job
 from app.core import alerts, clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -313,6 +315,9 @@ async def run_now(
     if current is None or who_label(current) != who_label(runner):
         raise ai_changed()
     runner = current
+    local = isinstance(runner.provider, LocalProvider)
+    if local:  # a job still waiting for these emails is dropped: the person asked again
+        await drop_earlier(request, action.id, ids)
     found, taken, run_id = await _start(
         request, config, action, ids, _units(inputs), limited=not runner.own, ai=who_label(runner)
     )
@@ -334,6 +339,9 @@ async def run_now(
             delivery="callback",
             public_base_url=config.public_base_url,
         )
+        if local:  # the person's browser asks the model: the run waits for what it brings back
+            run = await make_job(request, skill, job, prepared.flagged, prepared.cut, left_out, threads)
+            return run, prepared.later
         answer = await runner.answer(job, seconds=deadline - time.monotonic())
     except LlmError as exc:
         error = next(code for kind, code in _FAILURES if isinstance(exc, kind))

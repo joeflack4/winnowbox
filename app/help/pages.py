@@ -74,6 +74,7 @@ PAGES: tuple[Page, ...] = (
     Page("connect-claude", "Connect Claude and switch modes", "docs/SETUP.md",
          ("9. Connect Claude (optional)", "10. Switching modes")),
     Page("accounts-and-sign-in", "Accounts and sign-in", "docs/SETUP.md", ("11. Sign-in address and password",)),
+    Page("local-ai", "A model on your own computer", "docs/SETUP.md", ("A model on your own computer",)),
     Page("error-alerts", "Error alerts and the error log", "docs/SETUP.md", ("12. Error alerts and the error log",)),
     Page("remove-everything", "Remove everything", "docs/SETUP.md", ("13. Remove everything",)),
     Page("help-assistant-setup", "Turn on the help assistant", "docs/SETUP.md", ("The help assistant (optional)",)),

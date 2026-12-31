@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { browser } from "@/features/gmail-connection/browser";
+import { LocalAiSection } from "@/features/local-ai/LocalAiSection";
 import { Card, Gate } from "@/features/settings/parts";
 import { aiNotice, SKILL_LIBRARY_KEY } from "@/features/skills/aiNotice";
 
@@ -59,7 +60,7 @@ export function AiAccountsCard() {
     <Card
       id="your-ai-heading"
       title="Your AI"
-      intro="Connect your own AI account and choose it, and it answers your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key."
+      intro="Connect your own AI account and choose it, and it answers your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key. Or use a model on your own computer."
     >
       <Gate query={settings} what="your AI accounts" rows={3}>
         {(data) => <YourAi data={data} />}
@@ -86,6 +87,10 @@ function YourAi({ data }: { data: AiSettings }) {
               <strong className="font-medium">{chosen.name}</strong> answers: {aiNotice(chosen.name, chosen.passes_on)}.
               {data.mail === "owner" ? " Classify and your own skills still go to Claude." : ""}
             </>
+          ) : data.mode === "local" ? (
+            <>
+              <strong className="font-medium">A model on your own computer</strong> answers. No AI company gets your emails.
+            </>
           ) : (
             nobody(data.mail)
           )}
@@ -107,6 +112,7 @@ function YourAi({ data }: { data: AiSettings }) {
         </ul>
       ) : null}
       {data.can_connect ? <Connect providers={data.providers} /> : <p className="text-muted">AI accounts can&rsquo;t be connected on this Winnowbox yet.</p>}
+      <LocalAiSection chosen={data.mode === "local"} />
     </div>
   );
 }

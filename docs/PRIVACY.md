@@ -146,6 +146,14 @@ A name, address or date written inside an email's own text or subject goes with 
 
 The model has no tools: it can't open, change or send anything. Its answer is shown on the page and is not saved. Reload or sign out and it is gone; run the skill again to get one.
 
+### A model on your own computer
+
+If you choose a model on your own computer (Ollama, LM Studio or another program like them), your gallery skills and Fresh Start go to it and to no AI company. Winnowbox's server never contacts your computer. It puts together what the model is to read (the same things as above, a few emails at a time) and sends it to the page you have open, and your browser hands it to the program on your computer. **What the model answers (labels, lists, tables, drafts) comes back through Winnowbox's server**, which checks it like any AI's answer. Answers of skills are not saved; the labels Fresh Start suggests are kept like any other suggestion.
+
+The server notes which emails a request was for (their numbers, never their text) for a few minutes. Which program, which port and which model you chose stay in your browser. A key for your own program stays in your browser too, and is erased when you sign out.
+
+Winnowbox can't see what your program does with the text. A program that passes it on to another computer, or keeps it, does so under your settings, not ours.
+
 ### The help assistant
 
 The owner can turn on a help assistant that answers questions about using Winnowbox. It is run by a separate, private help service that Winnowbox calls. The service uses hosted AI models to search the documentation and write the answers.
