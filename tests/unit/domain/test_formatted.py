@@ -88,6 +88,23 @@ def test_only_gmails_own_dmarc_pass_for_the_from_domain_counts() -> None:
     assert not check(f'mx.google.com; spf=pass smtp.mailfrom="a\\"{injected}')
     assert not check(good + "; spf=pass smtp.mailfrom=x")
     assert check(good + "; dara=pass header.i=@example.com")
+    # a bounce address with "=" comes in quotes: that one value may, and nothing can hide in it
+    bounce = good + '; spf=pass smtp.mailfrom="bounce+x=y@mail.example.com"'.replace("; ", "; ", 1)
+    ordered = good.replace("; dmarc", '; spf=pass smtp.mailfrom="bounce+x=y@mail.example.com"; dmarc')
+    assert check(ordered) and check(ordered.replace('y@mail.example.com"', 'y"@mail.example.com'))
+    assert not check(bounce)  # dmarc is still the last result
+    for forged in (
+        f'"a{injected}"@evil.test',
+        f'"a@evil.test{injected}"',
+        f'"a@b.test"{injected};x@evil.test',
+        '"a b@evil.test"',
+        '"a@evil.test" "b@evil.test"',
+        'x header.i="a@evil.test"',
+    ):
+        assert not check(f"mx.google.com; spf=pass smtp.mailfrom={forged}"), forged
+        assert not check(
+            good.replace("; dmarc", f"; spf=pass smtp.mailfrom={forged}; dmarc").replace("=pass (p", "=fail (p")
+        )
     # a display name's encoded words are not decoded before the address is read
     spoofed = message(
         from_="x <boss@shop.example.com>",
@@ -112,6 +129,10 @@ def test_nothing_that_grows_with_the_window_is_kept() -> None:
         ("nested lists", "<ul><li>" * 25_000),
         ("b and a stray p", "<b></p>" * 28_000),
         ("formatting before many blocks", "<b>" * 32 + "<p>x</p>" * 9_000),
+        ("bare ampersands", "&" * 200_000),
+        ("unknown references", "&a;" * 66_000),
+        ("a megabyte of ampersands", "& " * 500_000),
+        ("tags spelled around dropped ones", "<<x>div>" * 25_000),
         ("unclosed css comments", '<p style="' + "/* " * 66_000 + '">x</p>'),
         ("thousands of attributes", "<p " + " ".join(f"a{i}=1" for i in range(20_000)) + ">"),
     ],
@@ -122,3 +143,8 @@ def test_one_email_cannot_keep_the_server_busy(name: str, source: str) -> None:
         sanitize(source, inline=lambda cid: None, remote=None)
     html_to_text(source)
     assert time.perf_counter() - started < 3, name  # each took from seconds to minutes before
+
+
+def test_text_is_the_same_with_ampersands_and_angle_brackets() -> None:
+    source = "<p>AT&T & Co &amp; &copy 2026 &eacute; &unknown; &#38; 1 < 2 &lt;b&gt; <<x>div></p>"
+    assert html_to_text(source) == "AT&T; & Co & © 2026 é &unknown; & 1 < 2 <b> <div>"

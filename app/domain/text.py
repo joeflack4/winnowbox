@@ -1,8 +1,8 @@
 """Message text: plain part or stripped HTML, quoted history and signatures (guide sections 9.3, 10.3, 11.4).
 
 Pure. The server picks ``text/plain``; HTML-only mail is reduced to text. Hidden elements
-(``display:none``, the ``hidden`` attribute, scripts, styles) are dropped before ``nh3`` removes
-the remaining markup, so invisible text cannot reach a reader or a classifier.
+(``display:none``, the ``hidden`` attribute, scripts, styles) are dropped, as is all markup, so invisible
+text cannot reach a reader or a classifier.
 Splitting never loses text: ``text`` and ``quoted_text`` together hold every line of the body.
 """
 
@@ -92,7 +92,7 @@ class _Frame:
 
 
 class _TextBuilder(HTMLParser):
-    """Rebuilds the visible text as HTML-escaped-safe fragments; ``nh3`` then removes anything left."""
+    """Rebuilds the visible text: the data and the character references, none of the tags."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
@@ -213,17 +213,24 @@ class _TextBuilder(HTMLParser):
             self._emit(f"&#{name};")
 
 
+#: What is kept of HTML the parser gave up on: ``nh3`` can take quadratic time, so it reads only this much.
+_UNREADABLE_CHARS = 20_000
+
+
 def html_to_text(source: str) -> str:
     """Reduce HTML to readable text: hidden parts and markup removed, entities decoded, line breaks kept."""
     builder = _TextBuilder()
     try:
         builder.feed(source)
         builder.close()
-        prepared = "".join(builder.parts)
+        # What was rebuilt is text and character references only, so it needs decoding and nothing else.
+        # (``nh3`` over it took quadratic time on many ``&``, and read tags spelled around dropped ones.)
+        readable = "".join(builder.parts)
     except Exception:
-        prepared = source
-    stripped = nh3.clean(prepared, tags=set(), attributes={}, clean_content_tags={"script", "style"})
-    text = _clean(html.unescape(stripped)).replace("\xa0", " ")
+        readable = nh3.clean(
+            source[:_UNREADABLE_CHARS], tags=set(), attributes={}, clean_content_tags={"script", "style"}
+        )
+    text = _clean(html.unescape(readable)).replace("\xa0", " ")
     out: list[str] = []
     blank = 0
     for raw in text.split("\n"):

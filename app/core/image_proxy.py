@@ -25,7 +25,7 @@ import logging
 import secrets
 import socket
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -49,6 +49,8 @@ MAX_REDIRECTS = 3
 DEADLINE = 10.0
 #: At once, for everyone and for one person, and how long a request waits for a place.
 AT_ONCE, AT_ONCE_EACH, WAIT = 8, 4, 20.0
+#: How many more may wait, in all and for one person.
+QUEUE, QUEUE_EACH = 8, 6
 #: Fetches for one person in ``PERIOD`` seconds.
 MOST, PERIOD = 600, 600.0
 _REDIRECTS = {301, 302, 303, 307, 308}
@@ -177,10 +179,18 @@ def _target(url: str) -> tuple[httpcore.URL, bytes]:
 
 
 class Limits:
-    """How many pictures are got at once, for everyone and for one person, and how often for one person."""
+    """How many pictures are got at once, for everyone and for one person, and how often for one person.
 
-    def __init__(self, at_once: int, each: int, most: int) -> None:
+    Only so many may wait for a place as well (``held``: running and waiting); more are refused at once. A waiting
+    request is still a request the server holds, and there are only so many of those."""
+
+    def __init__(
+        self, at_once: int, each: int, most: int, *, held: int | None = None, held_each: int | None = None
+    ) -> None:
         self.most = most
+        self.held = held if held is not None else at_once + QUEUE
+        self.held_each = held_each if held_each is not None else each + QUEUE_EACH
+        self._holding: Counter[UUID] = Counter()
         self._each_size = each
         self._all = asyncio.Semaphore(at_once)
         self._each: dict[UUID, asyncio.Semaphore] = {}
@@ -192,9 +202,18 @@ class Limits:
         recent = self._recent.setdefault(user_id, deque())
         while recent and now - recent[0] > PERIOD:
             recent.popleft()
-        if len(recent) >= self.most:
+        if len(recent) >= self.most or self._holding[user_id] >= self.held_each or self._holding.total() >= self.held:
             raise ImageRefused("busy")
         recent.append(now)
+        self._holding[user_id] += 1
+        try:
+            async with self._waited(user_id):
+                yield
+        finally:
+            self._holding[user_id] -= 1
+
+    @asynccontextmanager
+    async def _waited(self, user_id: UUID) -> AsyncIterator[None]:
         mine = self._each.setdefault(user_id, asyncio.Semaphore(self._each_size))
         try:
             async with asyncio.timeout(WAIT):

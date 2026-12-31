@@ -299,6 +299,10 @@ _ANGLE = re.compile(r"<([^<>\s\"]+@[^<>\s\"@]+)>\s*$")
 _BARE = re.compile(r"^[^<>\s\"@,;]+@[^<>\s\"@,;]+$")
 _COMMENT = re.compile(r"\([^()]*\)")
 _MAX_RESULTS_CHARS = 8000
+_ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]"
+_QUOTED_BOUNCE = re.compile(
+    rf'(?<=\ssmtp\.mailfrom=)(?:"{_ATEXT}+@[A-Za-z0-9.-]+"|"{_ATEXT}+"@[A-Za-z0-9.-]+)(?=\s|;|$)'
+)
 _RESULT = re.compile(r"^(?:arc|dara|dkim|dkim-atps|dmarc|iprev|spf)=[a-z]+(?:\s|$)", re.IGNORECASE)
 
 
@@ -331,6 +335,9 @@ def authenticated_sender(message: GmailMessage) -> bool:
         return False
     for _ in range(5):  # nested comments
         header = _COMMENT.sub(" ", header)
+    # A bounce address with "=" in it is written in quotes. One such address, of the characters an address may
+    # have (no space, ";" or bracket, so nothing can hide in it), is allowed as that value and nowhere else.
+    header = _QUOTED_BOUNCE.sub("smtp.mailfrom=bounce", header, count=1)
     if any(odd in header for odd in ('"', "(", ")", "\\", "<", ">")):
         return False
     server, *results = [part.strip() for part in header.split(";")]

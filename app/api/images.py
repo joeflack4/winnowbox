@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Annotated
@@ -37,6 +38,8 @@ MAX_SENDERS = 500
 _PARSING = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mail-html")
 #: Pictures inside emails, each a read of the whole message from Gmail: at once for all and per person, and in all.
 INLINE_AT_ONCE, INLINE_EACH, INLINE_MOST = 4, 2, 200
+#: Running and waiting. With the proxy's (16 in all, 10 each) well under the 40 requests a server holds at once.
+INLINE_HELD, INLINE_HELD_EACH = 8, 6
 
 
 def _tokens(request: Request) -> Tokens:
@@ -59,7 +62,9 @@ def _fetcher(request: Request) -> Fetcher:
 def _inline_limits(request: Request) -> Limits:
     state = request.app.state
     if getattr(state, "inline_limits", None) is None:
-        state.inline_limits = Limits(INLINE_AT_ONCE, INLINE_EACH, INLINE_MOST)
+        state.inline_limits = Limits(
+            INLINE_AT_ONCE, INLINE_EACH, INLINE_MOST, held=INLINE_HELD, held_each=INLINE_HELD_EACH
+        )
     limits: Limits = state.inline_limits
     return limits
 
@@ -126,12 +131,17 @@ def _read(
         return text, None, True
 
 
+async def off_loop[T](work: Callable[[], T]) -> T:
+    """Run ``work``, which reads a stranger's mail, in the parsing threads."""
+    return await asyncio.get_running_loop().run_in_executor(_PARSING, work)
+
+
 async def read_message(
     request: Request, message: GmailMessage, senders: list[str], *, show: bool = False
 ) -> tuple[MessageText, s.FormattedBody | None, bool]:
     """``_read`` in the parsing threads."""
     work = partial(_read, _tokens(request), request.state.user.id, message, senders, show)
-    return await asyncio.get_running_loop().run_in_executor(_PARSING, work)
+    return await off_loop(work)
 
 
 @router.get(
@@ -178,14 +188,18 @@ async def set_sender(request: Request, body: s.ImageSender, conn: Conn, key: Ide
 
 
 @router.get("/mail-image", operation_id="getMailImage", tags=["threads"], response_class=Response)
-async def mail_image(request: Request, conn: Conn, t: Annotated[str, Query(max_length=12000)]) -> Response:
-    """One picture of a shown message: from inside the email, or fetched by the server for the person."""
+async def mail_image(request: Request, t: Annotated[str, Query(max_length=12000)]) -> Response:
+    """One picture of a shown message: from inside the email, or fetched by the server for the person.
+
+    No ``Conn`` here: a picture can take seconds, and a request's database connection is one of very few."""
     user_id: UUID = request.state.user.id
     try:
         what = _tokens(request).open(user_id, t, now=clock.now().timestamp())
-        if "s" in what and what["s"] not in await allowed_senders(conn):
-            raise ImageRefused("sender")
-        await release(conn)
+        if "s" in what:  # shown because of the sender: is that still so? (one person's connection, closed at once)
+            async with request.app.state.pool.connection(user_id) as conn:
+                senders = await allowed_senders(conn)
+            if what["s"] not in senders:
+                raise ImageRefused("sender")
         if "u" in what:
             kind, data = await _fetcher(request).fetch(user_id, what["u"])
         else:
@@ -199,7 +213,7 @@ async def mail_image(request: Request, conn: Conn, t: Annotated[str, Query(max_l
     except ImageRefused as exc:
         logger.info("image not shown: %s", exc)  # never the address
         if str(exc) == "busy":
-            raise ApiError(429, "rate_limited", "Too many pictures at once", headers={"Retry-After": "30"}) from None
+            raise ApiError(429, "rate_limited", "Too many pictures at once", headers={"Retry-After": "5"}) from None
         raise ApiError(404, "not_found", "That picture isn't available") from None
     return Response(
         data,

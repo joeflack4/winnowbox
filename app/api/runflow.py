@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 from fastapi import Request
@@ -18,6 +19,7 @@ from app import skill_library
 from app.api import schemas as s
 from app.api.common import gmail_guard, release, runner_of, stored
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
+from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
 from app.api.views import run_view
 from app.core import clock
@@ -223,14 +225,15 @@ async def _text_inputs(
     headers = {h.id: h for h in view.headers}
     texts: dict[str, str | None] = {}
     if action.input_mode == "full_thread":
-        texts = {t: thread_text(threads[t]) for t in ids if t in threads}
+        texts = await off_loop(lambda: {t: thread_text(threads[t]) for t in ids if t in threads})
     elif action.input_mode == "last_message":
         messages, _ = await read_last_messages(
             request, gmail, headers, ids, deadline=monotonic() + CLASSIFY_BUDGET_SECONDS, cap=LAST_MESSAGE_TEXT_CAP
         )
         for thread_id, message in messages.items():
             if message is not None:
-                texts[thread_id] = last_message_text(GmailThread(thread_id, "", (message,)))
+                one = GmailThread(thread_id, "", (message,))
+                texts[thread_id] = await off_loop(partial(last_message_text, one))
     return [_input(view, t, texts.get(t)) for t in ids]
 
 
@@ -432,7 +435,7 @@ async def _classify(
                     id=thread_id,
                     subject=headers[thread_id].subject,
                     last_message_from_owner=thread.last_message.sent_by_owner,
-                    text=last_message_text(thread),
+                    text=await off_loop(partial(last_message_text, thread)),
                 )
             )
     remaining = len(candidates) - attempted
