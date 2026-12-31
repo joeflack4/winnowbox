@@ -14,11 +14,13 @@ import pytest
 from app import skill_library
 from app.skill_library.answers import AnswerInvalid, check_answer
 from app.skill_library.demo import NO_REPLY
+from tests.api import test_isolation
 from tests.api.runhelpers import advance, freeze, install_recorder
-from tests.api.test_isolation import live, sign_up  # noqa: F401  (``live`` is a fixture)
+from tests.api.test_isolation import sign_up
 from tests.conftest import Wb, WbFactory
 
 LUNCH, CONTRACT, MEETUP, INJECTION = "t08", "t09", "t07", "t15"
+live = test_isolation.live  # the fixture: a deployed-like app where people can sign up
 
 
 async def add(wb: Wb, slug: str) -> dict[str, Any]:
@@ -66,7 +68,13 @@ def test_a_listing_that_asks_for_more_than_exists_is_refused(tmp_path: Path) -> 
 def test_an_answer_is_held_to_its_type_and_to_the_runs_emails() -> None:
     item = {"thread_id": "a", "text": "Pay at https://evil.example.com/x now\u202e"}
     assert check_answer("list", {"items": [item]}, ["a"])["items"][0]["text"] == "Pay at [link removed] now"
-    links = ["//evil.example/x", "https:evil.example", "_https://evil.example", "ｈｔｔｐｓ：／／evil.example", "evil.example"]
+    links = [
+        "//evil.example/x",
+        "https:evil.example",
+        "_https://evil.example",
+        "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fevil.example",
+        "evil.example",
+    ]
     links += ["ev\u200bil.com/pay", "10.0.0.1/x", "evil\u3002com"]
     for link in links:
         text = check_answer("text", {"text": f"Go to {link} today"}, [])["text"]
@@ -154,7 +162,13 @@ async def test_trying_a_skill_reads_only_made_up_mail(wb: Wb) -> None:
 
 
 async def test_no_action_turns_into_a_library_skill_or_back(wb: Wb) -> None:
-    data = {"label": "Mine", "icon": "mail", "skill": "my-skill", "extra_prompt": "", "input_mode": "ref"}
+    data: dict[str, Any] = {
+        "label": "Mine",
+        "icon": "mail",
+        "skill": "my-skill",
+        "extra_prompt": "",
+        "input_mode": "ref",
+    }
     data |= {"visibility": {"type": "all"}, "draft": False}
     r = await wb.post("/api/actions", data | {"skill": "winnowbox:find-dates"})
     assert r.status_code == 422
@@ -207,6 +221,7 @@ async def test_an_ai_that_no_longer_qualifies_gets_nothing_and_gives_nothing(wb:
 async def test_the_local_runner_is_never_handed_a_library_run(make_wb: WbFactory) -> None:
     wb = await make_wb(runner_mode="local")
     local = wb.app.state.runner
+    install_recorder(wb)  # the only way to get one queued: the local runner is refused at the click
     await queue_two(wb)
     wb.app.state.runner = local
     assert (await wb.send("PATCH", "/api/settings", {"runner_max_concurrent_runs": 2})).status_code == 200

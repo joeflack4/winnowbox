@@ -71,7 +71,11 @@ rule above asks for. The worst an email can do is get a wrong or misleading answ
 - The answer must have exactly the fields of its type and name only emails of the run. One extra field, such as a
   label or a recipient, refuses it all. No skill changes anything, and no Gmail write is made for one.
 - Links and invisible characters are removed from the answer, and the app shows it as plain text only.
-- Emails that the word check flags are named on the answer.
+- Emails that the word check flags (sender, subject or text) are named on the answer, and so are emails that could
+  not be checked and emails too long to be handed over whole (the start of each message is kept).
+- The runner and the listing's limit are checked again when a waiting run is sent or handed out, and when its answer
+  comes back. Only the gallery makes a library action, and no action can be changed into one or out of one.
+- The stand-in's answers are written in advance. The app says on each that no AI read the emails.
 
 Before a real model runs these: it must get the job's text and nothing else, a flagged email should not share a
 request with other senders' email, and test it with made-up attacks as above.
