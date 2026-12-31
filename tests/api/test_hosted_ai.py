@@ -26,7 +26,7 @@ from app.core import alerts, clock
 from app.core.config import DEFAULT_LLM_MODEL
 from app.core.db import OWNER_ID
 from app.core.lifecycle import purge_expired
-from app.domain.models import ActionDef
+from app.domain.models import ActionDef, Visibility
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.prompt import EmailInput, build_prompt
 from app.gmail.base import GmailMessage, GmailThread
@@ -423,7 +423,7 @@ def test_the_text_to_agree_to_names_all_that_is_sent() -> None:
             assert any("whole conversation" in x and "other people wrote" in x for x in sentences), skill.slug
         action = ActionDef(
             id=uuid4(), key=None, label="A", icon="star", kind="skill", handler=None, skill=skill.action_skill,
-            extra_prompt="be brief", input_mode="selected", visibility="selection", locked=False, draft=False,
+            extra_prompt="be brief", input_mode="full_thread", visibility=Visibility(), locked=False, draft=False,
             forced=False, position=1,
         )  # fmt: skip
         job = build_job_spec(
