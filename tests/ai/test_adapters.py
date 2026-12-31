@@ -64,6 +64,16 @@ async def test_each_provider_is_asked_at_its_fixed_address_and_reports_tokens(pr
 
 
 @pytest.mark.parametrize(
+    ("status", "maybe_spent"),
+    [(408, True), (409, True), (424, True), (500, True), (405, False), (413, False), (415, False)],
+)
+async def test_an_error_keeps_the_reservation_unless_no_work_was_certainly_done(status: int, maybe_spent: bool) -> None:
+    with pytest.raises(LlmDown) as raised:
+        await ask("openai", lambda request: httpx.Response(status, json={"error": {}}))
+    assert raised.value.maybe_spent is maybe_spent
+
+
+@pytest.mark.parametrize(
     ("status", "error", "kind"),
     [
         (401, {}, LlmNotConfigured),

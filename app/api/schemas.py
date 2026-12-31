@@ -928,6 +928,9 @@ class FreshStartOverview(Model):
     unlabelled_count: int | None
     ai_available: bool
     own_ai: bool
+    hosted_ai: bool
+    limited: bool
+    """Whether ``demo`` applies."""
     provider: FreshStartProvider
     demo: FreshStartDemo
     max_per_run: int
@@ -1069,6 +1072,44 @@ class AiSettings(Model):
     mail: AiMail
     providers: list[AiProvider]
     connections: list[AiConnection]
+
+
+#: Who reads this person's email now.
+AiReader = Literal["nobody", "built_in", "deployment", "own", "local", "hosted"]
+
+
+class AiHosted(Model):
+    """Winnowbox's hosted AI for this person, and who reads their email now. Money is in millionths of a dollar."""
+
+    available: bool
+    unavailable_reason: str | None
+    on: bool
+    """Chosen. With ``needs_agreement`` nothing is sent until they agree again."""
+    needs_agreement: bool
+    version: str
+    statement: str
+    agreed_at: datetime | None
+    model: str
+    model_company: str
+    reader: AiReader
+    recipients: list[str]
+    mail: AiMail
+    unlimited: bool
+    daily_limit_micro_usd: int
+    used_micro_usd: int
+    everyone_used_up: bool
+    typical_action_micro_usd: int
+    typical_action_emails: int
+    typical_action_email_chars: int
+    actions_per_day: int
+    actions_left: int
+    resets_at: datetime
+
+
+class AiHostedRequest(StrictModel):
+    on: Annotated[bool, Field(strict=True)]
+    version: Annotated[str, StringConstraints(max_length=200)] | None = None
+    """The text agreed to: needed to switch on."""
 
 
 class AiKeyRequest(StrictModel):

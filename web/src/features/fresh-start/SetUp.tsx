@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Sparkles } from "lucide-react";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { useSession } from "@/api/hooks";
 import { queryKeys } from "@/api/keys";
@@ -69,7 +70,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const validLimit = Number.isInteger(limit) && limit >= 1 && limit <= max;
   const { demo, unlabelled_count: count } = overview;
   const connected = overview.mailbox !== "not_connected";
-  const usedUp = !overview.own_ai && demo.remaining === 0;
+  const usedUp = overview.limited && demo.remaining === 0;
   const ownGmail = useSession().data?.user.is_owner === false && overview.mailbox !== "sample";
 
   const start = useApiMutation<FreshStartRunRequest, FreshStartRun>({
@@ -189,7 +190,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
             Find newsletters by their unsubscribe link, without the AI
           </label>
           <p className="mt-1.5 text-xs text-muted">
-            Needs the newsletters label on. {overview.own_ai ? "" : "These don’t count against the demo. "}Shops&rsquo; mailing lists have the link too, so look before you approve.
+            Needs the newsletters label on. {overview.limited ? "These don’t count against the demo. " : ""}Shops&rsquo; mailing lists have the link too, so look before you approve.
           </p>
         </div>
 
@@ -197,14 +198,20 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
           <WhatIsSent provider={overview.provider} depth={depth} />
           {overview.own_ai ? (
             <p className="text-text">This runs on your own AI account, which bills you.</p>
-          ) : (
+          ) : null}
+          {overview.limited ? (
             <>
               <p className="text-text tabular-nums">
                 Demo: {plural(demo.limit)} in total, {demo.remaining} left
               </p>
               {demo.remaining > 0 && validLimit && limit > demo.remaining ? <p>The run stops when the demo&rsquo;s emails are used up.</p> : null}
             </>
-          )}
+          ) : null}
+          {overview.hosted_ai ? (
+            <p>
+              This uses Winnowbox&rsquo;s hosted AI, within its daily limit (<Link to="/settings#privacy" className="text-accent underline">Privacy</Link>).
+            </p>
+          ) : null}
         </div>
 
         {usedUp ? <Banner tone="warn">This is a demo version, and you&rsquo;ve used its {demo.limit} emails.</Banner> : null}

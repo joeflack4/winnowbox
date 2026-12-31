@@ -6,13 +6,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { AccountCard } from "@/features/account/AccountCard";
-import { AiAccountsCard } from "@/features/account/AiAccountsCard";
 import { HelpCard } from "@/features/help/HelpCard";
+import { PrivacySection } from "@/features/privacy/PrivacySection";
 import { GmailConnectionCard } from "@/features/gmail-connection";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { MAX_ROW_BUTTONS, MIN_ROW_BUTTONS } from "@/features/inbox/rowlayout";
 import { ActionOrder } from "./ActionOrder";
-import { CacheCards } from "./CacheCards";
+import { SyncCard } from "./CacheCards";
 import { useUpdateSettings } from "./hooks";
 import { LabelManager } from "./LabelManager";
 import { Card, Gate, PageHeader } from "./parts";
@@ -47,7 +47,8 @@ export function SettingsPage() {
       <AccountCard />
       <HelpCard />
       <GmailConnectionCard />
-      {inbox ? <CacheCards /> : null}
+      <PrivacySection inbox={inbox} />
+      {inbox ? <SyncCard /> : null}
       {inbox ? (
         <Card
           id="section-order-heading"
@@ -99,7 +100,6 @@ export function SettingsPage() {
       <Card id="labels-heading" title="Labels">
         <LabelManager />
       </Card>
-      <AiAccountsCard />
       {inbox && owner ? (
         <>
           <Card id="connections-heading" title="Connections">

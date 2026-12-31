@@ -57,6 +57,9 @@ begin
   delete from public.runs where finished_at is not null and finished_at < now() - interval '90 days';
   delete from public.fresh_start_runs where finished_at is not null and finished_at < now() - interval '90 days';
   delete from public.owner_alerts where sent_at < now() - interval '90 days';
+  delete from public.ai_spend where day < (now() at time zone 'utc')::date - 90;
+  delete from public.ai_spend_holds where day < (now() at time zone 'utc')::date - 90;
+  delete from public.ai_spend_everyone where day < (now() at time zone 'utc')::date - 90;
   delete from public.gmail_connect_states where expires_at < now();
   delete from public.ai_oauth_states where expires_at < now();
 end $$;
@@ -74,6 +77,12 @@ grant execute on function fresh_start_take_units(date, integer, integer) to winn
 grant execute on function fresh_start_return_units(date, integer) to winnowbox_app;
 grant execute on function skill_take_run(date, integer) to winnowbox_app;
 grant execute on function skill_return_run(date) to winnowbox_app;
+revoke all on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) from public;
+revoke all on function hosted_settle(uuid, bigint) from public;
+revoke all on function hosted_everyone_room(date, bigint) from public;
+grant execute on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) to winnowbox_app;
+grant execute on function hosted_settle(uuid, bigint) to winnowbox_app;
+grant execute on function hosted_everyone_room(date, bigint) to winnowbox_app;
 
 -- ---------------------------------------------------------------- the auth login
 
