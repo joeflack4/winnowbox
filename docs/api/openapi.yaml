@@ -1071,7 +1071,7 @@ paths:
         required: false
         content:
           application/json:
-            schema: {type: object, additionalProperties: false}
+            schema: {$ref: '#/components/schemas/ClassifyAllRequest'}
       responses:
         '202':
           description: Runs started.
@@ -2190,6 +2190,7 @@ components:
           items: {type: string}
           description: Names of the thread's non-group labels, such as priorities.
         organize_stage: {$ref: '#/components/schemas/OrganizeStage'}
+        orders_ai: {type: boolean, description: 'The sender or subject seems to give orders to an AI, so it would get a run apart.'}
         sender_kind:
           type: string
           enum: [other, you_and, to, you]
@@ -2631,6 +2632,15 @@ components:
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             finished_at: {type: string, format: date-time, nullable: true}
+    ClassifyAllRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        skip_thread_ids:
+          type: array
+          maxItems: 5000
+          items: {type: string}
+          description: Threads an earlier request of the same click did not start (`archived`, `held_thread_ids`).
     RunsStarted:
       type: object
       required: [runs, archived, inbox_patch, remaining]
@@ -2653,6 +2663,12 @@ components:
             row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
             and stops on any error or when a request makes no progress. A thread already in an active
             classify run is skipped, so repeating never classifies anything twice.
+        held_thread_ids:
+          type: array
+          items: {type: string}
+          description: >-
+            Not started: they seem to give orders to an AI, and 5 runs of such email (grouped by sender) are already
+            active. Left as they were.
         answers:
           type: object
           nullable: true
@@ -2825,6 +2841,7 @@ components:
         unchecked_thread_ids: {type: array, items: {type: string}, description: Emails that could not be checked for instructions.}
         cut_thread_ids: {type: array, items: {type: string}, description: Emails too long to be handed over whole.}
         left_out_thread_ids: {type: array, items: {type: string}, description: Emails kept out of the request because one gives orders to an AI.}
+        more_entries: {type: integer, minimum: 0, description: 'Calendar entries past the first 50, which are not shown.'}
         unanswered_thread_ids: {type: array, items: {type: string}, description: 'Emails of a shared call that the model skipped or listed twice: no answer for them.'}
         text: {type: string, nullable: true}
         items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}

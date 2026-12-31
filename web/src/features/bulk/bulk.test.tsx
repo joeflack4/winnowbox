@@ -326,7 +326,7 @@ describe("failures", () => {
     server.use(http.post("/api/threads/archive", () => apiError(502, "gmail_unavailable", "Gmail is down.")));
     const { onClear, onRetain } = setup([item(THREAD.invoice, U)]);
     await user.click(button("Archive"));
-    expect(await screen.findByText(/Gmail is down\. Nothing was changed; your selection is kept\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Gmail is down\. Your selection is kept\./)).toBeInTheDocument();
     expect(onClear).not.toHaveBeenCalled();
     expect(onRetain).not.toHaveBeenCalled();
     expect(button("Archive")).toBeEnabled();
@@ -382,7 +382,7 @@ describe("one click, one request", () => {
     server.use(http.post("/api/threads/archive", () => apiError(502, "gmail_unavailable", "Down.")));
     const { requests } = setup([item(THREAD.invoice, U)]);
     await user.click(button("Archive"));
-    await screen.findByText(/Nothing was changed/);
+    await screen.findByText(/Your selection is kept/);
     await user.click(button("Archive"));
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[0]!.key).not.toEqual(requests[1]!.key);
@@ -420,5 +420,29 @@ describe("rules and accessibility", () => {
     await openMenu(user, /^Move to group/);
     // A portalled menu sits outside any page landmark: that rule is about the page, not the menu.
     expect(await axe(document.body, { rules: { region: { enabled: false } } })).toHaveNoViolations();
+  });
+});
+
+describe("a skill that takes several requests", () => {
+  it("keeps ticked only what an error left unreached, and says how far it got", async () => {
+    const user = userEvent.setup();
+    const ids = [THREAD.invoice, THREAD.lunch];
+    let calls = 0;
+    server.use(
+      http.post("/api/actions/:id/run", () => {
+        calls += 1;
+        if (calls === 2) return apiError(429, "rate_limited", "Today's limit is used up.");
+        const run = { id: "run_1", action_id: ACTION_ID.organize, kind: "skill", status: "completed", thread_ids: [ids[0]], skill: "s" };
+        const patch = { labels: mockDb.labels, sections: [], threads: {}, removed_thread_ids: [] };
+        return HttpResponse.json({ runs: [run], archived: [], inbox_patch: patch, remaining: 1 }, { status: 202 });
+      }),
+    );
+    const { onClear, onRetain } = setup(ids.map((id) => item(id, U)));
+    await openMenu(user, /^Actions/);
+    await user.click(screen.getByRole("menuitem", { name: "Organize hierarchy" }));
+    expect(await screen.findByText("1 done, 1 not reached. It stays checked.")).toBeInTheDocument();
+    expect(onRetain).toHaveBeenCalledWith([ids[1]]);
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert", { name: "" })).toHaveTextContent("Today's limit is used up.");
   });
 });

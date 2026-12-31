@@ -42,9 +42,21 @@ export function confirmItems(
   });
 }
 
-/** AI calls of this action on ``count`` emails. Long emails can make it more than this. */
-export function callsFor(action: Action, count: number): number {
-  return Math.ceil(count / (action.together ? action.per_call_limit : 1));
+const MAX_APART_RUNS = 5;
+
+/** What the page knows of an email, to count calls. */
+type Known = { sender: string; orders_ai?: boolean } | undefined;
+
+/**
+ * AI calls of this action on these emails, and how many of them are for emails that seem to give orders to an AI (by
+ * sender and subject, which is what the page knows): those go apart, one sender's together, at most 5. A library
+ * skill's long emails can make it more than this.
+ */
+export function callsFor(action: Action, ids: readonly string[], threads: Readonly<Record<string, Known>>): { calls: number; apart: number } {
+  const per = action.together ? action.per_call_limit : 1;
+  const odd = per > 1 && !action.skill?.startsWith("winnowbox:") ? ids.filter((id) => threads[id]?.orders_ai) : [];
+  const apart = Math.min(MAX_APART_RUNS, new Set(odd.map((id) => threads[id]!.sender)).size);
+  return { calls: Math.ceil((ids.length - odd.length) / per) + apart, apart };
 }
 
 export interface BulkActionItem {

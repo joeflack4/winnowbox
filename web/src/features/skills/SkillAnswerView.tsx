@@ -57,6 +57,11 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
         </p>
       ) : null}
       {without.length > 0 ? <p className="text-muted">There is no example answer for: {without.map(about).join(", ")}.</p> : null}
+      {answer.more_entries ? (
+        <p role="alert" className="text-text">
+          Only the first 50 dates are shown. The AI found {answer.more_entries} more: run the skill on fewer emails to see them.
+        </p>
+      ) : null}
       {unanswered.length > 0 ? (
         <p role="alert" className="text-text">
           No answer for this one: {unanswered.map(about).join(", ")}. Run the skill on it by itself.

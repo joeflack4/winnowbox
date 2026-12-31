@@ -22,11 +22,41 @@ export interface CommandHandlers {
 }
 
 /** The toast after a run was started (or nothing needed to run). */
-export function runStartedToast(label: string, data: RunsStarted, standIn = false): ToastOptions {
+/** "A, B and 3 more": which emails, by subject where the page has it. */
+function named(ids: readonly string[], subjectOf?: (id: string) => string | undefined): string {
+  const names = ids.flatMap((id) => subjectOf?.(id) || []).slice(0, 3);
+  if (names.length === 0) return "";
+  const more = ids.length - names.length;
+  return ` (${names.join(", ")}${more > 0 ? ` and ${more} more` : ""})`;
+}
+
+/** Why emails held back were not started. */
+export const HELD_REASON = "Seems to give orders to an AI, and only 5 runs of such email go at a time. Run it when those finish.";
+
+export function runStartedToast(
+  label: string,
+  data: RunsStarted,
+  standIn = false,
+  subjectOf?: (id: string) => string | undefined,
+): ToastOptions {
   const archived = data.archived.filter((item) => item.status === "ok").length;
   const archivedText = archived > 0 ? `Archived ${archived} marked done.` : undefined;
   const leftText =
     data.remaining > 0 ? `${data.remaining} ${data.remaining === 1 ? "email was" : "emails were"} not reached. Try again.` : undefined;
+  const held = data.held_thread_ids ?? [];
+  const heldText =
+    held.length > 0
+      ? `${held.length} not started${named(held, subjectOf)}: ${held.length === 1 ? "it seems" : "they seem"} to give orders to an AI, and only 5 runs of such email go at a time.`
+      : undefined;
+  const leftOut = new Set(data.left_out ?? []);
+  const done = new Set(data.runs.filter((run) => run.status !== "failed").flatMap((run) => run.thread_ids).filter((id) => !leftOut.has(id))).size;
+  const unreached = data.remaining + new Set(data.runs.filter((run) => run.status === "failed").flatMap((run) => run.thread_ids)).size;
+  const broke = data.stopped ?? data.runs.find((run) => run.status === "failed")?.error?.message;
+  // Part of a click that took several requests: say how far it got.
+  if (data.stopped !== undefined || (broke !== undefined && done > 0)) {
+    return { title: `${label} stopped`, description: `${done} done, ${unreached} not reached. ${broke ?? ""}`.trim(), tone: "danger" };
+  }
+  if (data.runs.length === 0 && heldText) return { title: `${label} not started`, description: heldText, tone: "danger" };
   if (data.runs.length === 0) {
     return {
       title: archived > 0 ? "Nothing left to classify" : "Nothing to do",
@@ -38,7 +68,7 @@ export function runStartedToast(label: string, data: RunsStarted, standIn = fals
   const failed = data.runs.find((run) => run.status === "failed");
   if (failed) return { title: `${label} failed`, description: [failed.error?.message, leftText].filter(Boolean).join(" "), tone: "danger" };
   if (data.runs.every((run) => run.answer_not_kept)) {
-    return { title: `${label} finished`, description: [NOT_KEPT, leftText].filter(Boolean).join(" "), tone: "ok" };
+    return { title: `${label} finished`, description: [NOT_KEPT, heldText, leftText].filter(Boolean).join(" "), tone: "ok" };
   }
   return {
     title: `${label} started`,
@@ -46,7 +76,7 @@ export function runStartedToast(label: string, data: RunsStarted, standIn = fals
       standIn && data.runs.every((run) => run.skill?.startsWith("winnowbox:"))
         ? EXAMPLE_NOTE
         : `Claude is working on ${emails} ${emails === 1 ? "email" : "emails"}.`,
-      archivedText, leftText,
+      archivedText, heldText, leftText,
     ].filter(Boolean).join(" "),
     tone: "info",
   };
@@ -78,7 +108,7 @@ export function useInboxCommands(handlers: CommandHandlers) {
     (action: Action, { thread, section }: RowContext) =>
       runAction
         .mutateAsync({ action_id: action.id, thread_ids: [thread.id], section_key: section.key })
-        .then((data) => toast(runStartedToast(action.label, data, standIn)), () => undefined),
+        .then((data) => toast(runStartedToast(action.label, data, standIn, () => thread.subject)), () => undefined),
     [runAction, standIn, toast],
   );
 

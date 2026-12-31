@@ -32,7 +32,12 @@ export type Visibility = S["Visibility"];
 export type Run = S["Run"];
 export type RunSummary = S["RunSummary"];
 export type RunStatus = S["RunStatus"];
-export type RunsStarted = S["RunsStarted"];
+export type RunsStarted = S["RunsStarted"] & {
+  /** Set by the page, not the server: the error that stopped a click which takes several requests. */
+  stopped?: string;
+  /** Set by the page: emails a shared call left out because one gives orders to an AI. */
+  left_out?: string[];
+};
 export type JobArgs = S["JobArgs"];
 export type Posting = S["Posting"];
 export type PipelineStep = S["PipelineStep"];

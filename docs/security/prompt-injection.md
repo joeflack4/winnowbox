@@ -70,7 +70,11 @@ rule above asks for. The worst an email can do is get a wrong or misleading answ
   could hold them: they are refused.
 - One request per run. A thread that gives orders to a model is never in it with any other thread, whoever wrote its
   newest message: a model asked now leaves it out and names it, to be run on its own, and a queued run puts it in a
-  run by itself. Other skill actions also give such an email its own run, where the server has read it.
+  run by itself. Other skill actions put such emails in runs apart: one sender's together, nobody else's with them,
+  and at most 5 such runs active at once, since anyone can send them from as many addresses as they like. The rest
+  are not started, and the person is told. Each message of a conversation is checked by itself. What the server has
+  not read can't be checked: an action set to Reference only, and emails past the read limits, are checked by sender
+  and subject alone (#237).
 - A call shared by several emails must say which it read. An email it skips or lists twice is shown as "no answer
   for this one". Draft a reply takes one conversation per call, so nothing of one email can end up in a reply to
   another.
