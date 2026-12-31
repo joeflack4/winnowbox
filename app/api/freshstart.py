@@ -51,6 +51,7 @@ logger = logging.getLogger("winnowbox.fresh_start")
 router = session_router()
 
 COUNT_SECONDS = 6.0
+CHANGED = "Who answers has changed since this page was loaded, so nothing was sent. Look again."
 
 # ---------------------------------------------------------------- what the routes need
 
@@ -156,7 +157,9 @@ async def overview(request: Request, config: Cfg) -> Response:
             unlabelled_count=count,
             ai_available=provider.available,
             own_ai=who.own,
-            provider=s.FreshStartProvider(name=provider.name, model=provider.model, passes_on=who.passes_on),
+            provider=s.FreshStartProvider(
+                id=who.label, name=provider.name, model=provider.model, passes_on=who.passes_on
+            ),
             demo=s.FreshStartDemo(limit=limits.demo, used=used, remaining=max(0, limits.demo - used)),
             max_per_run=MAX_PER_RUN,
             presets=[
@@ -187,6 +190,9 @@ async def start(request: Request, body: s.FreshStartRunRequest, gmail: Gm, key: 
     db = _db(request)
 
     async def handler() -> StoredResponse:
+        who = await who_answers(request, "fresh_start")
+        if body.ai is not None and body.ai != who.label:
+            raise ApiError(422, "action_not_allowed_here", CHANGED)
         if unknown_presets(body.presets):
             raise ApiError(422, "validation_error", "Unknown preset label")
         with gmail_guard(request):
@@ -212,6 +218,7 @@ async def start(request: Request, body: s.FreshStartRunRequest, gmail: Gm, key: 
                 labels=offered,
                 now=clock.now(),
                 header_label=header_label,
+                ai=who.label if who.provider.available else None,
             )
         except RunActive:
             raise ApiError(409, "run_active", "Finish or stop the run you have first") from None
@@ -238,9 +245,19 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
     db = _db(request)
 
     async def handler() -> StoredResponse:
-        await _run_or_404(db, id)
+        run = await _run_or_404(db, id)
         who = await who_answers(request, "fresh_start")
-        worker = Worker(db, gmail, who.provider, _limits(request, own=who.own), clock.now())
+
+        async def check() -> str | None:
+            async with db() as conn:
+                now = await who_answers(request, "fresh_start", conn)
+            if not now.provider.available:
+                return "not_configured"
+            # A run with nothing stored was never on anybody's own account.
+            same = now.label == run["ai"] if run["ai"] is not None else not now.own
+            return None if same and now.label == who.label else "ai_changed"
+
+        worker = Worker(db, gmail, who.provider, _limits(request, own=who.own), clock.now(), check)
         places = request.app.state.ai.places
         with gmail_guard(request), places.one(request.state.user.id) if who.own else nullcontext():
             await step(worker, id)
@@ -252,6 +269,27 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
             refused=view.pause_reason == "daily_limit",
         )
         return stored(view)
+
+    return await _once(request, key, handler)
+
+
+@router.post(
+    "/fresh-start/runs/{id}/confirm-ai",
+    operation_id="confirmFreshStartAi",
+    tags=["fresh start"],
+    response_model=s.FreshStartRun,
+)
+async def confirm_ai(id: UUID, request: Request, body: s.FreshStartAiConfirm, key: IdemKey = None) -> Response:
+    """The person saw who answers now, by name, and lets the rest of this run go there."""
+    db = _db(request)
+
+    async def handler() -> StoredResponse:
+        await _run_or_404(db, id)
+        who = await who_answers(request, "fresh_start")
+        if body.ai != who.label or not who.provider.available:
+            raise ApiError(422, "action_not_allowed_here", CHANGED)
+        await store.confirm_ai(db, id, who.label)
+        return stored(_run_view(await _run_or_404(db, id)))
 
     return await _once(request, key, handler)
 

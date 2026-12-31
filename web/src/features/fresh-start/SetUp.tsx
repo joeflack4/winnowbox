@@ -77,8 +77,8 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
       try {
         return await api.post<FreshStartRun>("/api/fresh-start/runs", body, { idempotencyKey: ctx.key });
       } catch (error) {
-        // Another tab started one: show it.
-        if (error instanceof ApiError && error.code === "run_active") void client.invalidateQueries({ queryKey: queryKeys.freshStart });
+        // Another tab started one, or who answers changed: show it as it is now.
+        if (error instanceof ApiError && (error.code === "run_active" || error.code === "action_not_allowed_here")) void client.invalidateQueries({ queryKey: queryKeys.freshStart });
         throw error;
       }
     },
@@ -89,7 +89,7 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const presets = overview.presets.filter((p) => on.has(p.key) && !p.existing_label).map((p) => p.key);
-    void start.mutateAsync({ limit, scope, depth, presets, newsletters_by_header: byHeader }).catch(() => undefined);
+    void start.mutateAsync({ limit, scope, depth, presets, newsletters_by_header: byHeader, ai: overview.provider.id }).catch(() => undefined);
   };
 
   const toggle = (key: string) =>

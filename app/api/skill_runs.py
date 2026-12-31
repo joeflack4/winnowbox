@@ -51,7 +51,7 @@ from app.runner.model import MODEL_MIN_SECONDS, ModelRunner, SkillStandIn
 from app.runner.store import build_result_json, fetch_run, transition
 from app.skill_library.answers import AnswerInvalid
 
-__all__ = ["MAX_AT_ONCE", "model_runner", "one_of_few", "place_for", "run_now", "too_slow", "who_label"]
+__all__ = ["MAX_AT_ONCE", "ai_changed", "model_runner", "one_of_few", "place_for", "run_now", "too_slow", "who_label"]
 
 logger = logging.getLogger("winnowbox.skills")
 
@@ -84,6 +84,12 @@ async def model_runner(request: Request, conn: AsyncConnection[Any] | None = Non
         if isinstance(provider, FakeProvider):  # the keyword sorter only sorts
             provider = SkillStandIn()
     return ModelRunner(provider, own=who.own, passes_on=who.passes_on)
+
+
+def ai_changed() -> ApiError:
+    """Said before anything is sent to a model."""
+    message = "Who answers has changed since this was started, so nothing more was sent. Run it again."
+    return ApiError(422, "action_not_allowed_here", message)
 
 
 def who_label(model: ModelRunner | None) -> str:
@@ -194,7 +200,7 @@ class _Taken:
 
 
 async def _start(
-    request: Request, config: Config, action: ActionDef, ids: list[str], units: int, *, limited: bool
+    request: Request, config: Config, action: ActionDef, ids: list[str], units: int, *, limited: bool, ai: str
 ) -> tuple[Run | None, _Taken | None, str]:
     """The run, and what it takes of the day's limits, together: a refused or repeated run takes nothing. On the
     person's own AI account (not ``limited``) there are none to take.
@@ -209,9 +215,9 @@ async def _start(
             # instance dies it becomes "unknown". No subjects are stored.
             await conn.execute(
                 "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
-                " created_at, started_at, updated_at)"
-                " values (%s, %s, 'skill', 'applying', %s, '{}', '{}', %s, %s, %s, %s)",
-                (run_id, action.id, ids, hash_nonce(make_nonce()), now, now, now),
+                " created_at, started_at, updated_at, ai)"
+                " values (%s, %s, 'skill', 'applying', %s, '{}', '{}', %s, %s, %s, %s, %s)",
+                (run_id, action.id, ids, hash_nonce(make_nonce()), now, now, now, ai),
             )
             for thread_id in sorted(ids):
                 await conn.execute(
@@ -302,7 +308,14 @@ async def run_now(
     ids = [job.id for job, _ in threads if job.id not in prepared.later]
     left_out = [t for t in ids if t not in sent]
 
-    found, taken, run_id = await _start(request, config, action, ids, _units(inputs), limited=not runner.own)
+    # Reading the emails took a while: ask again who answers, and whether the key is still there, before sending.
+    current = await model_runner(request)
+    if current is None or who_label(current) != who_label(runner):
+        raise ai_changed()
+    runner = current
+    found, taken, run_id = await _start(
+        request, config, action, ids, _units(inputs), limited=not runner.own, ai=who_label(runner)
+    )
     if found is not None:
         return found, prepared.later
 

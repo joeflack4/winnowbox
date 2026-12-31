@@ -55,12 +55,13 @@ function seen(service: string): boolean {
   }
 }
 
-export async function confirmAiSkill(client: QueryClient, actionId: string): Promise<void> {
+/** Returns who the person was told would answer (`SkillLibrary.ai`), to send with the run: there, or nowhere. */
+export async function confirmAiSkill(client: QueryClient, actionId: string): Promise<string | null> {
   const action = client.getQueryData<Action[]>(queryKeys.actions)?.find((a) => a.id === actionId);
-  if (action && !action.skill?.startsWith("winnowbox:")) return;
+  if (action && !action.skill?.startsWith("winnowbox:")) return null;
   // If this can't be loaded, the run stops with that error: nothing is sent without the question.
-  const { ai_service: service, ai_passes_on: passesOn } = await client.fetchQuery({ ...skillLibraryQuery, staleTime: 60_000 });
-  if (!service || seen(service)) return;
+  const { ai_service: service, ai_passes_on: passesOn, ai = null } = await client.fetchQuery({ ...skillLibraryQuery, staleTime: 60_000 });
+  if (!service || seen(service)) return ai;
   dropAiQuestion();
   const run = await new Promise<boolean>((resolve) => {
     set({
@@ -78,4 +79,5 @@ export async function confirmAiSkill(client: QueryClient, actionId: string): Pro
   } catch {
     // storage blocked: asked again next time
   }
+  return ai;
 }

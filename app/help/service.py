@@ -69,6 +69,7 @@ class HelpService:
             headers={"Authorization": f"Bearer {app_key}", "X-Org-Id": CLIENT},
             transport=transport,
             follow_redirects=False,
+            trust_env=False,  # no proxy from the environment sees the key
         )
         self._sending: asyncio.Task[None] | None = None
         self._config: tuple[float, dict[str, Any]] | None = None

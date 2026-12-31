@@ -1,4 +1,4 @@
-import { confirmAiSkill, NotConfirmed } from "@/features/skills/aiNotice";
+import { confirmAiSkill, NotConfirmed, SKILL_LIBRARY_KEY } from "@/features/skills/aiNotice";
 import { answerGeneration, holdAnswers } from "@/features/skills/held";
 import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
@@ -253,22 +253,28 @@ export function useRunAction() {
     threadIds: (vars) => vars.thread_ids,
     send: async (vars, ctx) => {
       const asked = answerGeneration();
-      await confirmAiSkill(client, vars.action_id);
-      let ai: string | null = null; // who answered the first request: the rest goes there or nowhere
+      // Who the person was told answers. Every request says so: there, or nowhere.
+      let ai = await confirmAiSkill(client, vars.action_id);
       const post = async (threadIds: string[], key: string) => {
-        const data = await api.post<RunsStarted>(
-          `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
-          // One email left is checked against its own section; several, against whichever they are in.
-          { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null, ...(ai ? { ai } : {}) },
-          { idempotencyKey: key },
-        );
+        const data = await api
+          .post<RunsStarted>(
+            `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
+            // One email left is checked against its own section; several, against whichever they are in.
+            { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null, ...(ai ? { ai } : {}) },
+            { idempotencyKey: key },
+          )
+          .catch((error: unknown) => {
+            // Perhaps who answers changed: ask again before the next click.
+            void client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY });
+            throw error;
+          });
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
         // answer, and the labels and sections of the inbox it was asked from.
         if (asked !== answerGeneration()) throw new NotConfirmed("Dropped: somebody else is here now.");
         return data;
       };
       const first = await post(vars.thread_ids, ctx.key);
-      ai = first.ai ?? null;
+      ai = first.ai ?? ai;
       if (first.remaining === 0) return first;
       applyRunsStarted(client, first, nextSeq());
       return repeatWhileRemaining(client, first, (handled, key) => {

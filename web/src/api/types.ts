@@ -1086,6 +1086,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/fresh-start/runs/{id}/confirm-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let the rest of a paused run go to who answers now, named by its id. */
+        post: operations["confirmFreshStartAi"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fresh-start/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -2261,6 +2278,8 @@ export type components = {
             can_run: boolean;
             /** @description The service a run sends the emails to, when skills are answered by a real AI model (the page says so before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere. */
             ai_service: string | null;
+            /** @description Who would answer now. Sent with a run, so it goes there or nowhere. */
+            ai: string;
             /** @description The service hands the text on to the company that runs the model. */
             ai_passes_on: boolean;
         };
@@ -2337,7 +2356,7 @@ export type components = {
          */
         FreshStartStatus: "collecting" | "pass1" | "pass2" | "paused" | "ready" | "cancelled" | "failed";
         /** @enum {string} */
-        PauseReason: "demo_limit" | "daily_limit" | "out_of_credit" | "busy" | "provider_down" | "not_configured";
+        PauseReason: "demo_limit" | "daily_limit" | "out_of_credit" | "busy" | "provider_down" | "not_configured" | "ai_changed";
         /** @enum {string} */
         ProposalStatus: "proposed" | "unclear" | "applied" | "rejected" | "failed";
         /** @enum {string} */
@@ -2351,6 +2370,8 @@ export type components = {
             existing_label: string | null;
         };
         FreshStartProvider: {
+            /** @description Who answers, as kept on a run (for example own:OpenAI). */
+            id: string;
             name: string;
             model: string;
             /** @description It hands the text on to the company that runs the model. */
@@ -2375,7 +2396,12 @@ export type components = {
             existing_labels: string[];
             latest_run: components["schemas"]["FreshStartRun"] | null;
         };
+        FreshStartAiConfirm: {
+            ai: string;
+        };
         FreshStartRunRequest: {
+            /** @description The provider id the page showed. If it changed, nothing is started. */
+            ai?: string | null;
             limit: number;
             scope: components["schemas"]["FreshStartScope"];
             depth: components["schemas"]["FreshStartDepth"];
@@ -2407,6 +2433,8 @@ export type components = {
             approved: number;
             rejected: number;
             pause_reason: components["schemas"]["PauseReason"] | null;
+            /** @description Who the run sends to. */
+            ai: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4515,6 +4543,43 @@ export interface operations {
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
+        };
+    };
+    confirmFreshStartAi: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description A UUID the browser makes once per click. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["FreshStartRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FreshStartAiConfirm"];
+            };
+        };
+        responses: {
+            /** @description The run after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreshStartRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     cancelFreshStart: {

@@ -11,5 +11,11 @@ do $$ begin
   end if;
 end $$;
 
+update fresh_start_runs set pause_reason = 'not_configured' where pause_reason = 'ai_changed';
+alter table fresh_start_runs drop constraint fresh_start_runs_pause_reason_check;
+alter table fresh_start_runs add constraint fresh_start_runs_pause_reason_check check (pause_reason in
+  ('demo_limit', 'daily_limit', 'out_of_credit', 'busy', 'provider_down', 'not_configured'));
+alter table fresh_start_runs drop column ai;
+alter table runs drop column ai;
 drop table ai_oauth_states, ai_choice, ai_connections;
 delete from schema_migrations where name = '0022_ai_accounts.sql';

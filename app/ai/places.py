@@ -20,8 +20,9 @@ from app.core.errors import ApiError
 __all__ = ["ATTEMPTS_EVERYONE", "ATTEMPTS_PER_PERSON", "OWN_AT_ONCE", "Places"]
 
 OWN_AT_ONCE = 6
-ATTEMPTS_PER_PERSON = 10
-ATTEMPTS_EVERYONE = 100
+#: A person's share is small beside everyone's: it takes 60 accounts at full tilt to use up what all have.
+ATTEMPTS_PER_PERSON = 5
+ATTEMPTS_EVERYONE = 300
 WINDOW_SECONDS = 600.0
 
 

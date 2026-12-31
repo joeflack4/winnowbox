@@ -7,6 +7,8 @@ import base64
 import hashlib
 import json
 import logging
+from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -16,7 +18,11 @@ import pytest
 
 from app.ai.keys import KeyBox, KeyBoxError
 from app.ai.places import ATTEMPTS_PER_PERSON
+from app.api import ai as ai_routes
+from app.api import runflow
 from app.core.db import MAX_CONNECTIONS
+from app.fresh_start import engine
+from app.fresh_start.llm import HuggingFaceProvider
 from tests.api import test_gmail_connection
 from tests.api.test_gmail_connection import ENV, ROBIN, TOKEN_KEY, Google, connect, synced
 from tests.api.test_isolation import sign_up
@@ -328,3 +334,134 @@ async def test_the_requests_of_one_click_stay_with_one_ai_and_stop_when_it_fails
     ai.seen.clear()
     failed = (await bea.post(f"/api/actions/{action['id']}/run", rest)).json()
     assert failed["runs"][0]["status"] == "failed" and failed["remaining"] == 1 and len(ai.seen) == 1
+
+
+def deployment(wb: Wb) -> Providers:
+    """A stand-in behind the deployment's own Hugging Face token."""
+    fake = Providers()
+    wb.app.state.llm = HuggingFaceProvider(
+        "hf-the-deployments-own-token", "m", transport=httpx.MockTransport(fake.handle)
+    )
+    return fake
+
+
+async def step(person: Wb, run_id: str) -> dict[str, Any]:
+    r = await person.post(f"/api/fresh-start/runs/{run_id}/step")
+    assert r.status_code == 200, r.text
+    run: dict[str, Any] = r.json()
+    return run
+
+
+async def test_a_fresh_start_run_waits_when_someone_else_would_read_the_rest(live: Wb) -> None:
+    ai, hf = stand_in(live), deployment(live)
+    assert (await add_key(live)).status_code == 200  # the owner: without a key, the deployment's token answers
+    await choose(live, "openai")
+    stale = await live.post("/api/fresh-start/runs", {**RUN, "ai": "winnowbox:Hugging Face"})
+    assert stale.status_code == 422 and not ai.asked and not hf.asked
+    ai.status = 429
+    run = (await live.post("/api/fresh-start/runs", {**RUN, "ai": "own:OpenAI"})).json()
+    assert run["ai"] == "own:OpenAI" and (await step(live, run["id"]))["pause_reason"] == "busy"
+    ai.status = 200
+    ai.seen.clear()
+
+    assert (await live.send("DELETE", "/api/ai/connections/openai")).status_code == 200
+    for _ in range(2):
+        held = await step(live, run["id"])
+        assert (held["status"], held["pause_reason"]) == ("paused", "ai_changed")
+    assert not ai.asked and not hf.asked
+
+    now = (await live.get("/api/fresh-start")).json()["provider"]["id"]
+    assert now == "winnowbox:Hugging Face"
+    path = f"/api/fresh-start/runs/{run['id']}/confirm-ai"
+    assert (await live.post(path, {"ai": "own:OpenAI"})).status_code == 422
+    assert (await step(live, run["id"]))["pause_reason"] == "ai_changed" and not hf.asked
+    assert (await live.post(path, {"ai": now})).json()["ai"] == now
+    assert (await step(live, run["id"]))["pause_reason"] != "ai_changed" and hf.asked
+
+
+async def test_the_key_is_looked_for_again_just_before_anything_is_sent(
+    live: Wb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ai = stand_in(live)
+    bea = await sign_up(live, features=["inbox", "fresh_start"])
+    await add_key(bea)
+    await choose(bea, "openai")
+    action = await add(bea, "draft-reply")
+
+    async def removing(read: Any, *args: Any, **kwargs: Any) -> Any:
+        found = await read(*args, **kwargs)
+        assert (await bea.send("DELETE", "/api/ai/connections/openai")).status_code == 200
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runflow, "read_inbox_threads", partial(removing, runflow.read_inbox_threads))
+        ai.seen.clear()
+        r = await run_on_first(bea, action)
+        assert r.status_code == 422 and not ai.asked, r.text
+
+    await add_key(bea)
+    await choose(bea, "openai")
+    run = (await bea.post("/api/fresh-start/runs", RUN)).json()
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "_inputs", partial(removing, engine._inputs))
+        ai.seen.clear()
+        held = await step(bea, run["id"])
+        assert held["pause_reason"] == "ai_changed" and not ai.asked and held["pass1_done"] == 0
+
+
+async def test_a_skill_goes_to_who_the_person_was_told_and_a_repeat_names_who_answered(live: Wb) -> None:
+    ai = stand_in(live)
+    bea = await sign_up(live)
+    await add_key(bea)
+    await add_key(bea, "groq")
+    await choose(bea, "openai")
+    action = await add(bea, "draft-reply")
+    section = (await bea.inbox())["sections"][0]
+    path = f"/api/actions/{action['id']}/run"
+    body = {"thread_ids": section["thread_ids"][:1], "section_key": section["key"]}
+    ai.seen.clear()
+    assert (await bea.post(path, {**body, "ai": "own:Groq"})).status_code == 422 and not ai.asked
+    key = str(uuid4())
+    first = await bea.post(path, {**body, "ai": "own:OpenAI"}, key=key)
+    assert first.status_code == 202 and first.json()["ai"] == "own:OpenAI"
+    assert [r["ai"] for r in await rows(live, "select ai from runs")] == ["own:OpenAI"]
+    await choose(bea, "groq")
+    again = await bea.post(path, {**body, "ai": "own:OpenAI"}, key=key)
+    assert (again.status_code, again.json()["ai"]) == (202, "own:OpenAI") and len(ai.asked) == 1
+
+
+async def test_a_key_sent_as_a_field_name_is_not_repeated_or_logged(live: Wb, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    bea = await sign_up(live)
+    r = await bea.send("PUT", "/api/ai/connections/openai", {"key": KEY, KEY: "x"})
+    assert r.status_code == 422 and "extra_forbidden" in r.text
+    assert KEY not in r.text + caplog.text
+
+
+class Endless(httpx.AsyncByteStream):
+    """``pause``: seconds before each piece. ``sent``: how many were taken."""
+
+    def __init__(self, piece: bytes, pause: float = 0) -> None:
+        self.piece, self.pause, self.sent = piece, pause, 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            await asyncio.sleep(self.pause)
+            self.sent += 1
+            yield self.piece
+
+
+@pytest.mark.parametrize(("piece", "pause"), [(b" ", 0.05), (b" " * 4096, 0)], ids=["trickles", "huge"])
+async def test_the_openrouter_exchange_ends_in_time_and_size(
+    live: Wb, monkeypatch: pytest.MonkeyPatch, piece: bytes, pause: float
+) -> None:
+    monkeypatch.setattr(ai_routes, "CHECK_SECONDS", 0.5)
+    bea = await sign_up(live)
+    url = (await bea.post("/api/ai/openrouter/start")).json()["url"]
+    stream = Endless(piece, pause)
+    live.app.state.ai.transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=stream))
+    async with asyncio.timeout(10):
+        r = await bea.post(
+            "/api/ai/openrouter/finish", {"state": parse_qs(urlsplit(url).query)["state"][0], "code": "c"}
+        )
+    assert r.status_code == 409 and stream.sent < 100, r.text

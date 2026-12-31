@@ -32,7 +32,7 @@ from app.api.common import (
 )
 from app.api.runflow import classify_all as _classify_all
 from app.api.runflow import run_action, run_on_model
-from app.api.skill_runs import model_runner, who_label
+from app.api.skill_runs import ai_changed, model_runner, who_label
 from app.api.views import action_view
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -137,10 +137,18 @@ async def run(
         if found is not None and skill_library.is_library(found.skill):
             model = await model_runner(request, conn)
             ai = who_label(model)
-    # One click can take several requests. When the choice changed in between, the rest is not sent anywhere.
-    if ai is not None and body.ai is not None and body.ai != ai:
-        message = "Your choice of AI changed while this was running, so the rest wasn't sent. Run it again for them."
-        raise ApiError(422, "action_not_allowed_here", message)
+
+    def expected() -> None:
+        """The browser says who it told the person would read (``ai``). Checked inside the handler, so that a
+        replayed click still gets its first answer."""
+        if ai is not None and body.ai is not None and body.ai != ai:
+            raise ai_changed()
+
+    def said(result: StoredResponse) -> StoredResponse:
+        """With who answers, stored with the reply to this click, so that a replay says the same."""
+        if ai is None or result.body is None:
+            return result
+        return StoredResponse(result.status_code, result.body | {"ai": ai})
 
     async def answered_now(model: ModelRunner) -> Response:
         async def handler() -> StoredResponse:
@@ -148,7 +156,8 @@ async def run(
                 action = await get_action(conn, id)
             if action is None or action.deleted:
                 raise ApiError(404, "not_found", "No such action")
-            return await run_on_model(request, config, gmail, model, action, body, deadline=deadline)
+            expected()
+            return said(await run_on_model(request, config, gmail, model, action, body, deadline=deadline))
 
         short = ShortConnection(partial(own_connection, request), request.state.user.id)
         try:
@@ -157,7 +166,7 @@ async def run(
             await short.rollback()
 
     if model is not None:
-        return _with_answers(request, _with_ai(await answered_now(model), ai))
+        return _with_answers(request, await answered_now(model))
 
     async with own_connection(request) as conn:
         await require_loaded(conn, config, gmail)
@@ -166,18 +175,11 @@ async def run(
             action = await get_action(conn, id)
             if action is None or action.deleted:
                 raise ApiError(404, "not_found", "No such action")
+            expected()
             await release(conn)
-            return await run_action(request, conn, config, gmail, action, body)
+            return said(await run_action(request, conn, config, gmail, action, body))
 
-        return _with_ai(await idempotent(request, conn, key, handler), ai)
-
-
-def _with_ai(response: Response, ai: str | None) -> Response:
-    """Say who answers a library skill, for the repeats of the same click."""
-    if ai is None:
-        return response
-    body = json.loads(bytes(response.body)) | {"ai": ai}
-    return JSONResponse(body, status_code=response.status_code)
+        return await idempotent(request, conn, key, handler)
 
 
 def _with_answers(request: Request, response: Response) -> Response:

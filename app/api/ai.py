@@ -8,6 +8,7 @@ waited for. A provider's own words are never read, only the kind of failure.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import asdict
@@ -17,6 +18,7 @@ import httpx
 from fastapi import Request, Response
 
 from app.ai.accounts import KEY_PATTERN, AiAccounts
+from app.ai.adapters import client_for, read_capped
 from app.ai.base import LlmBusy, LlmError, LlmNotConfigured, LlmOutOfCredit, LlmRefused
 from app.ai.providers import PROVIDERS, ProviderSpec, valid_model
 from app.ai.who import gate_allows
@@ -30,6 +32,7 @@ logger = logging.getLogger("winnowbox.ai")
 router = session_router()
 
 CHECK_SECONDS = 10.0
+EXCHANGE_BYTES = 20_000
 TEST_SECONDS = 25.0
 #: Filled in on OpenRouter's page for the person to change: a limit in US dollars, and when the key ends.
 SIGN_IN_LIMIT = "5"
@@ -248,12 +251,15 @@ async def _exchange(accounts: AiAccounts, code: str, verifier: str) -> str:
     address = OPENROUTER_EXCHANGE if accounts.standin is None else f"{accounts.standin}/openrouter/auth/keys"
     body = {"code": code, "code_verifier": verifier, "code_challenge_method": "S256"}
     try:
-        async with httpx.AsyncClient(
-            timeout=CHECK_SECONDS, follow_redirects=False, transport=accounts.transport
-        ) as client:
-            response = await client.post(address, json=body)
-        status, data = response.status_code, response.json() if response.status_code == 200 else None
-    except (httpx.HTTPError, ValueError, RecursionError):
+        async with (
+            asyncio.timeout(CHECK_SECONDS),  # for all of it: an answer that trickles in ends too
+            client_for(CHECK_SECONDS, accounts.transport) as client,
+            client.stream("POST", address, json=body) as response,
+        ):
+            status = response.status_code
+            raw = await read_capped(response, EXCHANGE_BYTES) if status == 200 else None
+        data = None if raw is None else json.loads(raw)
+    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
         raise ApiError(409, "ai_unavailable", "OpenRouter could not be reached. Try again.") from None
     if status in (400, 403):
         raise ApiError(400, "ai_sign_in_expired", "That sign-in took too long or was used already. Start again.")

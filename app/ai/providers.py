@@ -171,7 +171,16 @@ _SPECS = (
 PROVIDERS: dict[str, ProviderSpec] = {p.key: p for p in _SPECS}
 
 
+#: Models that search the web, browse or run code by themselves, and routers that may pick one. A provider gets no
+#: tools: it is given text and gives text back.
+_HAS_TOOLS = re.compile(
+    r":online|search|perplexity/|sonar|deep-?research|computer-use|compound|browser|code-interpreter|^openrouter/"
+)
+
+
 def valid_model(spec: ProviderSpec, name: str) -> bool:
+    if _HAS_TOOLS.search(name.lower()):
+        return False
     if len(name) > 120 or ".." in name or name.lower().startswith(spec.refused_prefixes or ("\0",)):
         return False
     return name in spec.models or re.fullmatch(spec.pattern, name) is not None

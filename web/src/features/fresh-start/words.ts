@@ -26,6 +26,8 @@ export function pauseWords(reason: PauseReason, demoLimit: number, ownAi = false
     return `${what}. Check it in Settings. Everything so far is saved.`;
   }
   switch (reason) {
+    case "ai_changed":
+      return "Who answers changed after this run started, so nothing more was sent. Everything so far is saved.";
     case "demo_limit":
       return `This is a demo version, and you've used its ${demoLimit} emails. Everything so far is saved.`;
     case "daily_limit":

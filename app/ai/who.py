@@ -41,6 +41,13 @@ class Answerer:
     blocked: bool = False
     """A connected mailbox that ``CONNECTED_GMAIL_AI`` keeps AI away from."""
 
+    @property
+    def label(self) -> str:
+        """Whose account and which company, as kept on a run and said to the browser."""
+        if self.own:
+            return f"own:{self.provider.name}"
+        return f"winnowbox:{self.provider.name}" if self.provider.available else "none"
+
 
 def gate_allows(config: Config, use: Use) -> bool:
     """May an AI read a mailbox that somebody connected themselves?"""

@@ -1407,6 +1407,34 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '502': {$ref: '#/components/responses/BadGateway'}
 
+  /api/fresh-start/runs/{id}/confirm-ai:
+    post:
+      tags: [fresh start]
+      operationId: confirmFreshStartAi
+      summary: "Let the rest of a paused run go to who answers now, named by its id."
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/FreshStartRunId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FreshStartAiConfirm'}
+      responses:
+        '200':
+          description: The run after the call.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FreshStartRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
   /api/fresh-start/runs/{id}/cancel:
     post:
       tags: [fresh start]
@@ -3027,7 +3055,7 @@ components:
         action_id: {type: string, format: uuid, nullable: true}
     SkillLibrary:
       type: object
-      required: [skills, can_run, ai_service, ai_passes_on]
+      required: [skills, can_run, ai_service, ai_passes_on, ai]
       properties:
         skills: {type: array, items: {$ref: '#/components/schemas/LibrarySkill'}}
         can_run: {type: boolean}
@@ -3037,6 +3065,7 @@ components:
           description: >-
             The service a run sends the emails to, when skills are answered by a real AI model (the page says so
             before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere.
+        ai: {type: string, description: "Who would answer now. Sent with a run, so it goes there or nowhere."}
         ai_passes_on:
           type: boolean
           description: The service hands the text on to the company that runs the model.
@@ -3135,7 +3164,7 @@ components:
       enum: [collecting, pass1, pass2, paused, ready, cancelled, failed]
     PauseReason:
       type: string
-      enum: [demo_limit, daily_limit, out_of_credit, busy, provider_down, not_configured]
+      enum: [demo_limit, daily_limit, out_of_credit, busy, provider_down, not_configured, ai_changed]
     ProposalStatus:
       type: string
       enum: [proposed, unclear, applied, rejected, failed]
@@ -3153,8 +3182,9 @@ components:
         existing_label: {type: string, nullable: true, description: 'The person''s own label that stands for this preset. It is used instead.'}
     FreshStartProvider:
       type: object
-      required: [name, model, passes_on]
+      required: [id, name, model, passes_on]
       properties:
+        id: {type: string, description: 'Who answers, as kept on a run (for example own:OpenAI).'}
         name: {type: string}
         model: {type: string}
         passes_on: {type: boolean, description: 'It hands the text on to the company that runs the model.'}
@@ -3179,11 +3209,18 @@ components:
         presets: {type: array, items: {$ref: '#/components/schemas/PresetLabel'}}
         existing_labels: {type: array, items: {type: string}}
         latest_run: {allOf: [{$ref: '#/components/schemas/FreshStartRun'}], nullable: true}
+    FreshStartAiConfirm:
+      type: object
+      required: [ai]
+      additionalProperties: false
+      properties:
+        ai: {type: string, minLength: 1, maxLength: 200}
     FreshStartRunRequest:
       type: object
       required: [limit, scope, depth, presets]
       additionalProperties: false
       properties:
+        ai: {type: string, maxLength: 200, nullable: true, description: 'The provider id the page showed. If it changed, nothing is started.'}
         limit: {type: integer, minimum: 1, maximum: 3000}
         scope: {$ref: '#/components/schemas/FreshStartScope'}
         depth: {$ref: '#/components/schemas/FreshStartDepth'}
@@ -3195,7 +3232,7 @@ components:
             Such emails count against no limit.
     FreshStartRun:
       type: object
-      required: [id, status, scope, depth, requested, total, processed, pass1_done, pass2_total, pass2_done, proposed, unclear, approved, rejected, pause_reason, created_at, finished_at]
+      required: [id, status, scope, depth, requested, total, processed, pass1_done, pass2_total, pass2_done, proposed, unclear, approved, rejected, pause_reason, ai, created_at, finished_at]
       properties:
         id: {type: string, format: uuid}
         status: {$ref: '#/components/schemas/FreshStartStatus'}
@@ -3212,6 +3249,7 @@ components:
         approved: {type: integer}
         rejected: {type: integer}
         pause_reason: {allOf: [{$ref: '#/components/schemas/PauseReason'}], nullable: true}
+        ai: {type: string, nullable: true, description: 'Who the run sends to.'}
         created_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time, nullable: true}
     Proposal:

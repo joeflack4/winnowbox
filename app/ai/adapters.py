@@ -26,7 +26,7 @@ from app.ai.base import (
 )
 from app.ai.providers import PROVIDERS, ProviderSpec
 
-__all__ = ["MAX_REPLY_BYTES", "HttpProvider", "adapter"]
+__all__ = ["MAX_REPLY_BYTES", "HttpProvider", "adapter", "client_for", "read_capped"]
 
 MAX_REPLY_BYTES = 200_000
 MAX_ERROR_BYTES = 20_000
@@ -107,6 +107,31 @@ def _json(data: bytes) -> Any:
         return None
 
 
+def client_for(seconds: float, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
+    """Every outgoing AI request: no redirects, no proxy or certificate settings from the environment, and no
+    compression asked for."""
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(seconds, connect=5.0),
+        follow_redirects=False,
+        trust_env=False,
+        headers={"Accept-Encoding": "identity"},
+        transport=transport,
+    )
+
+
+async def read_capped(response: httpx.Response, most: int) -> bytes | None:
+    """The body as it came, or ``None``: it is longer than ``most`` or it is compressed. A compressed answer is never
+    unpacked (a small one can become hundreds of megabytes), and no more than ``most`` is ever held."""
+    if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+        return None
+    data = bytearray()
+    async for chunk in response.aiter_bytes():  # with no encoding these are the bytes as sent
+        if len(data) + len(chunk) > most:
+            return None
+        data += chunk
+    return bytes(data)
+
+
 class HttpProvider:
     """The loop every format shares. A subclass says what to send and how to read the answer."""
 
@@ -169,12 +194,7 @@ class HttpProvider:
             raise LlmNotConfigured
         started = time.monotonic()
         try:
-            async with (
-                asyncio.timeout(seconds),
-                httpx.AsyncClient(
-                    timeout=httpx.Timeout(seconds, connect=5.0), follow_redirects=False, transport=self._transport
-                ) as client,
-            ):
+            async with asyncio.timeout(seconds), client_for(seconds, self._transport) as client:
                 for attempt in range(1, MAX_TRIES + 1):
                     status, retry_after, data = await self._send(client, method, url, body)
                     if status == 200:
@@ -198,19 +218,14 @@ class HttpProvider:
         headers = {**self._headers(), "Accept": "application/json"}
         async with client.stream(method, url, json=body, headers=headers) as response:
             raw = response.headers.get("retry-after", "")
-            retry_after = float(raw) if raw.isdigit() and len(raw) < 7 else 1.0
-            data = b""
+            retry_after = float(raw) if raw.isascii() and raw.isdigit() and len(raw) < 7 else 1.0
             status = response.status_code
             if status == 200 and method == "GET":
-                return status, retry_after, data  # the status is all a key check needs
-            most = MAX_REPLY_BYTES if status == 200 else MAX_ERROR_BYTES
-            async for chunk in response.aiter_bytes():
-                data += chunk
-                if len(data) > most:
-                    if status == 200:
-                        raise LlmDown(maybe_spent=True)
-                    break
-            return status, retry_after, data
+                return status, retry_after, b""  # the status is all a key check needs
+            data = await read_capped(response, MAX_REPLY_BYTES if status == 200 else MAX_ERROR_BYTES)
+            if data is None and status == 200:
+                raise LlmDown(maybe_spent=True)
+            return status, retry_after, data or b""  # an error that can't be read is told by its status
 
 
 #: Hosts where the gpt-oss models take ``reasoning_effort``: thinking is billed as output, and sorting needs little.
@@ -241,6 +256,8 @@ class OpenAiStyle(HttpProvider):
             body["reasoning_effort"] = "low"
         if self.spec.key == "openrouter":  # always: only hosts that keep nothing and support the answer format
             body["provider"] = {"zdr": True, "data_collection": "deny", "require_parameters": True}
+            # A provider gets no tools: an account's own default must not add web search.
+            body["plugins"] = [{"id": "web", "enabled": False}]
         return f"{self._base}/chat/completions", body
 
     def _answer(self, answer: dict[str, Any]) -> LlmReply:

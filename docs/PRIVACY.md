@@ -58,7 +58,7 @@ Two other places in the database do hold subjects, as the tables above say: the 
 | --- | --- |
 | Your API key, encrypted with a key that is not in the database, its last 4 characters, the model, what you confirmed, and when | Until you remove it or delete your account |
 | Which AI you chose to answer | The same |
-| While you are at OpenRouter's page: a random value for that one trip | Ten minutes at most |
+| While you are at OpenRouter's page: a random value for that one trip | It works for ten minutes. Deleted when used, otherwise at a later clean-up |
 
 The key is never shown again, never in your export, and never written to a log. Removing it deletes our copy; delete the key at the provider too.
 
@@ -109,17 +109,19 @@ Each of these companies has its own privacy rules.
 
 ### Your own AI account
 
-If you connect an AI account and choose it, the text described below under Fresh Start and gallery skills goes from our server to that provider, on your account: OpenAI, Anthropic, Google (Gemini), Hugging Face, OpenRouter, Groq, Together, DeepInfra, Fireworks or Mistral. Its own terms then apply to it, including how long it keeps it and whether it learns from it. Winnowbox asks OpenAI not to store the request, and asks OpenRouter to use only hosts that keep nothing and don't train. Google's free Gemini tier and some Mistral plans may train on what is sent, so those two ask you to confirm that yours doesn't. Winnowbox never switches from one AI to another by itself, and nothing is sent while you have chosen none.
+If you connect an AI account and choose it, the text described below under Fresh Start and gallery skills goes from our server to that provider, on your account: OpenAI, Anthropic, Google (Gemini), Hugging Face, OpenRouter, Groq, Together, DeepInfra, Fireworks or Mistral. Its own terms then apply to it, including how long it keeps it and whether it learns from it. Winnowbox asks OpenAI not to store the request, and asks OpenRouter to use only hosts that keep nothing and don't train. Google's free Gemini tier and some Mistral plans may train on what is sent, so those two ask you to confirm that yours doesn't. Winnowbox never switches from one AI to another by itself: a Fresh Start run that you started with one stops until you say, by name, that the rest may go to another.
+
+While you have chosen none, nothing goes to an account of yours. For anyone but the owner, nothing then goes to an AI (the made-up sample mail has a built-in sorter). For the owner, the deployment's own setup answers as before: Fresh Start and gallery skills go to Hugging Face, as described below. Whatever is chosen here, the owner's Classify and own skills go to Claude.
 
 ### Fresh Start: what goes to an AI model
 
-Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. For the owner that is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model; for anyone else it is the account they chose, or nobody:
+Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose. When the owner chose none, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model; when anyone else chose none, it is nobody:
 
 - the sender and subject of each email;
 - if you chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
 - the names of your labels, and what you wrote about those labels on the Classification page.
 
-Not sent: your name, address or account, or anything that links the emails to you other than what the emails say. For the owner, this is paid with the deployment's own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
+Not sent: your name, address or account, or anything that links the emails to you other than what the emails say. For the owner who chose no account, this is paid with the deployment's own Hugging Face account. Hugging Face says it does not keep the content of these requests; the company running the model has its own rules. The model can only answer with a label for each email. It can't open, change or send email.
 
 A sample mailbox whose person chose no AI uses a simple built-in sorter, and nothing is sent anywhere.
 

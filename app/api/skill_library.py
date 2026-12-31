@@ -8,7 +8,7 @@ from app import skill_library
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
 from app.api.runflow import can_run_library
-from app.api.skill_runs import model_runner
+from app.api.skill_runs import model_runner, who_label
 from app.api.views import action_view
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -68,6 +68,7 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
             can_run=can_run,
             ai_service=model.provider.name if model is not None and real else None,
             ai_passes_on=model is not None and real and model.passes_on,
+            ai=who_label(model),
         )
     )
 

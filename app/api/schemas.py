@@ -658,6 +658,7 @@ class SkillLibrary(Model):
     can_run: bool
     ai_service: str | None
     ai_passes_on: bool
+    ai: str
 
 
 class SampleEmail(Model):
@@ -851,7 +852,9 @@ class JobSpec(Model):
 FreshStartScope = Literal["inbox", "all_mail"]
 FreshStartDepth = Literal["headers", "bodies"]
 FreshStartStatus = Literal["collecting", "pass1", "pass2", "paused", "ready", "cancelled", "failed"]
-PauseReason = Literal["demo_limit", "daily_limit", "out_of_credit", "busy", "provider_down", "not_configured"]
+PauseReason = Literal[
+    "demo_limit", "daily_limit", "out_of_credit", "busy", "provider_down", "not_configured", "ai_changed"
+]
 ProposalStatus = Literal["proposed", "unclear", "applied", "rejected", "failed"]
 Confidence = Literal["high", "medium", "low"]
 
@@ -865,6 +868,7 @@ class PresetLabel(Model):
 
 
 class FreshStartProvider(Model):
+    id: str
     name: str
     model: str
     passes_on: bool
@@ -882,6 +886,12 @@ class FreshStartRunRequest(StrictModel):
     depth: FreshStartDepth
     presets: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=60)]], Field(max_length=50)]
     newsletters_by_header: Annotated[bool, Field(strict=True)] = False
+    #: ``FreshStartProvider.id`` as the page showed it: when someone else would read by now, nothing is started.
+    ai: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+
+class FreshStartAiConfirm(StrictModel):
+    ai: Annotated[str, StringConstraints(min_length=1, max_length=200)]
 
 
 class FreshStartRun(Model):
@@ -900,6 +910,7 @@ class FreshStartRun(Model):
     approved: int
     rejected: int
     pause_reason: PauseReason | None
+    ai: str | None
     created_at: datetime
     finished_at: datetime | None
 

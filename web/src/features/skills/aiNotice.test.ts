@@ -13,5 +13,5 @@ test("a library skill isn't run when it can't be checked whether its emails go t
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/json" } }));
 
   await expect(confirmAiSkill(client, "lib")).rejects.toThrow();
-  await expect(confirmAiSkill(client, "own")).resolves.toBeUndefined(); // other actions don't ask
+  await expect(confirmAiSkill(client, "own")).resolves.toBeNull(); // other actions don't ask
 });

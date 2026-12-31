@@ -74,7 +74,11 @@ async def _api_error(_: Request, exc: Exception) -> JSONResponse:
 async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     # Only the location and the kind of each problem: never the input value.
-    parts = [f"{'.'.join(str(p) for p in e['loc'])} ({e['type']})" for e in exc.errors()[:5]]
+    # An unknown field's name is the caller's own text too (a key sent as a name, say), so it is left out.
+    parts = [
+        f"{'.'.join(str(p) for p in (e['loc'][:-1] if e['type'] == 'extra_forbidden' else e['loc']))} ({e['type']})"
+        for e in exc.errors()[:5]
+    ]
     logger.warning("validation error on %s: %s", request.url.path, "; ".join(parts))  # locations only, no values
     return _response(422, "validation_error", "Invalid request: " + "; ".join(parts))
 

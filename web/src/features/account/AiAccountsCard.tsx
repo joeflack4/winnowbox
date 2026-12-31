@@ -32,7 +32,7 @@ const MAIL: Partial<Record<AiSettings["mail"], string>> = {
 
 /** What answers when the person has chosen none of their own. */
 function nobody(mail: AiSettings["mail"]): string {
-  if (mail === "owner") return "Winnowbox’s own setup answers, as before.";
+  if (mail === "owner") return "Winnowbox’s own setup answers Fresh Start and gallery skills, as before. Classify and your own skills still go to Claude.";
   if (mail === "sample") return "No AI of yours. On the made-up sample mail, built-in examples and a simple sorter stand in; nothing is sent anywhere.";
   return "Nobody. No email goes to an AI.";
 }
@@ -84,6 +84,7 @@ function YourAi({ data }: { data: AiSettings }) {
           {chosen ? (
             <>
               <strong className="font-medium">{chosen.name}</strong> answers: {aiNotice(chosen.name, chosen.passes_on)}.
+              {data.mail === "owner" ? " Classify and your own skills still go to Claude." : ""}
             </>
           ) : (
             nobody(data.mail)

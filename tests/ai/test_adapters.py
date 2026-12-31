@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import json
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
 
-from app.ai.adapters import adapter
+from app.ai.adapters import MAX_REPLY_BYTES, adapter, client_for
 from app.ai.base import LlmBusy, LlmDown, LlmError, LlmNotConfigured, LlmOutOfCredit, LlmRefused
 from app.ai.providers import PROVIDERS, valid_model
 
@@ -49,9 +52,11 @@ async def test_each_provider_is_asked_at_its_fixed_address_and_reports_tokens(pr
     assert str(sent.url).startswith(spec.base + "/") and sent.url.scheme == "https"
     assert KEY not in str(sent.url) and KEY not in sent.content.decode()
     assert KEY in " ".join(sent.headers.values())
+    assert sent.headers["accept-encoding"] == "identity"
     body = json.loads(sent.content)
     if provider == "openrouter":
         assert body["provider"] == {"zdr": True, "data_collection": "deny", "require_parameters": True}
+        assert body["plugins"] == [{"id": "web", "enabled": False}]
     if provider == "openai":
         assert body["store"] is False and "temperature" not in body
     if provider == "anthropic":
@@ -127,3 +132,56 @@ def test_model_names_are_checked() -> None:
     for spec in PROVIDERS.values():
         assert all(valid_model(spec, m) for m in spec.models), spec.key
         assert spec.base.startswith("https://") and spec.check_url.startswith("https://")
+
+
+class Pieces(httpx.AsyncByteStream):
+    def __init__(self, piece: bytes, times: int) -> None:
+        self.piece, self.times, self.sent = piece, times, 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while self.sent < self.times:
+            await asyncio.sleep(0)
+            self.sent += 1
+            yield self.piece
+
+
+@pytest.mark.parametrize(("status", "kind"), [(200, LlmDown), (401, LlmNotConfigured), (500, LlmDown)])
+async def test_a_compressed_answer_is_never_unpacked(status: int, kind: type[LlmError]) -> None:
+    stream = Pieces(gzip.compress(gzip.compress(b" " * 1_000_000)), 1)
+    headers = {"content-encoding": "gzip, gzip"}
+    with pytest.raises(kind):
+        await ask("openai", lambda request: httpx.Response(status, headers=headers, stream=stream))
+    assert stream.sent == 0
+
+
+async def test_an_answer_is_read_no_further_than_its_limit() -> None:
+    stream = Pieces(b" " * 10_000, 10_000)
+    with pytest.raises(LlmDown):
+        await ask("openai", lambda request: httpx.Response(200, stream=stream))
+    assert stream.sent == MAX_REPLY_BYTES // 10_000 + 1
+
+
+async def test_a_retry_after_that_is_not_plain_digits_is_ignored() -> None:
+    with pytest.raises(LlmBusy):
+        await ask("openai", lambda request: httpx.Response(429, headers=[(b"retry-after", b"\xb2")], json={}))
+
+
+def test_nothing_from_the_environment_reaches_an_ai_request() -> None:
+    client = client_for(1.0, None)
+    assert client.trust_env is False and client.follow_redirects is False
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [
+        ("openrouter", "openai/gpt-oss-20b:online"),
+        ("openrouter", "perplexity/sonar-pro"),
+        ("openrouter", "openrouter/auto"),
+        ("openrouter", "openai/o4-mini-deep-research"),
+        ("openai", "gpt-4o-search-preview"),
+        ("openai", "gpt-5-search-api"),
+        ("groq", "groq/compound-mini"),
+    ],
+)
+def test_a_model_that_brings_its_own_tools_is_refused(provider: str, model: str) -> None:
+    assert not valid_model(PROVIDERS[provider], model)

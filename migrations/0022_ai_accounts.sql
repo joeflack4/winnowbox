@@ -37,6 +37,14 @@ create table ai_oauth_states (
 );
 create index ai_oauth_states_user on ai_oauth_states (user_id, expires_at);
 
+-- Who a run was started with ("own:OpenAI", "winnowbox:Hugging Face"): a skill run says so again when its click is
+-- repeated, and a Fresh Start run pauses when someone else would read the rest.
+alter table runs add column ai text;
+alter table fresh_start_runs add column ai text;
+alter table fresh_start_runs drop constraint fresh_start_runs_pause_reason_check;
+alter table fresh_start_runs add constraint fresh_start_runs_pause_reason_check check (pause_reason in
+  ('demo_limit', 'daily_limit', 'out_of_credit', 'busy', 'provider_down', 'not_configured', 'ai_changed'));
+
 select protect_user_table('ai_connections');
 select protect_user_table('ai_choice');
 select protect_user_table('ai_oauth_states');

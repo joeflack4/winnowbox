@@ -151,14 +151,15 @@ async def create_run(
     labels: Sequence[RunLabel],
     now: datetime,
     header_label: str | None = None,
+    ai: str | None = None,
 ) -> UUID:
     """Raises ``RunActive`` when there is an unfinished run (enforced by a unique index, not by looking first)."""
     try:
         async with db() as conn:
             await _recover(conn)
             cur = await conn.execute(
-                "insert into fresh_start_runs (requested, scope, depth, labels, created_at, header_label) "
-                "values (%s, %s, %s, %s, %s, %s) returning id",
+                "insert into fresh_start_runs (requested, scope, depth, labels, created_at, header_label, ai) "
+                "values (%s, %s, %s, %s, %s, %s, %s) returning id",
                 (
                     requested,
                     scope,
@@ -166,6 +167,7 @@ async def create_run(
                     Jsonb([{"name": x.name, "about": x.about} for x in labels]),
                     now,
                     header_label,
+                    ai,
                 ),
             )
             row = await cur.fetchone()
@@ -190,6 +192,14 @@ async def cancel_run(db: Db, run_id: UUID, *, now: datetime) -> None:
             (now, run_id),
         )
         await _show_unread(conn, run_id)
+
+
+async def confirm_ai(db: Db, run_id: UUID, ai: str) -> None:
+    """The person said the rest of an unfinished run may go to ``ai``."""
+    async with db() as conn:
+        await conn.execute(
+            f"update fresh_start_runs set ai = %s, pause_reason = null where id = %s and {_ACTIVE}", (ai, run_id)
+        )
 
 
 async def _show_unread(conn: Conn, run_id: UUID) -> None:
