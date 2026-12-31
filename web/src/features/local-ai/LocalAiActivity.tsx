@@ -8,7 +8,7 @@ export function LocalAiActivity() {
   const activities = useActivities();
   if (activities.length === 0) return null;
   return (
-    <div aria-label="Your computer's model" role="region" className="fixed bottom-20 left-3 z-40 w-80 max-w-[calc(100vw-1.5rem)] space-y-2 sm:bottom-4">
+    <div aria-label="Your computer's model" role="region" className="fixed top-16 left-3 z-40 w-80 max-w-[calc(100vw-1.5rem)] space-y-2 sm:top-auto sm:bottom-4">
       {activities.map((activity) => (
         <div key={activity.id} className="rounded-xl border border-border bg-surface-2 p-3 text-sm shadow-lg">
           {activity.problem ? (

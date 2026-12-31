@@ -434,13 +434,14 @@ The app logs every unhandled error with its stack frames and exception type only
 
 ## A model on your own computer
 
-Each person can have their skills and Fresh Start answered by a model on their own computer, with Ollama, LM Studio or another OpenAI-style program. There is nothing for you to deploy. The person sets it up in Settings, under **Your AI**, which shows these steps with your site's own address filled in.
+Each person can have Classify, their skills and Fresh Start answered by a model on their own computer, with Ollama, LM Studio or another OpenAI-style program. There is nothing for you to deploy. The person sets it up in Settings, under **Your AI**, which shows these steps with your site's own address filled in.
 
 - It works in Chrome, Edge and Firefox on a computer. Safari blocks it. The browser may ask permission to reach apps on the computer.
 - The page talks to the program at `127.0.0.1`; the person chooses only the port. Your server never contacts it.
 - **Ollama:** `ollama pull qwen3.5:4b`, then allow your site's address only, never `*`, and restart Ollama. Mac: `launchctl setenv OLLAMA_ORIGINS "https://your-address"`. Windows: a user environment variable `OLLAMA_ORIGINS`. Linux: `sudo systemctl edit ollama.service`, add `Environment="OLLAMA_ORIGINS=https://your-address"` under `[Service]`, reload and restart. This opens Ollama's whole API to your site, not only asking a model (its pages could also list, download and delete models). If `OLLAMA_ORIGINS` already has a value, add your address after it with a comma instead of replacing it. To undo: Mac, `launchctl unsetenv OLLAMA_ORIGINS` (or set it again without your address); Windows, take the address out of the variable; Linux, take it out in `sudo systemctl edit ollama.service`. Then restart Ollama.
 - **LM Studio:** start the server, switch on both **Enable CORS** and **Require Authentication**, and paste an API token in Settings. CORS alone lets any website ask the model. To undo, switch CORS off and delete the token. LM Link can answer with a model on another linked computer: turn it off to keep email on this one.
-- A gallery skill or Fresh Start reads a connected Gmail only as far as `CONNECTED_GMAIL_AI` allows, as for every AI.
+- Classify on it asks for up to 5 emails a request, and the page has to stay open. Classify all says first about how many requests, then roughly how long is left, and can be stopped. There is no cost and no daily limit. The owner's Classify stays with Claude until they switch it over in **Your AI**.
+- Classify, a gallery skill or Fresh Start reads a connected Gmail only as far as `CONNECTED_GMAIL_AI` allows, as for every AI.
 
 ## The help assistant (optional)
 

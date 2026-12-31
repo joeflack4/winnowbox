@@ -82,3 +82,26 @@ export const useLocalConfig = () =>
     getLocalConfig,
     () => null,
   );
+
+/** What ``RunsStarted.ai`` and the status say when a model on this computer answers (``LOCAL_LABEL`` in app/ai/local.py). */
+export const LOCAL_AI = "own:Your computer";
+
+const PACE_KEY = "winnowbox:local-ai-classify-ms";
+
+/** How long one Classify request to this computer took lately, to say roughly how long the next ones will. */
+export function classifyPace(): number | null {
+  const ms = Number(read(PACE_KEY));
+  return ms > 0 ? ms : null;
+}
+
+export function saveClassifyPace(ms: number): void {
+  try {
+    window.localStorage.setItem(PACE_KEY, String(Math.round(ms)));
+  } catch {
+    // storage blocked: no estimate next time
+  }
+}
+
+export const roughTime = (ms: number) => (ms < 60_000 ? "less than a minute" : `about ${Math.round(ms / 60_000)} min`);
+/** For a phone's header. */
+export const shortTime = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))}m`;

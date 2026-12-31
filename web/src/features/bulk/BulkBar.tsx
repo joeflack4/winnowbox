@@ -13,6 +13,7 @@ import {
   useMoveThreads,
   useRunAction,
   useTrash,
+  AI_GROUP,
 } from "@/api/mutations";
 import { iconForAction } from "@/components/ui/action-icons";
 import { Button } from "@/components/ui/button";
@@ -37,8 +38,6 @@ function callsSentence(action: Action, { calls, apart }: { calls: number; apart:
 }
 
 const CLAUDE_OFF = "Claude is not connected";
-/** Emails in one call to a chosen AI (`GROUP` in app/api/classify_ai.py). */
-const AI_GROUP = 5;
 /** More calls than this and the page says how many before starting. */
 const FEW_CALLS = 3;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

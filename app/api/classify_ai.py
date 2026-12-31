@@ -5,6 +5,9 @@ up to ``GROUP`` emails, asks the model about them with Fresh Start's prompt and 
 and adds ``?label`` suggestions through the same validation as a Claude run (``app.runner.results``). The model gets
 text and returns numbers: it can't open, change or send anything. Its answer is not stored.
 
+A model on the person's own computer is asked by their browser instead: the request stops after its first call is
+recorded and written as a job (``app/api/local_jobs.py``), and ``app/api/local_classify.py`` takes the answer.
+
 No database connection is held while Gmail or the model is waited for. An email that seems to give orders to an AI is
 never in a call with another sender's, and there are only ``MAX_APART_RUNS`` such calls in ``APART_WINDOW``.
 """
@@ -26,12 +29,14 @@ from psycopg.types.json import Jsonb
 
 from app.ai.base import LlmError, LlmRefused
 from app.ai.hosted import HostedProvider
+from app.ai.local import LocalProvider
 from app.ai.who import gate_allows, who_answers
+from app.api import local_jobs, skill_runs
 from app.api import schemas as s
-from app.api import skill_runs
 from app.api.common import mailbox_of, own_connection, require_loaded
 from app.api.gmailops import Changes, Outcome, run_limited
 from app.api.inboxdata import InboxView, load_view
+from app.api.local_skill import drop_earlier, end_run
 from app.api.runflow import _answer, _flagged, archive_outcomes, check_section, read_for_classify
 from app.core import clock
 from app.core.config import Config
@@ -62,6 +67,7 @@ from app.fresh_start.prompt import (
 from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, GmailThread
 from app.gmail.headerstore import store_for
 from app.runner.base import ClassifyItem, JobThread
+from app.runner.dispatch import expire_stale
 from app.runner.jobspec import hash_nonce, make_nonce, new_run_id
 from app.runner.model import MODEL_MIN_SECONDS, ModelRunner
 from app.runner.results import apply_classify_now
@@ -104,8 +110,8 @@ HOSTED_NOT_USABLE = (
     "to agree again."
 )
 HOSTED_NAME = "Winnowbox's hosted AI"
-LOCAL_NOT_YET = "Classify can't run on a model on your own computer yet. Choose another AI in Settings."
 NOT_USABLE = "The AI you chose can't be used right now. Check it in Settings, under Your AI."
+RELOAD = "Reload the page to classify with the model on your computer."
 TOO_BIG = (
     "Your label notes and these emails are too long to send to the hosted AI in one go. Shorten the notes on the "
     "Classification page, or use your own AI."
@@ -142,8 +148,7 @@ async def classify_by(request: Request, conn: AsyncConnection[Any], *, every: bo
     connected = not user.is_owner and mailbox_of(request) is not None
     who = await who_answers(request, "fresh_start" if every else "skill", conn)
     if user.is_owner:
-        # A model on the owner's computer can't do Classify yet: it stays with Claude.
-        if who.mode in ("none", "local") or not await request.app.state.ai.classify_choice(conn):
+        if who.mode == "none" or not await request.app.state.ai.classify_choice(conn):
             return ClassifyBy()
     elif who.mode == "none":
         if not connected:
@@ -153,8 +158,6 @@ async def classify_by(request: Request, conn: AsyncConnection[Any], *, every: bo
         return ClassifyBy(problem=CHOOSE_FIRST if not every or gate_allows(config, "fresh_start") else CLICKS_ONLY)
     if who.blocked:
         return ClassifyBy(problem=CLICKS_ONLY if every and gate_allows(config, "skill") else NO_AI_ON_CONNECTED)
-    if who.mode == "local":
-        return ClassifyBy(problem=LOCAL_NOT_YET)
     if not who.provider.available:
         return ClassifyBy(problem=HOSTED_NOT_USABLE if who.mode == "hosted" else NOT_USABLE)
     return ClassifyBy(runner=ModelRunner(who.provider, own=who.own, passes_on=who.passes_on))
@@ -456,6 +459,7 @@ async def classify_on_model(
     *,
     deadline: float,
     skip: Sequence[str] = (),
+    asks_local: bool = False,
 ) -> StoredResponse:
     """One bounded step: up to ``GROUP`` emails read, a call for them (and one for each sender of email that gives
     orders), the suggestions applied, and the ``done`` ones archived. Nothing is changed unless the model was asked (or there was nothing to ask about), by the same AI the
@@ -463,7 +467,17 @@ async def classify_on_model(
     if by.problem is not None or by.runner is None:
         raise ApiError(422, "action_not_allowed_here", by.problem or NOT_USABLE)
     every = thread_ids is None
+    local = isinstance(by.runner.provider, LocalProvider)
+    if local:
+        if not (asks_local if body is None else body.asks_local):
+            raise ApiError(422, "action_not_allowed_here", RELOAD)  # a page from before this could answer no job
+        async with own_connection(request) as conn:  # jobs nobody will answer any more let go of their emails
+            await local_jobs.clear_expired(conn, now=clock.now())
+            await expire_stale(conn, config=config, now=clock.now())
     action, start = await _load(request, config, gmail, action, thread_ids, body)
+    # A job still waiting for any of these emails is dropped: the page that had it was closed, or asked again.
+    if local and start.active and await drop_earlier(request, action.id, start.ids):
+        action, start = await _load(request, config, gmail, None if every else action, thread_ids, body)
     headers = {h.id: h for h in start.view.headers}
     skip_ids = {lb.id for lb in start.view.labels if lb.name.casefold() in SKIP_CLASSIFY_LABELS}
     done_with = set(skip) | set(start.active)
@@ -494,7 +508,10 @@ async def classify_on_model(
             raise skill_runs.too_slow() from None
 
         groups, held = _calls(found.inputs, flagged, start.apart_left)
+        if local:  # one call a request: email that gives orders goes first, or it would take up more and more of
+            groups.sort(key=lambda g: not g[1])  # each next read while it waited for a call of its own
         deferred: list[str] = []
+        asked_here = False  # one job a request for a model on the person's computer
         for number, (group, apart) in enumerate(groups):
             # Reading and the calls before took a while: ask again who classifies, and whether the key is still there.
             async with own_connection(request) as conn:
@@ -505,7 +522,9 @@ async def classify_on_model(
                 raise skill_runs.ai_changed()
             if number == 0 and late:
                 raise skill_runs.too_slow()
-            if changed or late or any(r.status == "failed" for r in runs):  # the next request sees to them
+            if (
+                changed or late or asked_here or any(r.status == "failed" for r in runs)
+            ):  # the next request sees to them
                 deferred += [j.id for j in group]
                 continue
             assert current.runner is not None
@@ -513,6 +532,10 @@ async def classify_on_model(
             new_labels = start.rules.allow_new_labels and not apart
             system, user, schema = classify_request(start, _emails(group, found.threads), new_labels=new_labels)
             call = _Request(system, user, schema, 1000 + 60 * len(group), new_labels)
+            if local and number == 0:
+                async with own_connection(request) as conn:
+                    if await local_jobs.full(conn, now=clock.now()):
+                        raise ApiError(429, "rate_limited", local_jobs.FULL)
             try:
                 existing, run_id = await _record(
                     request, action, group, current.runner, call, apart=apart, ai=current.label
@@ -524,6 +547,10 @@ async def classify_on_model(
                 continue
             if existing is not None:
                 runs.append(existing)
+                continue
+            if local:  # the person's browser asks the model: the run waits for what it brings back
+                runs.append(await _make_job(request, start, run_id, group, call, every=every, apart=apart))
+                asked_here = True
                 continue
             run, unlabelled, again = await _classify_group(
                 request, gmail, current.runner, start, run_id, group, call,
@@ -558,6 +585,46 @@ async def classify_on_model(
             changes, (),
             remaining, held, unsorted, retry,
         )  # fmt: skip
+
+
+async def _make_job(
+    request: Request,
+    start: _Start,
+    run_id: str,
+    group: list[JobThread],
+    call: _Request,
+    *,
+    every: bool,
+    apart: bool,
+) -> Run:
+    """Store what taking the answer needs (ids only: of emails and of labels) and leave the prompt for this response
+    (``request.state.local_job``). The run stays as it is."""
+    ids = [j.id for j in group]
+    by_name = {lb.name: lb.id for lb in start.view.labels if lb.type == "user"}
+    data = {
+        "classify": True,
+        "every": every,
+        "sent": ids,
+        "label_ids": [by_name.get(name, "") for name in start.names],
+        "new_labels": call.new_labels,
+        "before": {h.id: list(h.label_ids) for h in start.view.headers if h.id in ids},
+    }
+    async with own_connection(request) as conn:
+        job_id = await local_jobs.add(conn, "skill", run_id, data, now=clock.now(), lasts=local_jobs.UNHEARD_FOR)
+        if job_id is None:  # another request took the last place since the run was recorded
+            await end_run(conn, run_id, error="local_ai_failed")
+        run = await fetch_run(conn, run_id)
+    assert run is not None
+    if job_id is not None:
+        request.state.local_job = s.LocalJob(
+            id=job_id,
+            request=s.LocalRequest(
+                system=call.system, user=call.user, answer_schema=call.schema, max_tokens=call.max_tokens
+            ),
+            emails=[s.LocalEmail(thread_id=t, subject="") for t in ids],
+            apart=apart,
+        )
+    return run
 
 
 async def _classify_group(

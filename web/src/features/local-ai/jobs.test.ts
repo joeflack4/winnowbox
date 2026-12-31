@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/api/client";
-import { askModel } from "./client";
+import { askModel, LocalAiError } from "./client";
 import type * as Client from "./client";
 import { runJob, type LocalJob } from "./jobs";
 
@@ -25,6 +25,16 @@ describe("a job for the model on this computer", () => {
     await expect(runJob(job, stopped.signal)).resolves.toMatchObject({ problem: "cancelled" });
     expect(askModel).not.toHaveBeenCalled();
     expect(post.mock.calls.map((call) => call[0])).toEqual(["/api/local-ai/jobs/j1/cancel"]);
+  });
+
+  it("tells the server it was these emails the model couldn't do, so that Classify asks them one at a time", async () => {
+    window.localStorage.setItem("winnowbox:local-ai", config);
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    vi.mocked(askModel).mockRejectedValue(new LocalAiError("too_long"));
+    await runJob(job, undefined, true);
+    await runJob(job); // a skill's job: nothing changes for it
+    const reasons = post.mock.calls.filter((call) => call[0].endsWith("/cancel")).map((call) => call[1]);
+    expect(reasons).toEqual([{ reason: "unusable" }, { reason: "failed" }]);
   });
 
   it("goes on through a missed beat, and ends with the reason when the server has no such job", async () => {

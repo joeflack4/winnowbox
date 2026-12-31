@@ -50,10 +50,13 @@ async def end_run(
     return stored or await fetch_run(conn, run_id)
 
 
-async def drop_earlier(request: Request, action_id: UUID, ids: list[str]) -> None:
+async def drop_earlier(request: Request, action_id: UUID, ids: list[str]) -> list[str]:
+    """Also Classify's jobs. Returns the runs that were ended."""
     async with own_connection(request) as conn:
-        for run_id in await local_jobs.drop_skill_jobs(conn, action_id, ids):
+        dropped = await local_jobs.drop_skill_jobs(conn, action_id, ids)
+        for run_id in dropped:
             await end_run(conn, run_id, error="local_ai_cancelled")
+    return dropped
 
 
 async def make_job(

@@ -79,6 +79,9 @@ its word; the `done` rule is the app's, decided before the model is asked.
   row end the click (counted by the browser: the cost is the person's own). No credit, a refused key, busy and down
   stop at once.
 - An email archived or labelled while the model was asked is left as it is.
+- **On a model on the person's own computer** the answer is posted by their browser, so it is as good as forged. It
+  goes through the same reading and checks (`app/api/local_classify.py`): a job names its own emails and labels, is
+  used once and expires, and who classifies and the gate for connected mail are asked again when the answer comes.
 
 ## Library skills (the gallery)
 

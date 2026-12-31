@@ -2209,6 +2209,11 @@ export type components = {
             section_key: string;
             /** @description Only for apply-to-jobs; one thread only. */
             args?: components["schemas"]["JobArgs"] | null;
+            /**
+             * @description The page can answer `RunsStarted.local_job`. Classify on a model on the person's computer needs it.
+             * @default false
+             */
+            asks_local: boolean;
             /** @description Library skills, when repeating a request for the emails that are left: the first answer's `ai`. If who answers has changed meanwhile, 422 `action_not_allowed_here` and nothing is sent. */
             ai?: string | null;
         };
@@ -2262,6 +2267,11 @@ export type components = {
             skip_thread_ids?: string[];
             /** @description `RunsStarted.ai` of the first request. */
             ai?: string | null;
+            /**
+             * @description The page can answer `RunsStarted.local_job`. Classify on a model on the person's computer needs it.
+             * @default false
+             */
+            asks_local: boolean;
         };
         RunsStarted: {
             runs: components["schemas"]["Run"][];
@@ -2316,13 +2326,18 @@ export type components = {
             id: string;
             request: components["schemas"]["LocalRequest"];
             emails: components["schemas"]["LocalEmail"][];
+            /**
+             * @description Classify: email that gives orders, one sender's.
+             * @default false
+             */
+            apart: boolean;
         };
         LocalAnswerRequest: {
             text: string;
         };
         LocalCancelRequest: {
             /** @enum {string} */
-            reason: "cancelled" | "failed";
+            reason: "cancelled" | "failed" | "unusable";
         };
         LocalResult: {
             started?: components["schemas"]["RunsStarted"] | null;

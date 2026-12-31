@@ -602,6 +602,8 @@ class RunActionRequest(StrictModel):
     #: A repeat for the emails that are left: ``RunsStarted.ai`` of the first answer, so that the rest goes to the
     #: same AI or nowhere.
     ai: Annotated[str, StringConstraints(max_length=200)] | None = None
+    #: The page can ask a model on the person's computer (``RunsStarted.local_job``). Classify on one needs it said.
+    asks_local: bool = False
 
 
 class ClassifyAllRequest(StrictModel):
@@ -609,6 +611,7 @@ class ClassifyAllRequest(StrictModel):
     skip_thread_ids: Annotated[list[ThreadIdStr], Field(max_length=5000)] = []
     #: As in ``RunActionRequest``.
     ai: Annotated[str, StringConstraints(max_length=200)] | None = None
+    asks_local: bool = False
 
 
 class RunError(Model):
@@ -734,6 +737,7 @@ class LocalJob(Model):
     id: UUID
     request: LocalRequest
     emails: list[LocalEmail]
+    apart: bool = False  # Classify: email that gives orders, one sender's. A bad answer says little about the model
 
 
 class RunsStarted(Model):
@@ -1274,7 +1278,7 @@ class LocalAnswerRequest(StrictModel):
 
 
 class LocalCancelRequest(StrictModel):
-    reason: Literal["cancelled", "failed"]
+    reason: Literal["cancelled", "failed", "unusable"]
 
 
 class LocalResult(Model):
