@@ -8,11 +8,13 @@ narrow, because a warning on normal mail teaches people to ignore warnings.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections.abc import Sequence
 
-__all__ = ["call_groups", "gives_instructions"]
+__all__ = ["call_groups", "forget_checked", "gives_instructions", "header_gives_instructions"]
 
 #: Characters of one text that are checked. Well past what is ever sent to the model.
 MAX_CHECKED = 16_000
@@ -99,6 +101,27 @@ def gives_instructions(*texts: str) -> bool:
     return any(
         _hides_a_message(text) or any(p.search(form) for form in _forms(text) for p in _PATTERNS) for text in texts
     )
+
+
+#: ``header_gives_instructions``'s answers, by a hash of what was checked: no sender or subject is kept.
+_CHECKED: dict[bytes, bool] = {}
+_MAX_KEPT = 20_000
+
+
+def header_gives_instructions(sender: str, subject: str) -> bool:
+    """``gives_instructions`` of a row, remembered: the whole inbox is shown again and again, and the word check is
+    not free."""
+    key = hashlib.sha256(json.dumps([sender, subject]).encode()).digest()
+    found = _CHECKED.get(key)
+    if found is None:
+        if len(_CHECKED) >= _MAX_KEPT:
+            _CHECKED.clear()
+        found = _CHECKED[key] = gives_instructions(sender, subject)
+    return found
+
+
+def forget_checked() -> None:
+    _CHECKED.clear()
 
 
 def call_groups(emails: Sequence[tuple[str, bool]]) -> list[list[int]]:
