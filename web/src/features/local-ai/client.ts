@@ -145,8 +145,8 @@ function parsed(reply: Reply): Json {
 }
 
 const CLOUD_NAME = /[:-]cloud$/i;
-/** Ollama can list models that run on its own servers: the text would leave this computer. */
-const inCloud = (model: Json) => Boolean(model.remote_host || model.remote_model) || CLOUD_NAME.test(String(model.name ?? model.model ?? ""));
+/** A server can list, or answer with, a model that runs on somebody else's: the text would leave this computer. */
+const inCloud = (model: Json) => Boolean(model.remote_host || model.remote_model) || CLOUD_NAME.test(String(model.name ?? model.model ?? model.id ?? ""));
 
 /** The models on this computer. Embedding models can't answer, and cloud models aren't on this computer. */
 export async function listModels(config: LocalConfig, key: string, signal?: AbortSignal): Promise<string[]> {
@@ -155,9 +155,9 @@ export async function listModels(config: LocalConfig, key: string, signal?: Abor
   const list = (ollama ? data.models : data.data) as unknown;
   if (!Array.isArray(list)) throw new LocalAiError("bad_answer");
   return (list as Json[])
-    .filter((model) => !(ollama && inCloud(model)))
+    .filter((model) => !inCloud(model))
     .map((model) => String((ollama ? model.name : model.id) ?? ""))
-    .filter((name) => name && name.length <= 200 && !/embed/i.test(name) && !CLOUD_NAME.test(name));
+    .filter((name) => name && name.length <= 200 && !/embed/i.test(name));
 }
 
 export interface ModelRequest {
@@ -218,6 +218,7 @@ async function askOllama(config: LocalConfig, request: ModelRequest, messages: o
   let reply = await call(config, "", "/api/chat", again ? body : { ...body, think: false }, signal, ASK_MS);
   if (!again && reply.status === 400 && /think/i.test(reply.text)) reply = await call(config, "", "/api/chat", body, signal, ASK_MS);
   const data = parsed(reply);
+  if (inCloud(data)) throw new LocalAiError("cloud"); // too late to keep the text here, not to say so
   const used = Number(data.prompt_eval_count ?? 0) + Number(data.eval_count ?? 0);
   if (data.done_reason === "length" || used >= context) throw new LocalAiError("too_long");
   const content = (data.message as Json | undefined)?.content;
@@ -226,6 +227,7 @@ async function askOllama(config: LocalConfig, request: ModelRequest, messages: o
 }
 
 async function askOpenAi(config: LocalConfig, key: string, request: ModelRequest, messages: object[], prompt: string, signal: AbortSignal): Promise<string> {
+  if (CLOUD_NAME.test(config.model)) throw new LocalAiError("cloud");
   if (contextFor(prompt, request.max_tokens) === null) throw new LocalAiError("too_long");
   const data = parsed(
     await call(
@@ -244,6 +246,7 @@ async function askOpenAi(config: LocalConfig, key: string, request: ModelRequest
       ASK_MS,
     ),
   );
+  if (inCloud(data)) throw new LocalAiError("cloud");
   const choice = (Array.isArray(data.choices) ? data.choices[0] : undefined) as Json | undefined;
   const read = Number((data.usage as Json | undefined)?.prompt_tokens ?? 0);
   // The context here is set when the model is loaded. Far fewer tokens than the text can be means it was cut.

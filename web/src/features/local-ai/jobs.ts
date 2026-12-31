@@ -85,9 +85,20 @@ function isJson(text: string): boolean {
 export async function runJob(job: LocalJob, signal?: AbortSignal): Promise<{ result: LocalResult | null; problem: LocalProblem | "cancelled" | null; words: string | null }> {
   const controller = new AbortController();
   const stop = () => controller.abort();
-  signal?.addEventListener("abort", stop);
+  // Stop (or leaving the page) can come while the job was still being made: no event would follow for it.
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop);
   controllers.set(job.id, controller);
-  const alive = window.setInterval(() => void tell(job.id, "alive").catch(() => controller.abort()), ALIVE_MS);
+  /** What the server said when the job had ended there: asking the model on would be for nothing. */
+  let ended: string | null = null;
+  const alive = window.setInterval(() => {
+    // Only "there is no such job" ends it. A missed beat (network, a busy server) is tried again at the next one.
+    void tell(job.id, "alive").catch((error: unknown) => {
+      if (!(error instanceof ApiError && error.status === 404)) return;
+      ended = error.message;
+      controller.abort();
+    });
+  }, ALIVE_MS);
   const before = queue;
   let release = () => undefined as void;
   queue = new Promise<void>((resolve) => (release = resolve));
@@ -115,10 +126,10 @@ export async function runJob(job: LocalJob, signal?: AbortSignal): Promise<{ res
       }
     }
   } catch (error) {
-    const problem = controller.signal.aborted ? "cancelled" : error instanceof LocalAiError ? error.problem : null;
+    const problem = ended ? null : controller.signal.aborted ? "cancelled" : error instanceof LocalAiError ? error.problem : null;
     const reason = problem === "cancelled" ? "cancelled" : "failed";
     const result = await tell(job.id, "cancel", { reason }).catch(() => null);
-    const words = problem === "cancelled" ? null : problem ? problemWords(problem, config) : error instanceof Error ? error.message : "Something went wrong.";
+    const words = ended ?? (problem === "cancelled" ? null : problem ? problemWords(problem, config) : error instanceof Error ? error.message : "Something went wrong.");
     return { result, problem, words };
   } finally {
     window.clearInterval(alive);

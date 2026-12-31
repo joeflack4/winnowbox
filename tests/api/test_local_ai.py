@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 from typing import Any
 
 import httpx
 
-from app.core import clock
+from app.core import clock, lifecycle
 from tests.api import test_gmail_connection
+from tests.api.runhelpers import install_recorder
 from tests.api.test_ai_accounts import RUN, rows, stand_in
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
 from tests.api.test_isolation import sign_up
 from tests.api.test_no_mail_on_server import whole_database
 from tests.api.test_skill_library import add
 from tests.conftest import Wb, WbFactory
+from tests.pgfixtures import system_connect
 
 google = test_gmail_connection.google
 
@@ -146,3 +149,77 @@ async def test_fresh_start_is_read_by_the_persons_computer(make_wb: WbFactory) -
     await use_local(bea)
     held = (await bea.post(f"/api/local-ai/fresh-start/runs/{other['id']}/next")).json()
     assert held["job"] is None and held["run"]["pause_reason"] == "ai_changed"
+
+
+async def test_a_job_row_goes_with_the_mailbox_or_soon_after_it_expired(
+    make_wb: WbFactory, google: Google, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(lifecycle, "PURGE_EVERY", 0.05)
+    wb = await make_wb(env={**ENV, "CONNECTED_GMAIL_AI": "all"})
+    ann = await sign_up(wb, "ann@example.com", ["inbox", "fresh_start"])
+    await connect(ann, google, ROBIN)
+    await synced(ann)
+    await use_local(ann)
+    job = (await ask(ann, 1))[0]["local_job"]
+    assert (await ann.send("DELETE", "/api/gmail/connection")).status_code == 200
+    assert await rows(wb, "select 1 from local_ai_jobs") == []
+    assert (await post(ann, job, answer_for(job))).status_code == 404
+
+    bea = await sign_up(wb, "bea@example.com")
+    await use_local(bea)
+    await ask(bea, 1)
+    async with await system_connect(wb.dsn) as conn:  # the database's clock: with split logins it decides
+        await conn.execute("update local_ai_jobs set expires_at = now() - interval '1 minute'")
+        await conn.commit()
+    for _ in range(100):  # nobody asks for anything: the server's own round clears it
+        if not await rows(wb, "select 1 from local_ai_jobs"):
+            break
+        await asyncio.sleep(0.05)
+    assert await rows(wb, "select 1 from local_ai_jobs") == []
+
+
+async def test_an_answer_nested_too_deeply_is_unusable_not_a_crash(make_wb: WbFactory) -> None:
+    wb = await make_wb(env=ENV)
+    bea = await sign_up(wb, features=["inbox", "fresh_start"])
+    await use_local(bea)
+    run = (await bea.post("/api/fresh-start/runs", {**RUN, "limit": 3})).json()
+    job = (await bea.post(f"/api/local-ai/fresh-start/runs/{run['id']}/next")).json()["job"]
+    deep = '{"x":' + "[" * 100_000 + "}"
+    r = await post(bea, job, deep)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "result_invalid"
+    assert (await post(bea, job, deep)).json()["fresh_start"]["pause_reason"] == "provider_down"
+
+
+async def test_a_person_has_at_most_twenty_jobs_waiting(make_wb: WbFactory) -> None:
+    wb = await make_wb(env=ENV)
+    bea = await sign_up(wb, features=["inbox", "fresh_start"])
+    await use_local(bea)
+    _, action = await ask(bea, 1)
+    async with await system_connect(wb.dsn) as conn:
+        await conn.execute(
+            "insert into local_ai_jobs (user_id, kind, run_id, data, created_at, expires_at) "
+            "select user_id, kind, run_id, data, created_at, expires_at from local_ai_jobs, generate_series(1, 19)"
+        )
+        await conn.commit()
+    inbox = await bea.inbox()
+    section = inbox["sections"][0]
+    other = [t for s in inbox["sections"] for t in s["thread_ids"]][1]
+    key = next(s["key"] for s in inbox["sections"] if other in s["thread_ids"])
+    r = await bea.post(f"/api/actions/{action['id']}/run", {"thread_ids": [other], "section_key": key})
+    assert r.status_code == 429 and "20 requests" in r.json()["error"]["message"]
+    assert len(await rows(wb, "select 1 from runs")) == 1  # nothing was started
+    run = (await bea.post("/api/fresh-start/runs", {**RUN, "limit": 3})).json()
+    assert (await bea.post(f"/api/local-ai/fresh-start/runs/{run['id']}/next")).status_code == 429
+    # Asking again about the email whose job is out takes its place, not a new one.
+    again = {"thread_ids": section["thread_ids"][:1], "section_key": section["key"]}
+    assert (await bea.post(f"/api/actions/{action['id']}/run", again)).status_code == 202
+
+
+async def test_a_job_on_the_owners_computer_takes_none_of_the_runners_places(make_wb: WbFactory) -> None:
+    wb = await make_wb(env={"RUNNER_MAX_CONCURRENT_RUNS": "1"})
+    runner = install_recorder(wb)
+    await use_local(wb)
+    assert (await ask(wb, 1))[0]["local_job"]
+    r = await wb.post("/api/classify-all")
+    assert r.status_code in (200, 202), r.text
+    assert len(runner.jobs) == 1  # started at once, not left queued behind the job

@@ -77,8 +77,13 @@ async def make_job(
     }
     async with own_connection(request) as conn:
         job_id = await local_jobs.add(conn, "skill", job.run_id, data, now=clock.now())
-        run = await fetch_run(conn, job.run_id)
+        if job_id is None:  # another request took the last place since the run was started
+            run = await end_run(conn, job.run_id, error="local_ai_failed")
+        else:
+            run = await fetch_run(conn, job.run_id)
     assert run is not None
+    if job_id is None:
+        return run
     subjects = {thread.id: thread.subject for thread, _ in threads}
     request.state.local_job = s.LocalJob(
         id=job_id,

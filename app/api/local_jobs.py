@@ -17,7 +17,22 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-__all__ = ["JOB_FOR", "LONGEST", "MAX_ANSWERS", "Job", "add", "attempt", "drop_skill_jobs", "extend", "take"]
+from app.runner.dispatch import lock_queue
+
+__all__ = [
+    "FULL",
+    "JOB_FOR",
+    "LONGEST",
+    "MAX_ANSWERS",
+    "MAX_OPEN",
+    "Job",
+    "add",
+    "attempt",
+    "drop_skill_jobs",
+    "extend",
+    "full",
+    "take",
+]
 
 Kind = Literal["skill", "fresh_start"]
 
@@ -27,6 +42,9 @@ JOB_FOR = timedelta(minutes=5)
 LONGEST = timedelta(minutes=20)
 #: Answers that are looked at: the first and one retry.
 MAX_ANSWERS = 2
+#: Jobs one person can have waiting. A page asks its model one thing at a time; this is for many tabs, or a script.
+MAX_OPEN = 20
+FULL = f"Your computer already has {MAX_OPEN} requests waiting. Let some finish, or cancel them."
 
 
 @dataclass(frozen=True)
@@ -45,9 +63,22 @@ def _job(row: dict[str, Any]) -> Job:
 _COLUMNS = "id, kind, run_id, data, attempts"
 
 
-async def add(conn: AsyncConnection[Any], kind: Kind, run_id: str, data: dict[str, Any], *, now: datetime) -> UUID:
-    """A new job. The person's expired ones are cleared away first. Does not commit."""
+async def full(conn: AsyncConnection[Any], *, now: datetime) -> bool:
+    """Has the person as many jobs waiting as they may? Their expired ones are cleared away first."""
     await conn.execute("delete from local_ai_jobs where user_id = app_user_id() and expires_at <= %s", (now,))
+    cur = await conn.execute("select count(*) as n from local_ai_jobs where user_id = app_user_id()")
+    row: Any = await cur.fetchone()
+    return bool(row["n"] >= MAX_OPEN)
+
+
+async def add(
+    conn: AsyncConnection[Any], kind: Kind, run_id: str, data: dict[str, Any], *, now: datetime
+) -> UUID | None:
+    """A new job, or ``None`` when the person has ``MAX_OPEN`` waiting. Counted and written under the person's
+    queue lock, so that two requests at once can't both fill the last place. Does not commit."""
+    await lock_queue(conn)
+    if await full(conn, now=now):
+        return None
     cur = await conn.execute(
         "insert into local_ai_jobs (kind, run_id, data, created_at, expires_at) values (%s, %s, %s, %s, %s) "
         "returning id",

@@ -48,7 +48,7 @@ function WhatIsSent({ provider, depth, local }: { provider: FreshStartOverview["
     return (
       <p>
         The sender and subject of each email{depth === "bodies" ? ", the start of the text of the unclear ones," : ""} and the names of your labels are read by the model on
-        your own computer. No AI company gets them. The labels it suggests come back through Winnowbox. Keep this page open while it reads.
+        your own computer. No AI company gets them, unless the program on your computer passes them on. The labels it suggests come back through Winnowbox. Keep this page open while it reads.
       </p>
     );
   if (provider.name === "Built-in demo") return <p>This demo sorts with simple built-in rules on Winnowbox itself. Nothing is sent to an outside company.</p>;

@@ -17,6 +17,15 @@ describe("a model on this computer", () => {
     expect(fetch.mock.calls[0]![1]).toMatchObject({ redirect: "error", credentials: "omit", referrerPolicy: "no-referrer", headers: {} });
   });
 
+  it("is left alone when it, or its reply, says it runs on somebody else's computer, whatever the server", async () => {
+    const other = { kind: "openai", port: 8080, model: "m" } as const;
+    const fetch = vi.fn().mockResolvedValue(reply({ data: [{ id: "a" }, { id: "b-cloud" }, { id: "c", remote_host: "x" }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await listModels(other, "")).toEqual(["a"]);
+    fetch.mockResolvedValue(reply({ remote_host: "https://example.com", choices: [{ message: { content: "{}" } }] }));
+    await expect(askModel(other, "", request, false, new AbortController().signal)).rejects.toMatchObject({ problem: "cloud" });
+  });
+
   it("is given room for the whole prompt, or isn't asked", async () => {
     expect(contextFor("hello", 1000)).toBe(4096);
     expect(contextFor("a".repeat(30_000), 4000)).toBe(16_384);

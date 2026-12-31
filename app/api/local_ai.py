@@ -192,12 +192,18 @@ async def next_step(id: UUID, request: Request, gmail: Gm, config: Cfg) -> Respo
         return None if run["ai"] == who.label else "ai_changed"
 
     worker = Worker(db, gmail, who.provider, _limits(request, own=True), clock.now(), check)
+    async with own_connection(request) as conn:
+        if await local_jobs.full(conn, now=clock.now()):
+            raise ApiError(429, "rate_limited", local_jobs.FULL)
     with gmail_guard(request):
         found = await fresh_local.next_request(worker, id)
     job = None
     if found is not None:
         async with own_connection(request) as conn:
             job_id = await local_jobs.add(conn, "fresh_start", str(id), found.data, now=clock.now())
+        if job_id is None:
+            await fresh_local.give_back(db, id, found.data)
+            raise ApiError(429, "rate_limited", local_jobs.FULL)
         await fresh_local.hold(db, id, found.data, local_jobs.JOB_FOR.total_seconds())
         job = s.LocalJob(
             id=job_id,

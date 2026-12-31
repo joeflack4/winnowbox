@@ -11,7 +11,7 @@ from typing import Any
 
 from app.ai.base import LlmNotConfigured, LlmReply
 
-__all__ = ["LocalProvider"]
+__all__ = ["LOCAL_LABEL", "LocalProvider"]
 
 
 class LocalProvider:
@@ -24,3 +24,7 @@ class LocalProvider:
         self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
     ) -> LlmReply:
         raise LlmNotConfigured  # nothing of ours may stand in for it
+
+
+#: What a run answered this way has in ``runs.ai`` (``who_label``: a person's own AI).
+LOCAL_LABEL = f"own:{LocalProvider.name}"

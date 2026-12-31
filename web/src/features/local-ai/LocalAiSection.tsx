@@ -25,15 +25,24 @@ function Steps({ kind, origin }: { kind: LocalKind; origin: string }) {
         </p>
         <Command>{`ollama pull ${SUGGESTED_MODEL}`}</Command>
         <p>Let Winnowbox in, then restart Ollama.</p>
+        <p>
+          This opens Ollama&rsquo;s whole API to this site, not only asking a model: its pages could also list, download and delete your models. If
+          <code className="font-mono text-xs"> OLLAMA_ORIGINS</code> already has a value, don&rsquo;t replace it: put this address after it, with a comma between.
+        </p>
         <div>
           <h4 className="font-medium text-text">Mac</h4>
           <p>In Terminal, then quit Ollama from the menu bar and open it again. After restarting the Mac, run it again.</p>
           <Command>{`launchctl setenv OLLAMA_ORIGINS "${origin}"`}</Command>
+          <p>To see what is set now:</p>
+          <Command>{`launchctl getenv OLLAMA_ORIGINS`}</Command>
+          <p>To undo it (or set it again without this address), then reopen Ollama:</p>
+          <Command>{`launchctl unsetenv OLLAMA_ORIGINS`}</Command>
         </div>
         <div>
           <h4 className="font-medium text-text">Windows</h4>
           <p>Quit Ollama from the taskbar. In Windows settings, search for &ldquo;environment variables&rdquo; and add this one for your account. Then start Ollama.</p>
           <Command>{`OLLAMA_ORIGINS=${origin}`}</Command>
+          <p>To undo it, take this address out of the variable (delete the variable if nothing is left) and restart Ollama.</p>
         </div>
         <div>
           <h4 className="font-medium text-text">Linux</h4>
@@ -41,6 +50,7 @@ function Steps({ kind, origin }: { kind: LocalKind; origin: string }) {
           <p>Add these lines and save:</p>
           <Command>{`[Service]\nEnvironment="OLLAMA_ORIGINS=${origin}"`}</Command>
           <Command>{`sudo systemctl daemon-reload && sudo systemctl restart ollama`}</Command>
+          <p>To undo it, open the same editor, take this address out (delete your lines if nothing is left), and run the last command again.</p>
         </div>
       </div>
     );
@@ -51,13 +61,15 @@ function Steps({ kind, origin }: { kind: LocalKind; origin: string }) {
         <li>Open the Developer page and start the server.</li>
         <li>In the server&rsquo;s settings, switch on &ldquo;Enable CORS&rdquo; and &ldquo;Require Authentication&rdquo;. Switch on both: CORS alone lets any website ask your model.</li>
         <li>Create an API token there and paste it below.</li>
+        <li>LM Studio&rsquo;s LM Link can answer with a model on another computer you linked, at the same address. Winnowbox can&rsquo;t tell: turn LM Link off to keep email on this computer.</li>
+        <li>To undo: switch CORS off again and delete the token.</li>
       </ol>
     );
   return (
     <p>
       Start your server on this computer and allow requests from <code className="font-mono text-xs">{origin}</code> only. It must answer{" "}
       <code className="font-mono text-xs">/v1/models</code> and <code className="font-mono text-xs">/v1/chat/completions</code> with a JSON schema. Winnowbox can&rsquo;t
-      tell whether your server passes text on to another computer: check that it doesn&rsquo;t.
+      tell whether your server passes text on to another computer: check that it doesn&rsquo;t. To undo, take this address out of its allowed sites.
     </p>
   );
 }
@@ -118,7 +130,7 @@ function Setup({ chosen }: { chosen: boolean }) {
       {chosen && saved ? <p className="text-text">{saved.model} on this computer is in use.</p> : null}
       {chosen && !saved ? <Banner tone="warn">A model on your computer answers for you, but none is set up in this browser. Set one up here.</Banner> : null}
       <p>
-        Your email text goes to no AI company: your browser hands it to the model on this computer. What the model answers (labels, lists, drafts) goes back
+        Your email text goes to no AI company, unless the program on your computer passes it on: your browser hands it to that program. What the model answers (labels, lists, drafts) goes back
         through Winnowbox. Winnowbox doesn&rsquo;t save what it says about your mail.
       </p>
       <p>This works in Chrome, Edge and Firefox on a computer. Safari blocks it. The browser may ask to let this site reach apps on your computer: allow it.</p>

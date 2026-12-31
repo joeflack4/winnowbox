@@ -89,7 +89,7 @@ function YourAi({ data }: { data: AiSettings }) {
             </>
           ) : data.mode === "local" ? (
             <>
-              <strong className="font-medium">A model on your own computer</strong> answers. No AI company gets your emails.
+              <strong className="font-medium">A model on your own computer</strong> answers. No AI company gets your emails, unless the program on your computer passes them on.
             </>
           ) : (
             nobody(data.mail)
