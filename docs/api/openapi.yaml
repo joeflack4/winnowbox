@@ -957,6 +957,8 @@ paths:
         Re-checks the request against the inbox as the server sees it now, else 422
         `action_not_allowed_here` and nothing starts. One thread: it must be in `section_key` and the
         action allowed there (`resolve_actions`). Several threads (a bulk selection may mix sections):
+        A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer, returns it in
+        `answers` (never stored, never repeated), and answers 429 `rate_limited` when the day's AI limit is used up.
         each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
         else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
         and action that already has an active run returns that run instead of starting another.

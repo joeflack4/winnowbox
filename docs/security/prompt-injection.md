@@ -64,9 +64,13 @@ When an attack gets through in real use, add it to the set (with made-up names a
 A library skill (`app/skill_library/`) lets the model write text that the person reads, so this is the reasoning the
 rule above asks for. The worst an email can do is get a wrong or misleading answer, shown to its own reader.
 
-- Only a runner with no tools and no mailbox may run one (`runs_library_skills`, checked in `app/api/runflow.py`).
-  The Claude routine and the local runner can read mail for themselves, so no listing could hold them: they are
-  refused. Today that leaves the demo's stand-in answers.
+- Only a runner with no tools and no mailbox may run one (`runs_library_skills`, checked in `app/api/runflow.py`):
+  the demo's stand-in, and, when `SKILLS_AI=1` and only for the owner, a model that is sent the job and nothing
+  else (`app/runner/model.py`). The Claude routine and the local runner can read mail for themselves, so no listing
+  could hold them: they are refused.
+- One request per run. An email that gives orders to a model is never in it with another sender's email: it is left
+  out and named, to be run on its own.
+- What a model answers is never stored (`app/api/skill_runs.py`).
 - The listing decides which emails and how much of each are handed over. The action's own settings can't widen it.
 - The answer must have exactly the fields of its type and name only emails of the run. One extra field, such as a
   label or a recipient, refuses it all. No skill changes anything, and no Gmail write is made for one.
@@ -77,5 +81,12 @@ rule above asks for. The worst an email can do is get a wrong or misleading answ
   comes back. Only the gallery makes a library action, and no action can be changed into one or out of one.
 - The stand-in's answers are written in advance. The app says on each that no AI read the emails.
 
-Before a real model runs these: it must get the job's text and nothing else, a flagged email should not share a
-request with other senders' email, and test it with made-up attacks as above.
+Test a model before switching it on. It sends only the made-up attacks (`--mode fake` checks the script, with no
+network):
+
+```bash
+WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py
+```
+
+What is left: a model can be steered by an email into a wrong or misleading answer about that email, or about the
+others in the same request when the word check misses it. The person reads it; nothing acts on it.

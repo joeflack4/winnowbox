@@ -194,6 +194,8 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   holdAnswers(data);
   applyInboxPatch(client, data.inbox_patch, seq);
   addActiveRuns(client, data.runs);
+  // A model answers inside the request, so its run is over already and no polling will bring it.
+  if (data.answers) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
 }
 
 /** Most repeats of one Classify (a safety net: 300 threads need two or three). */
