@@ -1715,6 +1715,8 @@ export type components = {
             attachments: components["schemas"]["Attachment"][];
             /** @description The HTML made safe to show; null when the message has none. */
             formatted?: components["schemas"]["FormattedBody"] | null;
+            /** @description The HTML was too large or too deeply nested to format. */
+            formatted_skipped?: boolean;
         };
         FormattedBody: {
             /** @description Sanitized HTML. Every picture address is one of this app's own, or a data: picture. */

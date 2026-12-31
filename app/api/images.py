@@ -6,7 +6,10 @@ Nothing here keeps a message or a picture. The list of senders is one row of the
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -19,9 +22,10 @@ from app.core import clock
 from app.core.config import get_config
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
-from app.core.image_proxy import MAX_BYTES, Fetcher, ImageRefused, Tokens, raster_type
-from app.domain.formatted import MAX_HTML_CHARS, authenticated_sender, sanitize, sender_address
-from app.domain.models import GmailMessage
+from app.core.image_proxy import MAX_BYTES, Fetcher, ImageRefused, Limits, Tokens, raster_type
+from app.domain.formatted import TooComplex, authenticated_sender, sanitize, sender_address
+from app.domain.models import GmailMessage, MessageText
+from app.domain.text import message_text
 
 logger = logging.getLogger("winnowbox.images")
 
@@ -29,6 +33,10 @@ router = session_router()
 
 _KEY = "image_senders"
 MAX_SENDERS = 500
+#: Reading a stranger's HTML takes CPU, so it happens here, a couple at a time, and never on the event loop.
+_PARSING = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mail-html")
+#: Pictures inside emails, each a read of the whole message from Gmail: at once for all and per person, and in all.
+INLINE_AT_ONCE, INLINE_EACH, INLINE_MOST = 4, 2, 200
 
 
 def _tokens(request: Request) -> Tokens:
@@ -48,6 +56,14 @@ def _fetcher(request: Request) -> Fetcher:
     return fetcher
 
 
+def _inline_limits(request: Request) -> Limits:
+    state = request.app.state
+    if getattr(state, "inline_limits", None) is None:
+        state.inline_limits = Limits(INLINE_AT_ONCE, INLINE_EACH, INLINE_MOST)
+    limits: Limits = state.inline_limits
+    return limits
+
+
 def _standin_fetcher(url: str) -> Fetcher:
     """Tests and demos (test hooks only): names under ``example.com`` are served by a local stand-in, and no
     other name is looked up, so nothing outside this computer is ever contacted."""
@@ -65,20 +81,21 @@ async def allowed_senders(conn: Conn) -> list[str]:
     return [str(v) for v in row["value"]] if row else []
 
 
-def formatted_body(
-    request: Request, message: GmailMessage, senders: list[str], *, show: bool = False
+def _formatted(
+    tokens: Tokens, user_id: UUID, message: GmailMessage, senders: list[str], show: bool
 ) -> s.FormattedBody | None:
-    """The message's HTML made safe, or ``None`` when it has none (or far too much)."""
+    """The message's HTML made safe, or ``None`` when it has none. Raises ``TooComplex``."""
     source = message.html
-    if not source or len(source) > MAX_HTML_CHARS:
+    if not source:
         return None
-    user_id: UUID = request.state.user.id
-    tokens = _tokens(request)
     now = clock.now().timestamp()
-    sender = sender_address(message.from_)
+    sender = sender_address(message.from_raw or message.from_)
     allowed = sender is not None and sender in senders
     authentic = authenticated_sender(message)
-    show = show or (allowed and authentic)
+    # Pictures shown because of the sender are asked for with the sender's name, and the proxy checks again
+    # that it is still allowed: a copy of the message kept somewhere loads nothing after "Stop".
+    standing = {"s": sender} if sender is not None and allowed and authentic else {}
+    show = show or bool(standing)
 
     def address(what: dict[str, str]) -> str:
         return f"/api/mail-image?t={tokens.seal(user_id, what, now=now)}"
@@ -86,7 +103,7 @@ def formatted_body(
     html, blocked = sanitize(
         source,
         inline=lambda content_id: address({"m": message.id, "c": content_id}),
-        remote=(lambda url: address({"u": url})) if show else None,
+        remote=(lambda url: address({"u": url, **standing})) if show else None,
     )
     return s.FormattedBody(
         html=html,
@@ -96,6 +113,25 @@ def formatted_body(
         sender_allowed=allowed,
         can_allow_sender=sender is not None and authentic,
     )
+
+
+def _read(
+    tokens: Tokens, user_id: UUID, message: GmailMessage, senders: list[str], show: bool
+) -> tuple[MessageText, s.FormattedBody | None, bool]:
+    """``(plain text, formatted, formatting was given up)``."""
+    text = message_text(message)
+    try:
+        return text, _formatted(tokens, user_id, message, senders, show), False
+    except TooComplex:
+        return text, None, True
+
+
+async def read_message(
+    request: Request, message: GmailMessage, senders: list[str], *, show: bool = False
+) -> tuple[MessageText, s.FormattedBody | None, bool]:
+    """``_read`` in the parsing threads."""
+    work = partial(_read, _tokens(request), request.state.user.id, message, senders, show)
+    return await asyncio.get_running_loop().run_in_executor(_PARSING, work)
 
 
 @router.get(
@@ -110,7 +146,7 @@ async def get_formatted(
     """One message's formatted text, read from Gmail now. ``images=true`` is the Show images button."""
     senders = await allowed_senders(conn)
     await release(conn)
-    body = formatted_body(request, await gmail.get_message(id), senders, show=images)
+    _, body, _ = await read_message(request, await gmail.get_message(id), senders, show=images)
     if body is None:
         raise ApiError(404, "not_found", "That message has no formatted text")
     return answer(body, headers={"Cache-Control": "no-store"})
@@ -124,32 +160,38 @@ async def set_sender(request: Request, body: s.ImageSender, conn: Conn, key: Ide
         sender = sender_address(body.sender)
         if sender is None or sender != body.sender.lower():
             raise ApiError(422, "validation_error", "That isn't an email address")
-        senders = [x for x in await allowed_senders(conn) if x != sender]
+        # Make the row, then lock it: two changes at once would otherwise each write back a list without the other.
+        await conn.execute(
+            "insert into settings (key, value) values (%s, '[]') on conflict (user_id, key) do nothing", (_KEY,)
+        )
+        cur = await conn.execute("select value from settings where key = %s for update", (_KEY,))
+        row = await cur.fetchone()
+        senders = [str(x) for x in (row["value"] if row else []) if x != sender]
         if body.allowed:
             if len(senders) >= MAX_SENDERS:
                 raise ApiError(422, "validation_error", "That's too many senders. Stop showing some first.")
             senders.append(sender)
-        await conn.execute(
-            "insert into settings (key, value) values (%s, %s) "
-            "on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
-            (_KEY, Jsonb(senders)),
-        )
+        await conn.execute("update settings set value = %s, updated_at = now() where key = %s", (Jsonb(senders), _KEY))
         return stored(s.ImageSender(sender=sender, allowed=body.allowed))
 
     return await idempotent(request, conn, key, handler)
 
 
 @router.get("/mail-image", operation_id="getMailImage", tags=["threads"], response_class=Response)
-async def mail_image(request: Request, t: Annotated[str, Query(max_length=12000)]) -> Response:
+async def mail_image(request: Request, conn: Conn, t: Annotated[str, Query(max_length=12000)]) -> Response:
     """One picture of a shown message: from inside the email, or fetched by the server for the person."""
     user_id: UUID = request.state.user.id
     try:
         what = _tokens(request).open(user_id, t, now=clock.now().timestamp())
+        if "s" in what and what["s"] not in await allowed_senders(conn):
+            raise ImageRefused("sender")
+        await release(conn)
         if "u" in what:
             kind, data = await _fetcher(request).fetch(user_id, what["u"])
         else:
             gmail = require_gmail(request, get_config(request))
-            _, data = await gmail.inline_image(what["m"], what["c"])
+            async with _inline_limits(request).place(user_id):
+                _, data = await gmail.inline_image(what["m"], what["c"])
             found = raster_type(data[:16])
             if found is None or len(data) > MAX_BYTES:
                 raise ImageRefused("type")

@@ -25,6 +25,7 @@ const loaded = (mail: ReturnType<Page["frameLocator"]>) =>
 
 test("remote images make no request until Show images, and can always be shown for a sender", async ({ page, request, allowConsole }) => {
   allowConsole(FRAME_REFUSED_SCRIPT);
+  allowConsole(/status of 404.*\/api\/mail-image/); // the kept copy asking after "Stop"
   await request.post(`${STANDIN}/test/pictures/clear`);
   const outside: string[] = [];
   page.on("request", (r) => {
@@ -49,13 +50,25 @@ test("remote images make no request until Show images, and can always be shown f
     expect(headers["user-agent"]).toBe("Winnowbox-image-proxy");
   }
 
-  // always, then stop
+  // always, then stop in a second tab: the copy the first tab kept in memory loads nothing from elsewhere
   await panel.getByRole("button", { name: /^Always show images from / }).click();
   await expect(panel).toContainText("are always shown");
   await page.reload();
   ({ panel, mail } = await openDemoEmail(page));
   await expect.poll(() => loaded(mail)).toBe(3);
-  await panel.getByRole("button", { name: "Stop always showing" }).click();
+  const kept = (await mail.locator("img").nth(1).getAttribute("src"))!;
+  await panel.getByRole("button", { name: "Close thread" }).click();
+  const other = await page.context().newPage();
+  await openInbox(other);
+  const second = await openDemoEmail(other);
+  await second.panel.getByRole("button", { name: "Stop always showing" }).click();
+  await expect(second.panel.getByRole("button", { name: "Show images" })).toBeVisible();
+  await other.close();
+  await request.post(`${STANDIN}/test/pictures/clear`);
+  ({ panel, mail } = await openDemoEmail(page));
+  await expect(panel.getByRole("button", { name: "Show images" })).toBeVisible();
+  expect((await page.request.get(kept)).status()).toBe(404);
+  expect(await asked(request)).toEqual([]);
   await page.reload();
   ({ panel, mail } = await openDemoEmail(page));
   await expect(panel.getByRole("button", { name: "Show images" })).toBeVisible();
@@ -78,4 +91,20 @@ test("the image proxy takes only addresses the server made, from somebody signed
   expect((await request.get(src)).status()).toBe(401); // no session
   expect((await page.request.get(`${src.slice(0, -4)}AAAA`)).status()).toBe(404); // changed
   expect((await page.request.get("/api/mail-image?t=aHR0cDovL2V4YW1wbGUuY29t")).status()).toBe(404); // made up
+});
+
+test("an email cannot make its frame so tall that the buttons under it are out of reach", async ({ page, allowConsole }) => {
+  allowConsole(FRAME_REFUSED_SCRIPT);
+  // past the server's own cleaning, to try the page's limit: a height that follows the frame's, and a huge one
+  await page.route("**/api/threads/t19", async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    detail.messages[0].formatted.html = '<div style="height: 300vh">tall</div><div style="height: 900000px">taller</div>';
+    await route.fulfill({ response, json: detail });
+  });
+  await openInbox(page);
+  const { panel, frame } = await openDemoEmail(page);
+  await expect.poll(async () => (await frame.boundingBox())?.height).toBe(2400);
+  await panel.getByRole("button", { name: "Show plain text" }).click();
+  await expect(panel).toContainText("Total: 42.00 USD.");
 });

@@ -302,6 +302,7 @@ class RealGmail:
             unsubscribe=bool(headers.get("list-unsubscribe", "").strip()),
             attachments=_attachments(payload),
             authentication_results=headers.get("authentication-results", ""),
+            from_raw=headers.get("from", ""),
         )
 
     def _thread_from_json(self, data: dict[str, Any]) -> GmailThread:

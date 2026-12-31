@@ -98,6 +98,9 @@ export function MessageCard({ message, expanded, onToggle, onForward, forwardDis
           </time>
         </header>
         <div className="mt-2.5">
+          {message.formatted_skipped ? (
+            <p className="mb-1.5 text-xs text-muted">This email is too large or complicated to format, so here is its text.</p>
+          ) : null}
           {formatted ? (
             <FormattedMessage messageId={message.id} initial={formatted} title={`Formatted message from ${sender}`} />
           ) : message.text.trim() ? (

@@ -5,7 +5,11 @@ import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import type { FormattedBody } from "@/api/models";
 import { errorMessage } from "@/api/mutations";
+import { forgetSavedThreads } from "@/cache/device-cache";
 import { Button } from "@/components/ui/button";
+
+/** A message can ask to be any height. Past this it scrolls inside its frame, and what is below stays in reach. */
+export const MAX_FRAME_HEIGHT = 2400;
 
 /**
  * The page the message is shown in. The server has already made the HTML safe; this adds a second wall: nothing
@@ -37,7 +41,7 @@ export function FormattedMessage({ messageId, initial, title }: { messageId: str
 
   const measure = () => {
     const root = frame.current?.contentDocument?.body;
-    if (root) setHeight(Math.ceil(root.getBoundingClientRect().height));
+    if (root) setHeight(Math.min(MAX_FRAME_HEIGHT, Math.ceil(root.getBoundingClientRect().height)));
   };
   useEffect(() => {
     const element = frame.current;
@@ -67,7 +71,10 @@ export function FormattedMessage({ messageId, initial, title }: { messageId: str
   const setAlways = (allowed: boolean) =>
     run(async () => {
       await api.post("/api/image-senders", { sender: body.sender, allowed });
-      await read(allowed || body.images_shown);
+      // Copies of this sender's other emails may hold picture addresses: they are dropped from memory and from
+      // this device. (The server refuses those addresses anyway.)
+      if (!allowed) await forgetSavedThreads(client);
+      await read(false);
       // other open messages, from the same sender, are read again
       void client.invalidateQueries({ queryKey: [queryKeys.thread("")[0]] });
     });

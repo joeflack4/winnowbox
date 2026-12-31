@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import time
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -141,7 +144,7 @@ async def test_what_is_refused(web, monkeypatch: pytest.MonkeyPatch, caplog: pyt
     assert all(address == PUBLIC for address, _ in dialled)
     monkeypatch.setattr(image_proxy, "MAX_BYTES", 1000)
     assert await why("http://images.example.com/endless") == "size"  # no length given: counted as it arrives
-    monkeypatch.setattr(image_proxy, "MOST", 0)
+    fetcher.limits.most = 0
     assert await why("http://images.example.com/ok") == "busy"
     assert "secret-tracking-id" not in caplog.text
 
@@ -166,7 +169,7 @@ def test_a_token_is_one_persons_and_runs_out() -> None:
 
 async def test_only_so_many_fetches_run_at_once(web, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     fetcher, requests, _ = web
-    monkeypatch.setattr(image_proxy, "AT_ONCE_EACH", 1)
+    fetcher.limits = image_proxy.Limits(8, 1, 600)
     monkeypatch.setattr(image_proxy, "WAIT", 0.1)
     me = uuid4()
     first, second = await asyncio.gather(
@@ -175,3 +178,19 @@ async def test_only_so_many_fetches_run_at_once(web, monkeypatch: pytest.MonkeyP
         return_exceptions=True,
     )
     assert str(first) == "slow" and str(second) == "busy" and len(requests) == 1
+
+
+async def test_slow_name_lookups_do_not_hold_up_other_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(*_: object, **__: object) -> list[object]:
+        time.sleep(0.3)
+        return []
+
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))  # what signing in shares
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    lookups = [asyncio.create_task(image_proxy._resolve("slow.example.com", 80)) for _ in range(8)]
+    await asyncio.sleep(0.05)
+    started = time.perf_counter()
+    await asyncio.to_thread(lambda: None)
+    assert time.perf_counter() - started < 0.2
+    await asyncio.gather(*lookups)

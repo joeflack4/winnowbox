@@ -53,6 +53,7 @@ def message(
     plain: str | None = "body",
     html: str | None = None,
     authentication_results: str = "",
+    from_raw: str = "",
     owner: bool = False,
     rfc_id: str | None = None,
     references: str = "",
@@ -74,6 +75,7 @@ def message(
         plain=plain,
         html=html,
         authentication_results=authentication_results,
+        from_raw=from_raw,
     )
 
 

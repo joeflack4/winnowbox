@@ -26,7 +26,10 @@ import secrets
 import socket
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 from uuid import UUID
@@ -37,7 +40,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-__all__ = ["MAX_BYTES", "Fetcher", "ImageRefused", "Tokens", "is_public", "raster_type"]
+__all__ = ["MAX_BYTES", "Fetcher", "ImageRefused", "Limits", "Tokens", "is_public", "raster_type"]
 
 logger = logging.getLogger("winnowbox.images")
 
@@ -94,8 +97,14 @@ def raster_type(data: bytes) -> str | None:
     return None
 
 
+#: Name lookups for pictures have threads of their own: a sender's slow name server must not fill the pool that
+#: signing in (and everything else) uses. A lookup can't be stopped, only waited for.
+_LOOKUPS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="image-dns")
+
+
 async def _resolve(host: str, port: int) -> list[str]:
-    found = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    look = partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    found = await asyncio.get_running_loop().run_in_executor(_LOOKUPS, look)
     return list(dict.fromkeys(str(item[4][0]) for item in found))
 
 
@@ -167,27 +176,26 @@ def _target(url: str) -> tuple[httpcore.URL, bytes]:
     return where, header
 
 
-class Fetcher:
-    """One per process. ``resolve`` and ``dial`` are replaced only by tests and the local demo stand-in: the
-    check on the address is the same either way."""
+class Limits:
+    """How many pictures are got at once, for everyone and for one person, and how often for one person."""
 
-    def __init__(self, *, resolve: Resolve = _resolve, dial: Dial = lambda a, p: (a, p), deadline: float = DEADLINE):
-        self._backend = _Guarded(resolve, dial)
-        self.deadline = deadline
-        self._all = asyncio.Semaphore(AT_ONCE)
+    def __init__(self, at_once: int, each: int, most: int) -> None:
+        self.most = most
+        self._each_size = each
+        self._all = asyncio.Semaphore(at_once)
         self._each: dict[UUID, asyncio.Semaphore] = {}
         self._recent: dict[UUID, deque[float]] = {}
 
-    async def fetch(self, user_id: UUID, url: str) -> tuple[str, bytes]:
-        """``(content type, bytes)`` of the picture at ``url``, or ``ImageRefused``."""
+    @asynccontextmanager
+    async def place(self, user_id: UUID) -> AsyncIterator[None]:
         now = time.monotonic()
         recent = self._recent.setdefault(user_id, deque())
         while recent and now - recent[0] > PERIOD:
             recent.popleft()
-        if len(recent) >= MOST:
+        if len(recent) >= self.most:
             raise ImageRefused("busy")
         recent.append(now)
-        mine = self._each.setdefault(user_id, asyncio.Semaphore(AT_ONCE_EACH))
+        mine = self._each.setdefault(user_id, asyncio.Semaphore(self._each_size))
         try:
             async with asyncio.timeout(WAIT):
                 await mine.acquire()
@@ -199,17 +207,33 @@ class Fetcher:
         except TimeoutError:
             raise ImageRefused("busy") from None
         try:
-            async with asyncio.timeout(self.deadline):
-                return await self._follow(url)
-        except ImageRefused:
-            raise
-        except TimeoutError:
-            raise ImageRefused("slow") from None
-        except Exception as exc:  # the message can hold the address: only the type is kept
-            raise ImageRefused(type(exc).__name__) from None
+            yield
         finally:
             self._all.release()
             mine.release()
+
+
+class Fetcher:
+    """One per process. ``resolve`` and ``dial`` are replaced only by tests and the local demo stand-in: the
+    check on the address is the same either way."""
+
+    def __init__(self, *, resolve: Resolve = _resolve, dial: Dial = lambda a, p: (a, p), deadline: float = DEADLINE):
+        self._backend = _Guarded(resolve, dial)
+        self.deadline = deadline
+        self.limits = Limits(AT_ONCE, AT_ONCE_EACH, MOST)
+
+    async def fetch(self, user_id: UUID, url: str) -> tuple[str, bytes]:
+        """``(content type, bytes)`` of the picture at ``url``, or ``ImageRefused``."""
+        async with self.limits.place(user_id):
+            try:
+                async with asyncio.timeout(self.deadline):
+                    return await self._follow(url)
+            except ImageRefused:
+                raise
+            except TimeoutError:
+                raise ImageRefused("slow") from None
+            except Exception as exc:  # the message can hold the address: only the type is kept
+                raise ImageRefused(type(exc).__name__) from None
 
     async def _follow(self, url: str) -> tuple[str, bytes]:
         for _ in range(MAX_REDIRECTS + 1):
