@@ -76,7 +76,7 @@ for (const [width, height] of [
     await hosted.click();
     await expect(ask).toContainText("An old text.");
     await agree.click();
-    await expect(page.getByText("Read it again, then switch on.")).toBeVisible();
+    await expect(page.getByText("What you agree to has changed. Read it again, then switch on.", { exact: true })).toBeVisible();
 
     await hosted.click();
     await expect(ask).toContainText("Hugging Face"); // loaded again
