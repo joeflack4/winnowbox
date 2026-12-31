@@ -11,6 +11,7 @@ for (committing ``firing`` before the fire request and the outcome after it); ``
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -36,10 +37,12 @@ from app.runner.base import (
 from app.runner.disabled import DisabledRunner
 from app.runner.dispatch import (
     APPLYING_STALE,
+    DRAIN_BUDGET_SECONDS,
     IN_FLIGHT,
     FireContext,
     claim_next,
     drain,
+    lock_queue,
     ready_to_rebuild,
     rebuild_spec,
 )
@@ -57,6 +60,7 @@ _MAX_ATTEMPTS = 3
 #: Runs of email that seems to give orders to an AI that may be active at once. Anyone can send such email, from as
 #: many addresses as they like, so without a limit they could fill the queue and spend the day's runs.
 MAX_APART_RUNS = 5
+monotonic = time.monotonic  # a module attribute so tests can move time
 #: Statuses a list always shows, however old: a long queue must not push the runs at work off the page.
 _AT_WORK = ["applying", "firing", "needs_input", "running"]
 
@@ -231,8 +235,11 @@ async def start_runs(
     there is room (``dispatch.drain``). The rest stay ``queued``: no request is refused for being large. Each run
     is queued only after the ones before it were sent, so a refusal stops the rest from being started.
 
-    ``flagged`` emails get runs apart, at most ``MAX_APART_RUNS`` active at once; the emails of any more are not
-    started and are added to ``held``.
+    Sending stops for this request once a start gets no answer, or after ``DRAIN_BUDGET_SECONDS``: the rest are only
+    queued.
+
+    ``flagged`` emails get runs apart, at most ``MAX_APART_RUNS`` active at once, those not tried lately first; the
+    emails of any more are not started and are added to ``held``.
 
     A thread that already has an active run for this action returns that run (the database rule
     ``run_threads_one_active`` decides, not a check-then-insert). A run waiting in ``needs_input`` is
@@ -279,35 +286,49 @@ async def start_runs(
         free = [t for t in ids if t not in existing]
         chunks, apart = _chunks(action, free, thread_inputs, per_run, flagged or {})
         if apart:
-            cur = await conn.execute(
-                "select count(*) as n from runs where apart and status = any(%s)", (["queued", *IN_FLIGHT],)
-            )
-            busy: Any = await cur.fetchone()
-            room = max(0, MAX_APART_RUNS - busy["n"])
-            if held is not None:
-                held += [t for chunk in apart[room:] for t in chunk]
-            apart = apart[:room]
+            apart = await _least_tried_first(conn, apart)
         await conn.commit()
     if not chunks and not apart:
         return runs
 
     own: list[str] = []
     context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
+    sending, until, started_apart = True, monotonic() + DRAIN_BUDGET_SECONDS, 0
     for chunk, is_apart in [*((c, False) for c in chunks if c or action is None), *((c, True) for c in apart)]:
-        new_id, others = await _queue_chunk(
-            conn, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, now=now, apart=is_apart
-        )
+        new_id: str | None = None
+        others: list[Run] = []
+        full = is_apart and started_apart >= MAX_APART_RUNS
+        if not full:
+            new_id, others, full = await _queue_chunk(
+                conn, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, now=now, apart=is_apart
+            )
+        if full and held is not None:
+            held += chunk
         for run in others:
             add(run)
         if new_id is not None:
             own.append(new_id)
-            await drain(conn, runner, config=config, now=now, context=context, gmail=gmail)
+            started_apart += is_apart
+            if sending and monotonic() < until:
+                sending = await drain(conn, runner, config=config, now=now, context=context, gmail=gmail, until=until)
     for run_id in own:
         queued = await fetch_run(conn, run_id)
         assert queued is not None
         add(queued)
     await conn.commit()
     return runs
+
+
+async def _least_tried_first(conn: AsyncConnection[Any], chunks: list[list[str]]) -> list[list[str]]:
+    """Runs apart are few, so those never tried go first, then the longest waiting. Otherwise the same senders would
+    be picked at every click and the others never."""
+    cur = await conn.execute(
+        "select t, max(r.created_at) as last from runs r, unnest(r.thread_ids) as t"
+        " where r.apart and t = any(%s) group by t",
+        ([t for chunk in chunks for t in chunk],),
+    )
+    tried = {row["t"]: row["last"].timestamp() for row in await cur.fetchall()}
+    return sorted(chunks, key=lambda chunk: max(tried.get(t, 0.0) for t in chunk))
 
 
 async def _queue_chunk(
@@ -320,15 +341,24 @@ async def _queue_chunk(
     args: JobArgs | None,
     now: datetime,
     apart: bool,
-) -> tuple[str | None, list[Run]]:
-    """Insert one ``queued`` run (and its thread rows) and commit. Returns its ID, and the runs that already
-    held some of the threads."""
+) -> tuple[str | None, list[Run], bool]:
+    """Insert one ``queued`` run (and its thread rows) and commit. Returns its ID, the runs that already held some
+    of the threads, and ``True`` when it is a run apart and there is no room for one."""
     pending = list(chunk)
     subjects_by_id = {t.id: t.subject for t in inputs}
     others: list[Run] = []
     for _attempt in range(_MAX_ATTEMPTS):
         run_id = new_run_id()
         try:
+            if apart:  # counted under the queue's lock, so that two clicks at once can't both fill the last place
+                await lock_queue(conn)
+                cur = await conn.execute(
+                    "select count(*) as n from runs where apart and status = any(%s)", (["queued", *IN_FLIGHT],)
+                )
+                busy: Any = await cur.fetchone()
+                if busy["n"] >= MAX_APART_RUNS:
+                    await conn.rollback()
+                    return None, others, True
             await conn.execute(
                 "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
                 " created_at, updated_at, apart) values (%s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s, %s)",
@@ -343,7 +373,7 @@ async def _queue_chunk(
                         (run_id, thread_id, action.id),
                     )
             await conn.commit()
-            return run_id, others
+            return run_id, others, False
         except UniqueViolation:
             # Another request got an active run on one of these threads first: return that run instead.
             await conn.rollback()
@@ -357,7 +387,7 @@ async def _queue_chunk(
             pending = [t for t in pending if t not in taken]
             if not pending:
                 break
-    return None, others
+    return None, others, False
 
 
 # ---------------------------------------------------------------- local runner queue
