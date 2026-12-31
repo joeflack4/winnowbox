@@ -13,7 +13,7 @@ import pytest
 from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, NO_AI_ON_CONNECTED
 from tests.api import test_gmail_connection
 from tests.api.runhelpers import install_recorder, names_of
-from tests.api.test_ai_accounts import add_key, choose, rows, stand_in
+from tests.api.test_ai_accounts import add_key, choose, rows
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
 from tests.api.test_isolation import sign_up
 from tests.api.test_skill_model import INJECTION, real_owner

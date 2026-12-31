@@ -20,8 +20,8 @@ Rules, enforced on the server:
 3. What a model writes about real mail is not stored.
 4. A flagged email never shares a request with other senders' mail.
 5. Sample mailboxes with `none` keep the built-in examples, labelled as such.
-6. **A mailbox somebody connected gets no AI unless `CONNECTED_GMAIL_AI` allows it:** `off` (default), `clicks` (only library skills on emails the person ticked), `all`. The owner decides (winnowbox-private#22).
-7. The owner's Claude routine for Classify and their own skills stays as it is.
+6. **A mailbox somebody connected gets no AI unless `CONNECTED_GMAIL_AI` allows it:** `off` (default), `clicks` (only Classify and library skills on emails the person ticked or clicked; no Classify all), `all`. The owner decides (winnowbox-private#22).
+7. The owner's Claude routine for Classify and their own skills stays as it is. The owner can switch Classify to their chosen AI (off by default).
 
 ## 2. Providers
 
