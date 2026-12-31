@@ -318,7 +318,7 @@ Off until you do all of this. Without it, everybody but you works on the sample 
 
 **What is kept.** One row for each person in `gmail_connections`: Google's refresh token and the mailbox's address, encrypted with AES-256-GCM and tied to that person, plus a keyed hash of the address. The key is only in Secret Manager. If it is lost or replaced, everybody has to connect again. Disconnecting, and deleting the account, revoke the token at Google and delete the row (with `GMAIL_CONNECT` at `1` or `paused`).
 
-**No AI on connected mail, unless you say so.** Classify and Claude skills stay off for these mailboxes. Whether a person's own AI may read their connected Gmail is the repository variable `CONNECTED_GMAIL_AI`: `off` (the default), `clicks` (only gallery skills on emails they tick) or `all` (Fresh Start too). Read [Google's rule for AI tools](research/google-ai-tools-rule.md) before you change it, then deploy.
+**No AI on connected mail, unless you say so.** Claude skills stay off for these mailboxes. Whether a person's own AI may read their connected Gmail is the repository variable `CONNECTED_GMAIL_AI`: `off` (the default), `clicks` (only Classify and gallery skills on emails they tick or click) or `all` (Classify all and Fresh Start too). Read [Google's rule for AI tools](research/google-ai-tools-rule.md) before you change it, then deploy.
 
 **Try it on your computer** without Google: `e2e/fake_google.py` stands in for it, with made-up people and mail (`npm test -- gmail-connect` in `e2e/`).
 

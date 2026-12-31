@@ -100,6 +100,11 @@ def statement(company: str) -> str:
         if sending:
             parts.append(f"{_buttons(sending)} also send, for each message, {words}.")
     parts.append(
+        "Classify and Classify all send the sender and subject of each email, the start of its newest message, the "
+        "names of your labels and what you wrote on the Classification page: your general instructions, and each "
+        "label's description, keywords and examples."
+    )
+    parts.append(
         "Fresh Start sends the sender and subject of each email in the run, the start of its text if you ask for it, "
         "the names of your labels and what you wrote about them, and which labels you turned down or picked for a "
         "sender. Attachments are never sent. Winnowbox pays for it, within a daily limit."

@@ -8,6 +8,7 @@ import logging
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -21,12 +22,13 @@ from app.ai.base import LlmBusy, LlmDailyLimit, LlmDown, LlmError, LlmNotConfigu
 from app.api import ai as ai_routes
 from app.api import hosted as hosted_routes
 from app.api import runflow, skill_runs
+from app.api.classify_ai import classify_request
 from app.api.testhooks import _HostedStandIn
 from app.core import alerts, clock
 from app.core.config import DEFAULT_LLM_MODEL
 from app.core.db import OWNER_ID
 from app.core.lifecycle import purge_expired
-from app.domain.models import ActionDef, Visibility
+from app.domain.models import ActionDef, Category, ClassificationRules, Visibility
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.prompt import EmailInput, build_prompt
 from app.gmail.base import GmailMessage, GmailThread
@@ -435,6 +437,20 @@ def test_the_text_to_agree_to_names_all_that_is_sent() -> None:
         assert "be brief" in system and "extra text" in text
         emails = json.loads(user)["emails"]
         assert set(json.loads(user)) == {"emails"} and set(emails[0]) == {"email", "subject", "text"}
+
+    rules = ClassificationRules(
+        version=1, skill_synced_version=0, general="be tidy", archive_done=True, allow_new_labels=True,
+        categories=(Category("Work", "my job", ("desk",), ("the report",)),),
+    )  # fmt: skip
+    start = SimpleNamespace(names=["Work"], rules=rules)
+    system, user, _ = classify_request(start, [EmailInput("a@b.c", "S", "body")], new_labels=True)  # type: ignore[arg-type]
+    sent = system + user
+    for part, words in (
+        ("be tidy", "general instructions"), ("my job", "description"), ("desk", "keywords"),
+        ("the report", "examples"), ("Work", "names of your labels"), ("a@b.c", "sender"), ("body", "newest message"),
+    ):  # fmt: skip
+        classify = text[text.index("Classify and Classify all") : text.index("Fresh Start sends")]
+        assert part in sent and words in classify, part
 
     _, user = build_prompt([RunLabel("Work", "my job")], [EmailInput("a@b.c", "S", "body", no=(1,), picked=1)])
     data = json.loads(user)

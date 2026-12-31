@@ -83,6 +83,8 @@ class Answer:
 
     label: int | None
     confidence: Confidence | None
+    new: str = ""
+    """A new label name the model offers where none fits. Only Classify asks for one, and checks it."""
 
 
 def build_prompt(labels: Sequence[RunLabel], emails: Sequence[EmailInput]) -> tuple[str, str]:
@@ -143,9 +145,10 @@ def _find_json(text: str) -> Any:
     return {"answers": items}
 
 
-def read_answers(text: str, *, labels: int, emails: int) -> list[Answer]:
+def read_answers(text: str, *, labels: int, emails: int, once: bool = False) -> list[Answer]:
     """One ``Answer`` per email, in order. Unknown numbers and wrong types are dropped, and so is an email that
-    got two different labels: what is left out counts as "could not tell"."""
+    got two different labels: what is left out counts as "could not tell". ``once``: so does any email answered
+    more than once."""
     found: dict[int, Answer] = {}
     conflicting: set[int] = set()
     value = _find_json(text)
@@ -158,8 +161,11 @@ def read_answers(text: str, *, labels: int, emails: int) -> list[Answer]:
             continue
         if sure not in ("high", "medium", "low"):
             continue
+        new = item.get("new")
         answer = Answer(label - 1, cast(Confidence, sure)) if label else Answer(None, None)
-        if email in found and found[email].label != answer.label:
+        if not label and isinstance(new, str):
+            answer = Answer(None, None, new)
+        if email in found and (once or found[email].label != answer.label):
             conflicting.add(email)
         found.setdefault(email, answer)
     empty = Answer(None, None)

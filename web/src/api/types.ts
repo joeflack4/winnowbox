@@ -1332,6 +1332,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/classify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** The owner's switch: Classify on the chosen AI instead of Claude. Refused for everyone else. */
+        put: operations["chooseAiForClassify"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/local-ai/jobs/{id}/answer": {
         parameters: {
             query?: never;
@@ -1800,6 +1817,7 @@ export type components = {
         /** @enum {string} */
         Delivery: "callback" | "connector";
         Status: {
+            classify?: components["schemas"]["ClassifyStatus"] | null;
             gmail: {
                 state: components["schemas"]["GmailState"];
             };
@@ -1812,6 +1830,20 @@ export type components = {
                 synced_at: string | null;
                 complete: boolean;
             };
+        };
+        ClassifyStatus: {
+            /**
+             * @description `default`: as `runner` says. `ai`: the AI the person chose. `blocked`: neither, see `reason`.
+             * @enum {string}
+             */
+            by: "default" | "ai" | "blocked";
+            name?: string | null;
+            /** @description Send it with a click, so it goes to the AI shown or nowhere. */
+            ai?: string | null;
+            /** @description Why Classify on chosen emails can't run. */
+            reason?: string | null;
+            /** @description Why Classify all can't run. */
+            all_reason?: string | null;
         };
         Label: {
             id: string;
@@ -2199,8 +2231,10 @@ export type components = {
             finished_at: string | null;
         };
         ClassifyAllRequest: {
-            /** @description Threads an earlier request of the same click did not start (`archived`, `held_thread_ids`). */
+            /** @description Threads an earlier request of the same click dealt with or did not start (`runs[].thread_ids`, `archived`, `held_thread_ids`). */
             skip_thread_ids?: string[];
+            /** @description `RunsStarted.ai` of the first request. */
+            ai?: string | null;
         };
         RunsStarted: {
             runs: components["schemas"]["Run"][];
@@ -2210,7 +2244,7 @@ export type components = {
              */
             archived: components["schemas"]["ThreadResult"][];
             inbox_patch: components["schemas"]["InboxPatch"];
-            /** @description Library skills: who answered. Send it back with a repeat. */
+            /** @description Library skills and Classify: who answered. Send it back with a repeat. */
             ai?: string | null;
             /**
              * @description Classify only (0 for every other action). One request reads at most 150 threads' last messages and
@@ -2218,11 +2252,16 @@ export type components = {
              *     threads it did not reach. The client repeats the request, with a new idempotency key (and, for a
              *     row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
              *     and stops on any error or when a request makes no progress. A thread already in an active
-             *     classify run is skipped, so repeating never classifies anything twice.
+             *     classify run is skipped, so repeating never classifies anything twice. On a chosen AI (`ai` is not
+             *     `default`) one request reads at most 5 threads and makes one call to the model.
              */
             remaining: number;
-            /** @description Not started: they seem to give orders to an AI, and 5 runs of such email (grouped by sender) are already active. Left as they were. */
+            /** @description Not started: they seem to give orders to an AI, and 5 runs of such email (grouped by sender) are already active (on a chosen AI: were made in the last ten minutes). Left as they were. */
             held_thread_ids?: string[];
+            /** @description Classify on a chosen AI only. Asked about and given no label; still Uncategorized. */
+            unsorted_thread_ids?: string[];
+            /** @description Classify on a chosen AI only. They shared a call that was refused or gave no readable answer. They are in `runs[].thread_ids` of that failed run and still to do: a repeat asks about them one at a time. A failed run with `ai_refused` or `result_invalid` does not end a click; three in a row should. */
+            retry_thread_ids?: string[];
             /** @description By run id, what a model answered in this request. Never stored and never repeated. */
             answers?: {
                 [key: string]: components["schemas"]["SkillAnswer"];
@@ -2743,6 +2782,8 @@ export type components = {
             mode: components["schemas"]["AiMode"];
             provider: string | null;
             mail: components["schemas"]["AiMail"];
+            /** @description The owner only: Classify runs on the chosen AI. */
+            classify_with_chosen?: boolean;
             providers: components["schemas"]["AiProvider"][];
             connections: components["schemas"]["AiConnection"][];
         };
@@ -2791,6 +2832,9 @@ export type components = {
         AiChoiceRequest: {
             mode: components["schemas"]["AiMode"];
             provider?: string | null;
+        };
+        AiClassifyRequest: {
+            chosen: boolean;
         };
         AiTestResult: {
             ok: boolean;
@@ -5244,6 +5288,36 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    chooseAiForClassify: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiClassifyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
         };
     };

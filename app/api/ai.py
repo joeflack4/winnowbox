@@ -106,11 +106,13 @@ async def _view(request: Request) -> Response:
     async with own_connection(request) as conn:
         mode, chosen = await accounts.choice(conn)
         connections = await accounts.connections(conn)
+        classify = request.state.user.is_owner and await accounts.classify_choice(conn)
     view = s.AiSettings(
         can_connect=accounts.box is not None,
         mode=mode,
         provider=chosen,
         mail=_mail(request),
+        classify_with_chosen=classify,
         providers=[s.AiProvider.model_validate(asdict(p) | {"models": list(p.models)}) for p in PROVIDERS.values()],
         connections=[s.AiConnection.model_validate(asdict(c)) for c in connections],
     )
@@ -220,6 +222,17 @@ async def choose(request: Request, body: s.AiChoiceRequest) -> Response:
             if body.provider not in {c.provider for c in await accounts.connections(conn)}:
                 raise ApiError(404, "not_found", "That provider isn't connected")
         await accounts.choose(conn, body.mode, body.provider, now=clock.now())
+    return await _view(request)
+
+
+@router.put("/ai/classify", operation_id="chooseAiForClassify", tags=["ai"], response_model=s.AiSettings)
+async def choose_classify(request: Request, body: s.AiClassifyRequest) -> Response:
+    """The owner's switch: Classify on the chosen AI instead of Claude. Everyone else's Classify is on theirs."""
+    if not request.state.user.is_owner:
+        raise ApiError(422, "validation_error", "Classify already runs on the AI you choose")
+    async with own_connection(request) as conn:
+        if not await _accounts(request).set_classify(conn, body.chosen, now=clock.now()):
+            raise ApiError(422, "validation_error", "Choose an AI first")
     return await _view(request)
 
 

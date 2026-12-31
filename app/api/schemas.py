@@ -283,7 +283,19 @@ class SyncStatus(Model):
     complete: bool
 
 
+class ClassifyStatus(Model):
+    """Who Classify asks for this person, and why it can't run when it can't."""
+
+    by: Literal["default", "ai", "blocked"]
+    """``default``: as the runner says (Claude, or the sample's stand-in). ``ai``: the AI the person chose."""
+    name: str | None = None
+    ai: str | None = None  # what a click sends back, so that it goes to the AI shown or nowhere
+    reason: str | None = None  # why Classify on chosen emails can't run
+    all_reason: str | None = None  # why Classify all can't
+
+
 class Status(Model):
+    classify: ClassifyStatus | None = None
     gmail: GmailStatus
     runner: RunnerStatusBody
     sync: SyncStatus
@@ -584,8 +596,10 @@ class RunActionRequest(StrictModel):
 
 
 class ClassifyAllRequest(StrictModel):
-    #: Threads an earlier request of the same click did not start: not read again.
+    #: Threads an earlier request of the same click dealt with or did not start: not read again.
     skip_thread_ids: Annotated[list[ThreadIdStr], Field(max_length=5000)] = []
+    #: As in ``RunActionRequest``.
+    ai: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class RunError(Model):
@@ -719,9 +733,11 @@ class RunsStarted(Model):
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
     answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
-    ai: str | None = None  # library skills: who answered
+    ai: str | None = None  # library skills and Classify: who answered
     held_thread_ids: list[str] = []  # seem to give orders to an AI, and too many such runs are active already
     local_job: LocalJob | None = None  # what the page asks the model on the person's computer. Never stored
+    unsorted_thread_ids: list[str] = []  # Classify on a chosen AI: asked about, and given no label
+    retry_thread_ids: list[str] = []  # in a call that gave nothing usable: ask again, one at a time
 
 
 class SkillInfo(Model):
@@ -1092,6 +1108,8 @@ class AiSettings(Model):
     mode: AiMode
     provider: str | None
     mail: AiMail
+    #: The owner only: Classify runs on the chosen AI instead of Claude.
+    classify_with_chosen: bool = False
     providers: list[AiProvider]
     connections: list[AiConnection]
 
@@ -1147,6 +1165,10 @@ class AiModelRequest(StrictModel):
 class AiChoiceRequest(StrictModel):
     mode: AiMode
     provider: ProviderKey | None = None
+
+
+class AiClassifyRequest(StrictModel):
+    chosen: Annotated[bool, Field(strict=True)]
 
 
 class AiTestResult(Model):

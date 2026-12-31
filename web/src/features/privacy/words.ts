@@ -22,7 +22,7 @@ const list = (names: string[]) => names.join(" and on to ");
 /** Which AI reads this person's email now, and who receives the text. */
 export function readerWords(view: AiHosted): { who: string; receives: string } {
   const owner = view.mail === "owner";
-  const claude = owner ? " Classify and your own skills also go to Anthropic (Claude) when you run them." : "";
+  const claude = owner ? " Your own skills also go to Anthropic (Claude) when you run them, and so does Classify unless you moved it to another AI." : "";
   switch (view.reader) {
     case "own":
       return { who: "Your own AI account.", receives: `The emails your skills and Fresh Start use go through Winnowbox's server to ${list(view.recipients)}.${claude}` };

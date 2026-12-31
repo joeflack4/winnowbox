@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from app.core import seed as seed_module
-from app.core.migrate import migrate
+from app.core.migrate import MIGRATIONS_DIR, migrate
 from app.core.seed import ACTION_SEEDS, FORCED_HANDLERS, ActionSeed, seed
 from app.core.stores import get_grouping_settings, list_actions, list_pipeline_steps, list_skills
 from tests.pgfixtures import system_connect
@@ -56,6 +57,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0022_ai_accounts.sql",
             "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
+            "0025_classify_ai.sql",
         ]
         assert await migrate(c) == []
         cur = await c.execute("select name from schema_migrations")
@@ -82,6 +84,7 @@ async def test_migrations_apply_once(fresh_db: str) -> None:
             "0022_ai_accounts.sql",
             "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
+            "0025_classify_ai.sql",
         ]
     finally:
         await c.close()
@@ -147,9 +150,10 @@ async def test_two_instances_migrating_at_once_apply_each_file_once(fresh_db: st
             "0022_ai_accounts.sql",
             "0023_hosted_ai.sql",
             "0024_local_ai_jobs.sql",
+            "0025_classify_ai.sql",
         ]
         cur = await conns[0].execute("select count(*) as n from schema_migrations")
-        assert await cur.fetchone() == {"n": 22}
+        assert await cur.fetchone() == {"n": 23}
     finally:
         for c in conns:
             await c.close()
@@ -307,3 +311,14 @@ async def test_concurrent_seeding_creates_no_duplicates(fresh_db: str) -> None:
     finally:
         for c in conns:
             await c.close()
+
+
+async def test_a_database_that_has_the_later_classify_migration_still_gets_local_jobs(
+    fresh_db: str, tmp_path: Path
+) -> None:
+    for path in MIGRATIONS_DIR.glob("*.sql"):
+        if path.name != "0024_local_ai_jobs.sql":
+            shutil.copy(path, tmp_path)
+    async with await system_connect(fresh_db) as c:
+        assert "0025_classify_ai.sql" in await migrate(c, directory=tmp_path)
+        assert await migrate(c) == ["0024_local_ai_jobs.sql"]
