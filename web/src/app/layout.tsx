@@ -20,7 +20,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
 import { AiNoticeDialog } from "@/features/skills/AiNoticeDialog";
-import { classifyPace, LOCAL_AI, roughTime } from "@/features/local-ai/config";
+import { cannotAsk } from "@/features/local-ai/client";
+import { classifyPace, LOCAL_AI, roughTime, shortTime } from "@/features/local-ai/config";
+import { sayCannot } from "@/features/local-ai/jobs";
 import { LocalAiActivity } from "@/features/local-ai/LocalAiActivity";
 import { runStartedToast } from "@/features/inbox/commands";
 import { cn } from "@/lib/cn";
@@ -239,7 +241,12 @@ function InboxTools() {
               onClick={
                 ready
                   ? // On the person's own AI every request is paid for, so they are told how many first.
-                    () => (theirs && waiting > 0 ? setAsking(true) : void startClassifyAll())
+                    () => {
+                      const cannot = local && waiting > 0 ? cannotAsk() : null;
+                      if (cannot) sayCannot(cannot);
+                      else if (theirs && waiting > 0) setAsking(true);
+                      else void startClassifyAll();
+                    }
                   : classify?.all_reason
                     ? () => toast({ title: classifyLabel, description: why, tone: "info" }) // a phone shows no tooltip
                     : undefined
@@ -252,7 +259,11 @@ function InboxTools() {
                   ? `${classifyLabel}: ${classifyAll.remaining} left${local && classifyAll.left ? `, ${roughTime(classifyAll.left)}` : ""}`
                   : classifyLabel}
               </span>
-              {running && classifyAll.remaining ? <span className="md:hidden">{classifyAll.remaining} left</span> : null}
+              {running && classifyAll.remaining ? (
+                <span className="md:hidden">
+                  {classifyAll.remaining} left{local && classifyAll.left ? `, ${shortTime(classifyAll.left)}` : ""}
+                </span>
+              ) : null}
             </Button>
           </Tooltip>
           {running ? (

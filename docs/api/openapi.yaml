@@ -2948,6 +2948,7 @@ components:
         thread_ids: {type: array, minItems: 1, maxItems: 300, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
         section_key: {type: string, minLength: 1, maxLength: 128, description: 'The section of the row clicked (the first checked row in a bulk selection). With several threads it is not required to hold all of them; see the operation description.'}
         args: {allOf: [{$ref: '#/components/schemas/JobArgs'}], nullable: true, description: 'Only for apply-to-jobs; one thread only.'}
+        asks_local: {type: boolean, default: false, description: 'The page can answer `RunsStarted.local_job`. Classify on a model on the person''s computer needs it.'}
         ai:
           type: string
           maxLength: 200
@@ -3021,6 +3022,7 @@ components:
             Threads an earlier request of the same click dealt with or did not start (`runs[].thread_ids`, `archived`,
             `held_thread_ids`).
         ai: {type: string, nullable: true, maxLength: 200, description: '`RunsStarted.ai` of the first request.'}
+        asks_local: {type: boolean, default: false, description: 'The page can answer `RunsStarted.local_job`. Classify on a model on the person''s computer needs it.'}
     RunsStarted:
       type: object
       required: [runs, archived, inbox_patch, remaining]
@@ -3094,6 +3096,7 @@ components:
         id: {type: string, format: uuid}
         request: {$ref: '#/components/schemas/LocalRequest'}
         emails: {type: array, items: {$ref: '#/components/schemas/LocalEmail'}}
+        apart: {type: boolean, default: false, description: 'Classify: email that gives orders, one sender''s.'}
     LocalAnswerRequest:
       type: object
       required: [text]

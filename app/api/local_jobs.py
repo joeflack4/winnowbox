@@ -18,6 +18,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.runner.dispatch import lock_queue
+from app.runner.store import transition
 
 __all__ = [
     "FULL",
@@ -25,9 +26,11 @@ __all__ = [
     "LONGEST",
     "MAX_ANSWERS",
     "MAX_OPEN",
+    "UNHEARD_FOR",
     "Job",
     "add",
     "attempt",
+    "clear_expired",
     "drop_skill_jobs",
     "extend",
     "full",
@@ -40,6 +43,8 @@ Kind = Literal["skill", "fresh_start"]
 JOB_FOR = timedelta(minutes=5)
 #: However often it is told, it ends this long after it was made.
 LONGEST = timedelta(minutes=20)
+#: A Classify job waits only this long until the page says it has it: a page that never got it can't answer it.
+UNHEARD_FOR = timedelta(minutes=2)
 #: Answers that are looked at: the first and one retry.
 MAX_ANSWERS = 2
 #: Jobs one person can have waiting. A page asks its model one thing at a time; this is for many tabs, or a script.
@@ -63,16 +68,35 @@ def _job(row: dict[str, Any]) -> Job:
 _COLUMNS = "id, kind, run_id, data, attempts"
 
 
+async def clear_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
+    """Delete the person's expired jobs and end their runs, so that their emails aren't held for a job that is gone.
+    Does not commit."""
+    cur = await conn.execute(
+        "delete from local_ai_jobs where user_id = app_user_id() and expires_at <= %s returning run_id", (now,)
+    )
+    for row in await cur.fetchall():
+        await transition(
+            conn, row["run_id"], from_statuses=("applying",), to_status="failed", now=now,
+            error_code="local_ai_failed", finish=True,
+        )  # fmt: skip
+
+
 async def full(conn: AsyncConnection[Any], *, now: datetime) -> bool:
     """Has the person as many jobs waiting as they may? Their expired ones are cleared away first."""
-    await conn.execute("delete from local_ai_jobs where user_id = app_user_id() and expires_at <= %s", (now,))
+    await clear_expired(conn, now=now)
     cur = await conn.execute("select count(*) as n from local_ai_jobs where user_id = app_user_id()")
     row: Any = await cur.fetchone()
     return bool(row["n"] >= MAX_OPEN)
 
 
 async def add(
-    conn: AsyncConnection[Any], kind: Kind, run_id: str, data: dict[str, Any], *, now: datetime
+    conn: AsyncConnection[Any],
+    kind: Kind,
+    run_id: str,
+    data: dict[str, Any],
+    *,
+    now: datetime,
+    lasts: timedelta = JOB_FOR,
 ) -> UUID | None:
     """A new job, or ``None`` when the person has ``MAX_OPEN`` waiting. Counted and written under the person's
     queue lock, so that two requests at once can't both fill the last place. Does not commit."""
@@ -82,7 +106,7 @@ async def add(
     cur = await conn.execute(
         "insert into local_ai_jobs (kind, run_id, data, created_at, expires_at) values (%s, %s, %s, %s, %s) "
         "returning id",
-        (kind, run_id, Jsonb(data), now, now + JOB_FOR),
+        (kind, run_id, Jsonb(data), now, now + lasts),
     )
     row: Any = await cur.fetchone()
     job_id: UUID = row["id"]

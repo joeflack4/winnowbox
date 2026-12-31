@@ -247,7 +247,16 @@ async def classify_all(
             expected()
             return said(
                 await classify_on_model(
-                    request, config, gmail, classify, None, None, None, deadline=deadline, skip=skip
+                    request,
+                    config,
+                    gmail,
+                    classify,
+                    None,
+                    None,
+                    None,
+                    deadline=deadline,
+                    skip=skip,
+                    asks_local=body is not None and body.asks_local,
                 )
             )
 

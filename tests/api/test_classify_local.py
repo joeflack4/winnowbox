@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 
 from app.core import clock
-from tests.api import test_gmail_connection
+from tests.api import test_classify_ai, test_gmail_connection
 from tests.api.runhelpers import install_recorder
 from tests.api.test_ai_accounts import choose, rows, stand_in
-from tests.api.test_classify_ai import classify, classify_all, own, uncategorized
+from tests.api.test_classify_ai import own, uncategorized
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
 from tests.api.test_isolation import sign_up
 from tests.api.test_local_ai import use_local
@@ -22,10 +22,19 @@ from tests.api.test_no_mail_on_server import whole_database
 from tests.api.test_skill_model import real_owner
 from tests.api.test_together import mail
 from tests.conftest import Wb, WbFactory
+from tests.pgfixtures import system_connect
 
 google = test_gmail_connection.google
 
 Say = Callable[[list[dict[str, Any]]], str]
+
+
+async def classify_all(person: Wb, **body: Any) -> httpx.Response:
+    return await test_classify_ai.classify_all(person, asks_local=True, **body)
+
+
+async def classify(person: Wb, thread_ids: list[str]) -> httpx.Response:
+    return await test_classify_ai.classify(person, thread_ids, asks_local=True)
 
 
 def emails(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -197,3 +206,42 @@ async def test_connected_mail_on_a_local_model_keeps_the_owners_gate(make_wb: Wb
         object.__setattr__(wb.app.state.config, "connected_gmail_ai", "off")
         r = await post(ann, job, first_label(emails(job)))
         assert r.status_code == 409 and await rows(wb, "select 1 from runs where status = 'applying'") == []
+
+
+async def test_a_job_nobody_has_lets_its_emails_go_soon_and_an_old_page_starts_none(
+    make_wb: WbFactory, monkeypatch: Any
+) -> None:
+    wb = await make_wb(env={**ENV, "GMAIL_CONNECT": "0"})
+    bea = await sign_up(wb, features=["inbox"])
+    await use_local(bea)
+    old = await test_classify_ai.classify_all(bea)  # a page from before the deploy says nothing about jobs
+    assert old.status_code == 422 and "Reload" in old.json()["error"]["message"]
+    assert await rows(wb, "select 1 from runs") == []
+
+    lost = (await classify_all(bea)).json()["runs"][0]  # the response never arrives: no beat for its job
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + timedelta(minutes=3))
+    again = (await classify_all(bea)).json()
+    assert again["runs"][0]["thread_ids"] == lost["thread_ids"]  # not skipped: asked about again at once
+    first, *_ = await rows(wb, "select status from runs order by created_at")
+    assert first["status"] == "failed"
+
+    job = again["local_job"]
+    assert (await bea.post(f"/api/local-ai/jobs/{job['id']}/alive")).status_code == 204
+    monkeypatch.setattr(clock, "now", lambda: real() + timedelta(minutes=7))  # heard from: five minutes, as before
+    assert (await post(bea, job, first_label(emails(job)))).status_code == 200
+
+
+async def test_a_job_past_its_time_lets_go_of_its_emails_with_the_next_request(make_wb: WbFactory) -> None:
+    wb = await make_wb(env={**ENV, "GMAIL_CONNECT": "0"})
+    bea = await sign_up(wb, features=["inbox"])
+    await use_local(bea)
+    ids = await uncategorized(bea)
+    held = (await classify_all(bea)).json()["runs"][0]
+    async with await system_connect(wb.dsn) as conn:  # its run was heard from just now: only the job is past
+        await conn.execute("update local_ai_jobs set expires_at = now() - interval '1 second'")
+        await conn.commit()
+    other = next(t for t in ids if t not in held["thread_ids"])
+    assert (await classify(bea, [other])).status_code == 202
+    [status] = [r["status"] for r in await rows(wb, "select id, status from runs") if r["id"] == held["id"]]
+    assert status == "failed"

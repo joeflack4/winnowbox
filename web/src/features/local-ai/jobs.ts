@@ -44,6 +44,8 @@ export const useActivities = () =>
   );
 
 export const dismiss = (id: string) => show(id, null);
+/** Show why nothing was started, on the card that has the way to the setup. */
+export const sayCannot = (words: string) => show("setup", { problem: words });
 export const cancelJob = (id: string) => controllers.get(id)?.abort();
 
 /** Sign-out, or somebody else is here now: stop asking, and forget the local server's key. */
@@ -95,14 +97,15 @@ export async function runJob(job: LocalJob, signal?: AbortSignal, saysUnusable =
   controllers.set(job.id, controller);
   /** What the server said when the job had ended there: asking the model on would be for nothing. */
   let ended: string | null = null;
-  const alive = window.setInterval(() => {
-    // Only "there is no such job" ends it. A missed beat (network, a busy server) is tried again at the next one.
+  // Only "there is no such job" ends it. A missed beat (network, a busy server) is tried again at the next one.
+  const beat = () =>
     void tell(job.id, "alive").catch((error: unknown) => {
       if (!(error instanceof ApiError && error.status === 404)) return;
       ended = error.message;
       controller.abort();
     });
-  }, ALIVE_MS);
+  if (saysUnusable) beat(); // Classify's job waits only two minutes to hear that a page has it
+  const alive = window.setInterval(beat, ALIVE_MS);
   const before = queue;
   let release = () => undefined as void;
   queue = new Promise<void>((resolve) => (release = resolve));
@@ -196,6 +199,7 @@ export async function runClassifyJob(client: QueryClient, first: RunsStarted, jo
   return {
     ...first,
     local_job: null,
+    apart: job.apart,
     runs,
     inbox_patch: done?.inbox_patch ?? first.inbox_patch,
     archived: [...first.archived, ...(done?.archived ?? [])],

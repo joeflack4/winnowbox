@@ -67,6 +67,7 @@ from app.fresh_start.prompt import (
 from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, GmailThread
 from app.gmail.headerstore import store_for
 from app.runner.base import ClassifyItem, JobThread
+from app.runner.dispatch import expire_stale
 from app.runner.jobspec import hash_nonce, make_nonce, new_run_id
 from app.runner.model import MODEL_MIN_SECONDS, ModelRunner
 from app.runner.results import apply_classify_now
@@ -110,6 +111,7 @@ HOSTED_NOT_USABLE = (
 )
 HOSTED_NAME = "Winnowbox's hosted AI"
 NOT_USABLE = "The AI you chose can't be used right now. Check it in Settings, under Your AI."
+RELOAD = "Reload the page to classify with the model on your computer."
 TOO_BIG = (
     "Your label notes and these emails are too long to send to the hosted AI in one go. Shorten the notes on the "
     "Classification page, or use your own AI."
@@ -457,6 +459,7 @@ async def classify_on_model(
     *,
     deadline: float,
     skip: Sequence[str] = (),
+    asks_local: bool = False,
 ) -> StoredResponse:
     """One bounded step: up to ``GROUP`` emails read, a call for them (and one for each sender of email that gives
     orders), the suggestions applied, and the ``done`` ones archived. Nothing is changed unless the model was asked (or there was nothing to ask about), by the same AI the
@@ -465,6 +468,12 @@ async def classify_on_model(
         raise ApiError(422, "action_not_allowed_here", by.problem or NOT_USABLE)
     every = thread_ids is None
     local = isinstance(by.runner.provider, LocalProvider)
+    if local:
+        if not (asks_local if body is None else body.asks_local):
+            raise ApiError(422, "action_not_allowed_here", RELOAD)  # a page from before this could answer no job
+        async with own_connection(request) as conn:  # jobs nobody will answer any more let go of their emails
+            await local_jobs.clear_expired(conn, now=clock.now())
+            await expire_stale(conn, config=config, now=clock.now())
     action, start = await _load(request, config, gmail, action, thread_ids, body)
     # A job still waiting for any of these emails is dropped: the page that had it was closed, or asked again.
     if local and start.active and await drop_earlier(request, action.id, start.ids):
@@ -540,7 +549,7 @@ async def classify_on_model(
                 runs.append(existing)
                 continue
             if local:  # the person's browser asks the model: the run waits for what it brings back
-                runs.append(await _make_job(request, start, run_id, group, call, every=every))
+                runs.append(await _make_job(request, start, run_id, group, call, every=every, apart=apart))
                 asked_here = True
                 continue
             run, unlabelled, again = await _classify_group(
@@ -579,7 +588,14 @@ async def classify_on_model(
 
 
 async def _make_job(
-    request: Request, start: _Start, run_id: str, group: list[JobThread], call: _Request, *, every: bool
+    request: Request,
+    start: _Start,
+    run_id: str,
+    group: list[JobThread],
+    call: _Request,
+    *,
+    every: bool,
+    apart: bool,
 ) -> Run:
     """Store what taking the answer needs (ids only: of emails and of labels) and leave the prompt for this response
     (``request.state.local_job``). The run stays as it is."""
@@ -594,7 +610,7 @@ async def _make_job(
         "before": {h.id: list(h.label_ids) for h in start.view.headers if h.id in ids},
     }
     async with own_connection(request) as conn:
-        job_id = await local_jobs.add(conn, "skill", run_id, data, now=clock.now())
+        job_id = await local_jobs.add(conn, "skill", run_id, data, now=clock.now(), lasts=local_jobs.UNHEARD_FOR)
         if job_id is None:  # another request took the last place since the run was recorded
             await end_run(conn, run_id, error="local_ai_failed")
         run = await fetch_run(conn, run_id)
@@ -606,6 +622,7 @@ async def _make_job(
                 system=call.system, user=call.user, answer_schema=call.schema, max_tokens=call.max_tokens
             ),
             emails=[s.LocalEmail(thread_id=t, subject="") for t in ids],
+            apart=apart,
         )
     return run
 

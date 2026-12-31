@@ -1,4 +1,4 @@
-import { KINDS, type LocalConfig, validPort } from "./config";
+import { getLocalConfig, KINDS, type LocalConfig, validPort } from "./config";
 
 /**
  * The browser's own requests to a model on this computer. Winnowbox's server never makes them.
@@ -53,6 +53,12 @@ export class LocalAiError extends Error {
 export function browserSupported(agent: string = navigator.userAgent, touchPoints: number = navigator.maxTouchPoints ?? 0): boolean {
   if (/iPhone|iPad|iPod|Android/i.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1)) return false;
   return !(/Safari/.test(agent) && !/Chrome|Chromium|Firefox|Edg\/|OPR\//.test(agent));
+}
+
+/** Why this browser can't ask a model on this computer at all, or ``null``. Known before anything is started. */
+export function cannotAsk(): string | null {
+  if (!browserSupported()) return problemWords("unsupported", null);
+  return getLocalConfig() ? null : problemWords("setup", null);
 }
 
 export function localAddress(port: number, path: Path): string {

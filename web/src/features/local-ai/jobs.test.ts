@@ -33,7 +33,8 @@ describe("a job for the model on this computer", () => {
     vi.mocked(askModel).mockRejectedValue(new LocalAiError("too_long"));
     await runJob(job, undefined, true);
     await runJob(job); // a skill's job: nothing changes for it
-    expect(post.mock.calls.map((call) => call[1])).toEqual([{ reason: "unusable" }, { reason: "failed" }]);
+    const reasons = post.mock.calls.filter((call) => call[0].endsWith("/cancel")).map((call) => call[1]);
+    expect(reasons).toEqual([{ reason: "unusable" }, { reason: "failed" }]);
   });
 
   it("goes on through a missed beat, and ends with the reason when the server has no such job", async () => {
