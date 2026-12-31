@@ -4,9 +4,10 @@ A skill is a folder in ``skills/`` holding exactly two files:
 
 - ``SKILL.md``: the open Agent Skills format (https://agentskills.io): ``name`` and ``description``, then plain
   instructions. No scripts, no tool permissions, nothing tied to one AI.
-- ``winnowbox.json``: the listing. ``button`` (its name), ``reads``, ``changes``, ``answer``.
+- ``winnowbox.json``: the listing. ``button`` (its name), ``reads``, ``with``, ``changes``, ``answer``.
 
-The listing decides what the server hands to the model (``reads``) and what it takes back (``answer``, checked in
+The listing decides what the server hands to the model (``reads``: which messages' text, always with the subject;
+``with``: each message's ``sender`` and ``date``, or neither) and what it takes back (``answer``, checked in
 ``answers.py``). Anything unknown is refused, never ignored: an unknown field, value or permission fails the load.
 ``changes`` must be empty: no skill in this version changes anything.
 """
@@ -32,6 +33,11 @@ READS: dict[str, tuple[int, bool, str]] = {
     "conversation": (1, True, "Every message of one conversation you choose."),
     "selected_emails": (20, False, "The newest message of each email you tick, up to 20."),
 }
+#: ``with`` -> the words for people. Nothing else of an email goes with its subject and text.
+WITH: dict[str, str] = {
+    "sender": "who sent it (name and address)",
+    "date": "when it was sent",
+}
 ANSWERS: dict[str, str] = {
     "text": "Text to read.",
     "list": "A list across the emails.",
@@ -44,7 +50,7 @@ CHANGES_NOTHING = "Nothing. It can't send, delete, archive or label."
 MAX_TEXT_CHARS = 40_000
 
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_LISTING_KEYS = {"button", "reads", "changes", "answer"}
+_LISTING_KEYS = {"button", "reads", "with", "changes", "answer"}
 _FRONT_KEYS = {"name", "description", "license"}
 _FILES = {"SKILL.md", "winnowbox.json"}
 
@@ -61,6 +67,12 @@ class Skill:
     button: str
     reads: str
     answer: str
+    details: tuple[str, ...] = ()
+
+    @property
+    def reads_words(self) -> str:
+        sent = ", ".join(("its subject and text", *(WITH[d] for d in self.details)))
+        return f"{READS[self.reads][2]} Sent for each message: {sent}. No attachments."
 
     @property
     def action_skill(self) -> str:
@@ -109,17 +121,19 @@ def load_skill(folder: Path) -> Skill:
     except json.JSONDecodeError:
         raise SkillInvalid("winnowbox.json is not valid JSON") from None
     if not isinstance(listing, dict) or set(listing) != _LISTING_KEYS:
-        raise SkillInvalid("winnowbox.json holds exactly button, reads, changes and answer")
-    button, reads, changes, answer = (listing[k] for k in ("button", "reads", "changes", "answer"))
+        raise SkillInvalid("winnowbox.json holds exactly button, reads, with, changes and answer")
+    button, reads, details, changes, answer = (listing[k] for k in ("button", "reads", "with", "changes", "answer"))
     if not isinstance(button, str) or not 1 <= len(button.strip()) <= 60:
         raise SkillInvalid("button must be 1 to 60 characters")
     if not isinstance(reads, str) or reads not in READS:
         raise SkillInvalid("reads asks for something Winnowbox doesn't give")
+    if not isinstance(details, list) or any(d not in list(WITH) for d in details) or len(set(details)) != len(details):
+        raise SkillInvalid("with asks for something Winnowbox doesn't give")
     if changes != []:
         raise SkillInvalid("changes must be empty: skills can't change anything yet")
     if not isinstance(answer, str) or answer not in ANSWERS:
         raise SkillInvalid("answer is not a kind Winnowbox accepts")
-    return Skill(name, description, instructions, button.strip(), reads, answer)
+    return Skill(name, description, instructions, button.strip(), reads, answer, tuple(d for d in WITH if d in details))
 
 
 def _load_all() -> Mapping[str, Skill]:

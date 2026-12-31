@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,8 @@ def test_a_listing_that_asks_for_more_than_exists_is_refused(tmp_path: Path) -> 
         {"changes": ["trash"]},
         {"reads": "all_mail"},
         {"answer": "action"},
+        {"with": ["attachments"]},
+        {"with": "sender"},
         {"network": True},  # an unknown field
     ]
     for number, ask in enumerate([None, *asks, "script", "tools"]):
@@ -63,6 +66,16 @@ def test_a_listing_that_asks_for_more_than_exists_is_refused(tmp_path: Path) -> 
     for skill in skill_library.LIBRARY.values():  # nothing tied to one AI
         words = (skill.instructions + skill.description).lower()
         assert not any(name in words for name in ("claude", "gpt", "gemini"))
+
+
+def test_hostile_answers_are_cleaned_quickly() -> None:
+    for piece in ("a.", "a_", "a'", "a%", "a。", "a-.", "1.", "a_b.", "//", "http:", "a@", "._", "a+"):
+        text = (piece * 8000)[:8000]
+        began = time.perf_counter()
+        check_answer("text", {"text": text}, [])
+        assert time.perf_counter() - began < 0.3, piece
+    for link in ("_evil.com", "._evil.com", "a_b_evil.example.com/x", "1http://evil.example"):
+        assert "evil" not in check_answer("text", {"text": f"see {link} now"}, [])["text"], link
 
 
 def test_an_answer_is_held_to_its_type_and_to_the_runs_emails() -> None:
@@ -242,7 +255,7 @@ async def test_long_and_unreadable_emails_are_said_so_and_subjects_are_checked(w
     freeze()
     await start(wb, action, [LUNCH, CONTRACT])
     text = recorder.jobs[0].threads[0].text
-    assert text and text.startswith("PAY FIRST.") and "cut off" in text and len(text) <= 20_000
+    assert text and "\n\nPAY FIRST." in text and "cut off" in text and len(text) <= 20_000
     del wb.gmail._threads[CONTRACT]  # it can't be read when the answer comes
     advance(5)
     answer = (await wb.get("/api/runs")).json()[0]["answer"]

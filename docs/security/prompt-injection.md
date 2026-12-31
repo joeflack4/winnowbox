@@ -68,8 +68,8 @@ rule above asks for. The worst an email can do is get a wrong or misleading answ
   the demo's stand-in, and, when `SKILLS_AI=1` and only for the owner, a model that is sent the job and nothing
   else (`app/runner/model.py`). The Claude routine and the local runner can read mail for themselves, so no listing
   could hold them: they are refused.
-- One request per run. An email that gives orders to a model is never in it with another sender's email: it is left
-  out and named, to be run on its own.
+- One request per run. A thread that gives orders to a model is never in it with any other thread, whoever wrote its
+  newest message: it is left out and named, to be run on its own.
 - What a model answers is never stored (`app/api/skill_runs.py`).
 - The listing decides which emails and how much of each are handed over. The action's own settings can't widen it.
 - The answer must have exactly the fields of its type and name only emails of the run. One extra field, such as a

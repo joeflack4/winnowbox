@@ -115,7 +115,17 @@ Winnowbox also marks an email that seems to give the sorting model orders, to wa
 Off unless the owner switches it on, and then **for the owner's mailbox only**. When the owner runs a skill from the gallery on some emails, Winnowbox sends the same AI service as above:
 
 - the skill's instructions, and any extra text the owner gave that button;
-- the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). An email that seems to give orders to an AI is left out when others are sent with it. Never attachments.
+- the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). Never attachments;
+- with the text, only what that skill's page lists:
+
+| Skill | Who sent each message (name and address; "me" for your own) | When each message was sent |
+| --- | --- | --- |
+| What needs me | no | yes |
+| Find dates | no | yes |
+| Job tracker | yes | no |
+| Draft a reply | yes | no |
+
+A name, address or date written inside an email's own text or subject goes with it. An email that seems to give orders to an AI is left out when others are sent with it. Before the first run, the app says that the emails go to Hugging Face and the company running the model.
 
 The model has no tools: it can't open, change or send anything. Its answer is shown on the page and is not saved. Reload or sign out and it is gone; run the skill again to get one.
 

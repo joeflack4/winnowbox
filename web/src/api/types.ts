@@ -734,8 +734,6 @@ export type paths = {
          * @description Re-checks the request against the inbox as the server sees it now, else 422
          *     `action_not_allowed_here` and nothing starts. One thread: it must be in `section_key` and the
          *     action allowed there (`resolve_actions`). Several threads (a bulk selection may mix sections):
-         *     A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer, returns it in
-         *     `answers` (never stored, never repeated), and answers 429 `rate_limited` when the day's AI limit is used up.
          *     each must be in the inbox and the action allowed in at least one section it is in now. For `apply-to-jobs`, `args` is validated (`validate_job_request`),
          *     else 422 `job_request_invalid`. More than 50 threads are split into several runs. A thread
          *     and action that already has an active run returns that run instead of starting another.
@@ -744,6 +742,11 @@ export type paths = {
          *     502 `runner_unavailable` when the runner is disabled or the fire request fails.
          *     Built-in actions (archive, trash, confirm, reply, forward) have their own routes and are
          *     refused here with 422 `action_not_allowed_here`.
+         *
+         *     A library skill answered by a model (`SKILLS_AI`) is not queued: the request waits for the answer and returns
+         *     it in `answers` (never stored, never repeated). The whole request has about 50 seconds: if reading the emails
+         *     leaves too little of it, 502 `gmail_unavailable` and the model is not asked. 429 `rate_limited` when the day's
+         *     limit is used up, or when two skills are already being answered.
          */
         post: operations["runAction"];
         delete?: never;
@@ -2144,6 +2147,8 @@ export type components = {
         SkillLibrary: {
             skills: components["schemas"]["LibrarySkill"][];
             can_run: boolean;
+            /** @description The service a run sends the emails to, when skills are answered by a real AI model (the page says so before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere. */
+            ai_service: string | null;
         };
         SampleEmail: {
             thread_id: string;

@@ -1,4 +1,5 @@
-import { holdAnswers } from "@/features/skills/held";
+import { confirmAiSkill, NotConfirmed } from "@/features/skills/aiNotice";
+import { answerGeneration, holdAnswers } from "@/features/skills/held";
 import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
@@ -58,7 +59,7 @@ export function useApiMutation<TVars, TData>(config: ApiMutationConfig<TVars, TD
       config.onSuccess?.(data, vars);
     },
     onError: (error, vars) => {
-      if (error instanceof ApiError && error.code === "unauthorized") return;
+      if (error instanceof NotConfirmed || (error instanceof ApiError && error.code === "unauthorized")) return;
       const title = typeof config.errorTitle === "function" ? config.errorTitle(vars) : config.errorTitle;
       toast({ title, description: errorMessage(error), tone: "danger" });
     },
@@ -245,12 +246,17 @@ export function useRunAction() {
   return useThreadMutation<{ action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs }, RunsStarted>({
     threadIds: (vars) => vars.thread_ids,
     send: async (vars, ctx) => {
-      const post = (threadIds: string[], key: string) =>
-        api.post<RunsStarted>(
+      const asked = answerGeneration();
+      await confirmAiSkill(client, vars.action_id);
+      const post = async (threadIds: string[], key: string) => {
+        const data = await api.post<RunsStarted>(
           `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
           { thread_ids: threadIds, section_key: vars.section_key, args: vars.args ?? null },
           { idempotencyKey: key },
         );
+        // Somebody else signed in, or the session ended, while this was being answered: the answer isn't theirs.
+        return asked === answerGeneration() ? data : { ...data, answers: null };
+      };
       const first = await post(vars.thread_ids, ctx.key);
       if (first.remaining === 0) return first;
       applyRunsStarted(client, first, nextSeq());

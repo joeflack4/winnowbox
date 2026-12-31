@@ -2,7 +2,7 @@
 
 The model is Fresh Start's (``app.fresh_start.llm``): one request, text in and text out. It is sent the job and
 nothing else: the skill's instructions, the person's extra text for the button, and the listed emails' subject and
-text, the emails numbered so that no Gmail id leaves the app. It can't open, change or send anything.
+text (with sender or date only where the listing says so), the emails numbered so that no Gmail id leaves the app. It can't open, change or send anything.
 
 The answer comes back in the same request that asked, is checked (``app.skill_library.answers``) and is **never
 stored**: it can quote the email. So this runner takes no queued runs and has no callback.
@@ -21,8 +21,11 @@ from app.skill_library.answers import AnswerInvalid, check_answer
 
 __all__ = ["ModelRunner", "SkillStandIn", "model_request"]
 
-#: One request to the model ends within this many seconds (Cloud Run ends ours at 60).
-SECONDS = 30.0
+#: One deadline for the whole request that asks: reading the emails, then the model, which gets what is left
+#: (Cloud Run ends ours at 60).
+DEADLINE_SECONDS = 50.0
+#: With less than this left, the model is not asked.
+MODEL_MIN_SECONDS = 15.0
 MAX_ANSWER_TOKENS = 4000
 
 _RULES = (
@@ -95,13 +98,13 @@ class ModelRunner:
     async def start(self, job: JobSpec) -> StartResult:
         raise RunnerUnavailable("Library skills are not queued")
 
-    async def answer(self, job: JobSpec) -> dict[str, Any]:
+    async def answer(self, job: JobSpec, *, seconds: float) -> dict[str, Any]:
         """The checked answer. Raises ``LlmError`` (no answer) or ``AnswerInvalid`` (an answer to throw away)."""
         skill = skill_library.find(job.skill)
         assert skill is not None
         system, user, schema = model_request(job)
         reply = await self.provider.complete(
-            system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS, seconds=SECONDS
+            system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS, seconds=seconds
         )
         ids = [t.id for t in job.threads]
         try:

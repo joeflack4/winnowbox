@@ -27,6 +27,7 @@ _SENTENCES = {
     "ai_busy": "The AI is busy. Try again in a minute.",
     "ai_down": "The AI didn't answer. Run it again.",
     "result_invalid": "The AI's answer didn't fit the skill, so none of it was used.",
+    "unexpected": "Something went wrong. Run it again.",
 }
 
 

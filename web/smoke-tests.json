@@ -6,6 +6,7 @@
     "src/features/login/safe-target.test.ts",
     "src/features/inbox/outcome.test.ts",
     "src/test/deps.test.ts",
-    "src/test/lint-rules.test.ts"
+    "src/test/lint-rules.test.ts",
+    "src/features/skills/held.test.ts"
   ]
 }

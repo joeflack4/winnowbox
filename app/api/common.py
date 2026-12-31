@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Annotated, Any, cast
 from uuid import UUID
 
@@ -26,7 +26,7 @@ from app.core import clock
 from app.core.auth import User, require_agent, require_session, signed_message
 from app.core.config import Config, get_config
 from app.core.csrf import require_csrf, require_origin
-from app.core.db import get_conn
+from app.core.db import Database, get_conn
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse, run_idempotent
 from app.gmail.base import (
@@ -152,7 +152,7 @@ def mail_not_loaded() -> ApiError:
     return ApiError(409, "mail_not_loaded", "Your inbox is still being loaded. Try again in a moment.")
 
 
-async def _require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
+async def require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
     """Dependency for changes whose answer shows the inbox: refused before anything is done while the server has no
     picture of it (it has just started and keeps no lasting copy). The browser syncs and sends the change again."""
     if config.gmail_mode == "real":
@@ -163,7 +163,7 @@ async def _require_loaded(conn: Conn, config: Cfg, gmail: Gm) -> GmailClient:
     return gmail
 
 
-LoadedGm = Annotated[GmailClient, Depends(_require_loaded, scope="function")]
+LoadedGm = Annotated[GmailClient, Depends(require_loaded, scope="function")]
 
 
 def gmail_api_error(request: Request, exc: GmailError) -> ApiError:
@@ -310,6 +310,49 @@ async def idempotent(
     if result.body is None:
         return Response(status_code=result.status_code)
     return JSONResponse(result.body, status_code=result.status_code)
+
+
+@asynccontextmanager
+async def own_connection(request: Request) -> AsyncIterator[AsyncConnection[dict[str, Any]]]:
+    """What ``get_conn`` gives a route (their turn, then their connection), for a block of a handler that must hold
+    neither while it waits for something outside."""
+    db: Database = request.app.state.pool
+    user_id = _user_of(request).id
+    async with db.turn(user_id), db.connection(user_id) as conn:
+        yield conn
+
+
+class ShortConnection:
+    """Stands in for a connection in ``run_idempotent``: opens a real one when a transaction starts and closes it at
+    ``commit`` or ``rollback``, so none is open while the handler works."""
+
+    def __init__(self, open_connection: Callable[[], AbstractAsyncContextManager[Any]], user_id: UUID) -> None:
+        self._open_connection = open_connection
+        self.user_id = user_id
+        """Read by ``run_idempotent``, which limits how many changes one account may make."""
+        self._open: AbstractAsyncContextManager[Any] | None = None
+        self._conn: Any = None
+
+    async def execute(self, *args: Any) -> Any:
+        if self._conn is None:
+            self._open = self._open_connection()
+            self._conn = await self._open.__aenter__()
+        return await self._conn.execute(*args)
+
+    async def _end(self, how: str) -> None:
+        if self._conn is None or self._open is None:
+            return
+        try:
+            await getattr(self._conn, how)()
+        finally:
+            opened, self._open, self._conn = self._open, None, None
+            await opened.__aexit__(None, None, None)
+
+    async def commit(self) -> None:
+        await self._end("commit")
+
+    async def rollback(self) -> None:
+        await self._end("rollback")
 
 
 async def release(conn: AsyncConnection[Any]) -> None:

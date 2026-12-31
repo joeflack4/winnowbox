@@ -1,6 +1,7 @@
 {
   "button": "Job tracker",
   "reads": "selected_emails",
+  "with": ["sender"],
   "changes": [],
   "answer": "table"
 }

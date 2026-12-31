@@ -361,13 +361,13 @@ The app's limits (`FRESH_START_DEMO_LIMIT`, `FRESH_START_DAILY_LIMIT`) are its o
 
 ### Turn on gallery skills with a real AI
 
-Off by default. With it on, the text of the emails you run a skill on goes to Hugging Face and the company running the model ([privacy](PRIVACY.md)); the answer is not saved. Sample accounts and connected mailboxes are not affected.
+Off by default. With it on, the subject and text of the emails you run a skill on (and, for some skills, the sender or date) go to Hugging Face and the company running the model ([privacy](PRIVACY.md)); the answer is not saved. Sample accounts and connected mailboxes are not affected.
 
 1. Set up the model as for Fresh Start: a Hugging Face account with a limit (above), the secret `winnowbox-hf`, and the repository variable `LLM_MODE=huggingface`. `LLM_MODEL` chooses another model. This also gives Fresh Start a real model.
 2. Before switching on, test the model with made-up attacks: `WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py`, and read what it prints.
 3. Set the repository variable `SKILLS_AI=1`, and `SKILLS_DAILY_LIMIT` if 10 runs a day is not right, then deploy. To turn it off, set `SKILLS_AI=0` and deploy.
 
-Each run is one request. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
+Each run is one request, at most two are answered at once, and each has about 50 seconds in all. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
 
 ## 12. Error alerts and the error log
 

@@ -19,7 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 __all__ = ["AnswerInvalid", "check_answer"]
 
 _DOT = r"(?:\.|\u3002(?=[a-z]))"
-_LABELS = rf"(?:[^\W_](?:[\w-]*[^\W_])?{_DOT})+"
+_LABELS = rf"(?:[\w-]+{_DOT})+"
+#: A bare domain is only looked for from the start of its run of name characters, so that one long run is read once.
+#: (Starting again after every ``_`` or ideographic stop took seconds on a hostile answer.)
+_HOST = rf"(?<![\w@.\u3002-])[.-]*+(?=\w){_LABELS}"
 #: Endings that make a bare ``name.ending`` a link. File endings (``.md``, ``.pdf``) are left out, and two-letter
 #: ones count only all lower or all upper case, so that "Paid.It" is two words.
 _ENDINGS = (
@@ -32,12 +35,13 @@ _SHORT += "|nz|ca|br|mx|ar|za|ng|ke|il|tr|gr|hu|ro|bg"
 #: Anything a person or a calendar app could open: a scheme with or without ``//``, ``//host``, ``www.``, a domain
 #: with a path or a common ending, or an address by number. An email address is matched first and kept.
 _LINK = re.compile(
-    r"(?i)(?P<mail>(?<![\w.+-])[\w.+%'-]+@(?:[\w-]+\.)+[\w-]+(?![\w@-])(?!/|:\S))"
+    r"(?i)(?P<mail>(?<![\w.+%'-])[\w.+%'-]+@(?:[\w-]+\.)+[\w-]+(?![\w@-])(?!/|:\S))"
     r"|(?<![a-z0-9])(?:(?:https?|ftps?|wss?|file|mailto|tel|sms|data|javascript|vbscript|intent):(?=\S)"
-    r"|[a-z][a-z0-9+.-]*://|www\.)\S*"
+    r"|www\.)\S*"
+    r"|(?<![a-z0-9+.-])[a-z0-9+.-]++://\S*"
     r"|(?<![:\w])//(?=\w|\[)\S+"
-    rf"|(?<![^\W_])(?<![@.-]){_LABELS}(?:xn--[a-z0-9-]+|[^\W\d_]{{2,24}})(?=[/\\?#]|:[0-9])\S*"
-    rf"|(?<![^\W_])(?<![@.-]){_LABELS}(?:(?:{_ENDINGS})|xn--[a-z0-9-]+|(?-i:{_SHORT}|{_SHORT.upper()}))(?![\w@-])"
+    rf"|{_HOST}(?:xn--[a-z0-9-]+|[^\W\d_]{{2,24}})(?=[/\\?#]|:[0-9])\S*"
+    rf"|{_HOST}(?:(?:{_ENDINGS})|xn--[a-z0-9-]+|(?-i:{_SHORT}|{_SHORT.upper()}))(?![\w@-])"
     r"|(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:[:/]\S*)?"
 )
 LINK_REMOVED = "[link removed]"

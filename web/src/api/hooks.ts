@@ -7,6 +7,7 @@ import { ApiError, api, setCsrfToken } from "./client";
 import { mergeFetchedInbox, nextSeq } from "./inbox-cache";
 import { queryKeys } from "./keys";
 import { resetDrafts } from "@/features/thread/drafts";
+import { forgetAnswers } from "@/features/skills/held";
 import { forgetHelpChat } from "@/features/help/chat";
 import type {
   Action,
@@ -32,13 +33,17 @@ export function sessionQuery(client: QueryClient) {
     queryKey: queryKeys.session,
     queryFn: async () => {
       let epoch = mailEpoch();
-      const session = await api.get<SessionInfo>("/api/session");
+      const session = await api.get<SessionInfo>("/api/session").catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) forgetAnswers(); // the session ended
+        throw error;
+      });
       setCsrfToken(session.csrf_token);
       const before = client.getQueryData<SessionInfo>(queryKeys.session) ?? lastSession();
       // Another mailbox counts like another person: another tab may have connected or disconnected Gmail.
       const other = before && (before.user.email !== session.user.email || (before.mailbox_id ?? null) !== session.mailbox_id);
       if (other) {
         resetDrafts();
+        forgetAnswers();
         forgetHelpChat();
         await eraseSavedMail();
         epoch = mailEpoch();
