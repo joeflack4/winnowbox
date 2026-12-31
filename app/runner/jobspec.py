@@ -17,8 +17,8 @@ from ulid import ULID
 
 from app import skill_library
 from app.core.config import Config
-from app.domain.models import ActionDef, JobArgs
-from app.domain.text import last_message_text, thread_text
+from app.domain.models import ActionDef, JobArgs, MessageText
+from app.domain.text import message_text, remove_signature
 from app.gmail.base import GmailThread
 from app.runner.base import (
     MAX_JOB_SPEC_CHARS,
@@ -93,13 +93,25 @@ def may_run_library(runner: object, config: Config, skill: str | None, emails: i
     )
 
 
-def library_text(skill: skill_library.Skill, thread: GmailThread, emails: int) -> tuple[str, bool]:
+def library_text(
+    skill: skill_library.Skill, thread: GmailThread, emails: int, parsed: Sequence[MessageText] | None = None
+) -> tuple[str, bool]:
     """What of one email a library run is handed, and whether anything was cut. The start of each message is
-    kept, and every message of a conversation gets a share, so the newest is never dropped."""
-    if skill.whole_conversation:
-        parts = [thread_text(GmailThread(thread.id, thread.history_id, (m,))) for m in thread.messages]
-    else:
-        parts = [last_message_text(thread)]
+    kept, and every message of a conversation gets a share, so the newest is never dropped. Who sent a message and
+    when go with its text only where the skill's listing says ``with`` them.
+
+    ``parsed``: ``message_text`` of each of the thread's messages, when the caller has it, so none is read twice."""
+    messages = thread.messages if skill.whole_conversation else thread.messages[-1:]
+    texts = [message_text(m) for m in messages] if parsed is None else list(parsed[len(parsed) - len(messages) :])
+    parts = []
+    for message, found in zip(messages, texts, strict=True):
+        body = found.text if skill.whole_conversation else remove_signature(found.text)
+        head = []
+        if "sender" in skill.details:
+            head.append(f"From: {'me' if message.sent_by_owner else message.from_}")
+        if "date" in skill.details:
+            head.append(f"Date: {message.date.isoformat()}")
+        parts.append("\n".join(head) + ("\n\n" if head else "") + body.strip())
     share = skill_library.MAX_TEXT_CHARS // emails
     whole = "\n\n---\n\n".join(parts)
     if len(whole) <= share:

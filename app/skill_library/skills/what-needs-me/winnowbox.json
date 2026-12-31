@@ -1,6 +1,7 @@
 {
   "button": "What needs me",
   "reads": "selected_emails",
+  "with": ["date"],
   "changes": [],
   "answer": "list"
 }

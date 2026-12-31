@@ -21,6 +21,7 @@ from app.api.common import (
     Cfg,
     Gm,
     IdemKey,
+    ShortConnection,
     answer,
     gmail_guard,
     gmail_of,
@@ -67,42 +68,9 @@ def _db(request: Request) -> Db:
     return connect
 
 
-class _ShortConnection:
-    """Stands in for a connection in ``run_idempotent``: opens a real one when a transaction starts and closes it at
-    ``commit`` or ``rollback``, so none is open while the handler works."""
-
-    def __init__(self, db: Db, user_id: UUID) -> None:
-        self._db = db
-        self.user_id = user_id
-        """Read by ``run_idempotent``, which limits how many changes one account may make."""
-        self._open: AbstractAsyncContextManager[Conn] | None = None
-        self._conn: Conn | None = None
-
-    async def execute(self, *args: Any) -> Any:
-        if self._conn is None:
-            self._open = self._db()
-            self._conn = await self._open.__aenter__()
-        return await self._conn.execute(*args)
-
-    async def _end(self, how: str) -> None:
-        if self._conn is None or self._open is None:
-            return
-        try:
-            await getattr(self._conn, how)()
-        finally:
-            opened, self._open, self._conn = self._open, None, None
-            await opened.__aexit__(None, None, None)
-
-    async def commit(self) -> None:
-        await self._end("commit")
-
-    async def rollback(self) -> None:
-        await self._end("rollback")
-
-
 @asynccontextmanager
 async def _short(request: Request) -> AsyncIterator[AsyncConnection[Any]]:
-    short = _ShortConnection(_db(request), request.state.user.id)
+    short = ShortConnection(_db(request), request.state.user.id)
     try:
         yield cast(AsyncConnection[Any], short)
     finally:

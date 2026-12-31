@@ -645,6 +645,7 @@ class LibrarySkill(Model):
 class SkillLibrary(Model):
     skills: list[LibrarySkill]
     can_run: bool
+    ai_service: str | None
 
 
 class SampleEmail(Model):

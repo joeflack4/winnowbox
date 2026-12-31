@@ -10,17 +10,16 @@ import type { components } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Gate, PageHeader } from "@/features/settings/parts";
+import { aiNotice, SKILL_LIBRARY_KEY, skillLibraryQuery } from "./aiNotice";
 import { SkillAnswerView } from "./SkillAnswerView";
 
-type Library = components["schemas"]["SkillLibrary"];
 type Skill = components["schemas"]["LibrarySkill"];
 type Trial = components["schemas"]["SkillTrial"];
 
-const KEY = ["skill-library"] as const;
 
 /** The skill gallery: Winnowbox's own skills, what each reads and changes, a try on made-up mail, and Add. */
 export function SkillsPage() {
-  const library = useQuery({ queryKey: KEY, queryFn: () => api.get<Library>("/api/skill-library") });
+  const library = useQuery(skillLibraryQuery);
   return (
     <div className="pb-10">
       <PageHeader
@@ -36,8 +35,9 @@ export function SkillsPage() {
         }
       />
       <Gate query={library} what="the skills" rows={4}>
-        {({ skills, can_run }) => (
+        {({ skills, can_run, ai_service }) => (
           <>
+            {ai_service ? <p className="mb-3 text-sm text-text">When you run a skill on your mail, {aiNotice(ai_service)}.</p> : null}
             {can_run ? null : <p className="mb-3 text-sm text-muted">These skills can&apos;t run with your current AI yet. You can still try them on made-up mail.</p>}
             <ul aria-label="Skills" className="grid gap-3 md:grid-cols-2">
               {skills.map((skill) => (
@@ -60,7 +60,7 @@ function SkillCard({ skill, canRun }: { skill: Skill; canRun: boolean }) {
   });
   const add = useApiMutation<void, Action>({
     send: (_vars, ctx) => api.post(`/api/skill-library/${skill.slug}/add`, undefined, { idempotencyKey: ctx.key }),
-    invalidate: [KEY, queryKeys.actions, queryKeys.inbox],
+    invalidate: [SKILL_LIBRARY_KEY, queryKeys.actions, queryKeys.inbox],
     errorTitle: "Couldn't add the skill",
   });
   const added = skill.action_id !== null;

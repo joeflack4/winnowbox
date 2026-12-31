@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { RunsStarted } from "@/api/models";
 import type { components } from "@/api/types";
+import { dropAiQuestion } from "./aiNotice";
 
 /**
  * Answers a model gave in this page. Winnowbox doesn't store what an AI writes about your mail, so they live
@@ -35,10 +36,19 @@ export function holdAnswers(data: RunsStarted): void {
   changed();
 }
 
+/**
+ * Goes up each time answers are forgotten: somebody else signed in, or the session ended. A request notes it before
+ * it is sent, and an answer that comes back under a later number was asked for by a session that is over.
+ */
+let generation = 0;
+export const answerGeneration = () => generation;
+
 export function forgetAnswers(): void {
+  generation += 1;
   held.clear();
   fresh = null;
   changed();
+  dropAiQuestion();
 }
 
 export function seenAnswer(): void {

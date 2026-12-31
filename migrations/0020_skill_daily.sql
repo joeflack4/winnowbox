@@ -14,5 +14,13 @@ begin
   return found;
 end $$;
 
+-- Gives back the run of a request that spent nothing (a bad token, the model not reached).
+create function skill_return_run(p_day date) returns void
+language sql security definer set search_path = pg_catalog, pg_temp as $$
+  update public.skill_daily set runs = runs - 1 where day = p_day and runs > 0;
+$$;
+
+revoke all on function skill_return_run(date) from public;
+grant execute on function skill_return_run(date) to winnowbox_app;
 revoke all on function skill_take_run(date, integer) from public;
 grant execute on function skill_take_run(date, integer) to winnowbox_app;

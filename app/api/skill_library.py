@@ -8,6 +8,7 @@ from app import skill_library
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
 from app.api.runflow import can_run_library
+from app.api.skill_runs import model_runner
 from app.api.views import action_view
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse
@@ -50,7 +51,7 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
                 "reads": k.reads,
                 "changes": [],
                 "answer": k.answer,
-                "reads_words": skill_library.READS[k.reads][2],
+                "reads_words": k.reads_words,
                 "changes_words": skill_library.CHANGES_NOTHING,
                 "answer_words": skill_library.ANSWERS[k.answer],
                 "action_id": mine.get(k.action_skill),
@@ -58,7 +59,10 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
         )
         for k in skill_library.LIBRARY.values()
     ]
-    return answer(s.SkillLibrary(skills=skills, can_run=can_run_library(request, config)))
+    can_run = can_run_library(request, config)
+    model = model_runner(request, config) if can_run else None
+    ai_service = None if model is None or model.stand_in else model.provider.name
+    return answer(s.SkillLibrary(skills=skills, can_run=can_run, ai_service=ai_service))
 
 
 @router.get(
