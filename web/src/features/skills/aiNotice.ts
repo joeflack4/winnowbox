@@ -17,9 +17,10 @@ export const skillLibraryQuery = {
 export const aiNotice = (service: string) => `the emails it reads go to ${service} and to the company that runs the AI model there`;
 
 const SEEN = "winnowbox:skills-ai-notice";
+/** A skill click that ends without a word to the person: they said no, or they aren't the one here any more. */
 export class NotConfirmed extends Error {
-  constructor() {
-    super("Not run. Nothing was sent.");
+  constructor(message = "Not run. Nothing was sent.") {
+    super(message);
   }
 }
 

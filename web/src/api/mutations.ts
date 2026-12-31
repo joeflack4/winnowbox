@@ -254,8 +254,10 @@ export function useRunAction() {
           { thread_ids: threadIds, section_key: vars.section_key, args: vars.args ?? null },
           { idempotencyKey: key },
         );
-        // Somebody else signed in, or the session ended, while this was being answered: the answer isn't theirs.
-        return asked === answerGeneration() ? data : { ...data, answers: null };
+        // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
+        // answer, and the labels and sections of the inbox it was asked from.
+        if (asked !== answerGeneration()) throw new NotConfirmed("Dropped: somebody else is here now.");
+        return data;
       };
       const first = await post(vars.thread_ids, ctx.key);
       if (first.remaining === 0) return first;
