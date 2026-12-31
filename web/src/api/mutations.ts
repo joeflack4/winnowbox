@@ -22,6 +22,7 @@ import type {
   ThreadResult,
 } from "./models";
 import { beginPending, endPending } from "./pending";
+import { runSkillJob } from "@/features/local-ai/jobs";
 
 /** What a `send` function gets: the key to put on the request. One per click. */
 export interface SendContext {
@@ -288,7 +289,7 @@ export function useRunAction() {
       // Who the person was told answers. Every request says so: there, or nowhere.
       let ai = await confirmAiSkill(client, vars.action_id);
       const post = async (threadIds: string[], key: string) => {
-        const data = await api
+        let data = await api
           .post<RunsStarted>(
             `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
             // One email left is checked against its own section; several, against whichever they are in.
@@ -300,6 +301,8 @@ export function useRunAction() {
             void client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY });
             throw error;
           });
+        // The AI is a model on this computer: the run waits for this page to ask it.
+        if (data.local_job && asked === answerGeneration()) data = await runSkillJob(client, data, data.local_job);
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
         // answer, and the labels and sections of the inbox it was asked from.
         if (asked !== answerGeneration()) throw new NotConfirmed("Dropped: somebody else is here now.");

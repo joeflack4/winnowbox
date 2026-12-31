@@ -59,6 +59,7 @@ begin
   delete from public.owner_alerts where sent_at < now() - interval '90 days';
   delete from public.gmail_connect_states where expires_at < now();
   delete from public.ai_oauth_states where expires_at < now();
+  delete from public.local_ai_jobs where expires_at < now();
 end $$;
 revoke all on function winnowbox_purge() from public;
 grant execute on function winnowbox_purge() to winnowbox_request;

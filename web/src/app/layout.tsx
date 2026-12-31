@@ -18,6 +18,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
 import { AiNoticeDialog } from "@/features/skills/AiNoticeDialog";
+import { LocalAiActivity } from "@/features/local-ai/LocalAiActivity";
 import { runStartedToast } from "@/features/inbox/commands";
 import { cn } from "@/lib/cn";
 import { StatusBanners } from "./banners";
@@ -78,6 +79,7 @@ export function Layout() {
     // Keyed by person, so nothing typed or ticked carries over to someone else.
     <SyncProvider key={user.email} enabled={inbox}>
       <AiNoticeDialog />
+      <LocalAiActivity />
       <RunDetailsProvider>
         <Shell inbox={inbox} />
       </RunDetailsProvider>

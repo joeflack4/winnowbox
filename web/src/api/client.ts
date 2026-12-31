@@ -28,6 +28,8 @@ export interface RequestOptions {
   /** Set false for the two routes that take no key (login, logout). */
   idempotent?: boolean;
   signal?: AbortSignal;
+  /** The request outlives the page (a last word as it closes). */
+  keepalive?: boolean;
 }
 
 export interface ApiResult<T> {
@@ -142,6 +144,7 @@ export async function request<T>(method: Method, path: string, options: RequestO
     credentials: "same-origin",
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
+    keepalive: options.keepalive,
   };
 
   let response = await fetchWithRetries(path, init);

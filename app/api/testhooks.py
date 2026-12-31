@@ -35,6 +35,8 @@ _RESET_TABLES = (
     "actions",
     "settings",
     "classification_rules",
+    "ai_choice",  # a test that chose who answers doesn't leave the next one with it
+    "local_ai_jobs",
 )
 
 

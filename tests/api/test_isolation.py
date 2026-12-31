@@ -25,6 +25,7 @@ PERSONAL_TABLES = (
     "idempotency_keys", "sync_state", "labels_cache", "threads_cache", "fresh_start_runs", "fresh_start_emails",
     "fresh_start_batches", "fresh_start_usage", "sample_mailboxes", "fresh_start_approvals",
     "gmail_connections", "gmail_connect_states", "ai_connections", "ai_choice", "ai_oauth_states",
+    "local_ai_jobs",
 )  # fmt: skip
 
 

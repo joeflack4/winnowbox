@@ -104,3 +104,14 @@ allows it (`app/ai/who.py`).
 
 What is left: a model can be steered by an email into a wrong or misleading answer about that email, or about the
 others in the same request when the word check misses it. The person reads it; nothing acts on it.
+
+## A model on the person's own computer
+
+The model runs where Winnowbox can't see it, and its answer arrives from the person's browser, so it is as untrusted as any model's answer, and could also be written by hand. It gets the same checks and no more power.
+
+- A job (`app/api/local_jobs.py`) is one person's, for named emails of one run. It ends after five minutes of silence, twenty at most, and takes one answer: one retry for a broken one, then the run fails. Another person, a repeat, a late or a cancelled job get the same "no such job".
+- The job holds ids, never text. The prompt is in one response only and is built by the same code as for other models, so nothing the listing doesn't allow is in it. A thread that gives orders is never with another, as above.
+- A few emails go in each request, and an answer is checked against the emails of its own request.
+- The page asks only `127.0.0.1`, on five fixed paths, with no cookie, referrer or redirect (`web/src/features/local-ai/client.ts`). The Content-Security-Policy allows exactly those (`app/main.py`), whatever the port.
+- What this adds to what an attacker could do: script injected into the page (which the policy already works against) could now also send requests to those five paths on the person's computer, on any port, if the browser's permission and the program's CORS let it.
+- Ollama's cloud models are not offered and are refused before anything is sent. What another program on the computer does with the text can't be checked.

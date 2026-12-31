@@ -65,6 +65,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     )
     await conn.execute("delete from gmail_connect_states where expires_at < %s", (now,))
     await conn.execute("delete from ai_oauth_states where expires_at < %s", (now,))
+    await conn.execute("delete from local_ai_jobs where expires_at < %s", (now,))
     await conn.execute("delete from owner_alerts where sent_at < %s", (now - RUN_RETENTION,))
     await purge_sign_in(conn, now=now)
 

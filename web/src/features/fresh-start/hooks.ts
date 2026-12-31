@@ -14,6 +14,7 @@ import type {
   UndoResult,
 } from "@/api/models";
 import { errorMessage } from "@/api/mutations";
+import { localStep } from "@/features/local-ai/jobs";
 import { useToast } from "@/components/ui/toast";
 import { isReading, leftOut, plural } from "./words";
 
@@ -53,11 +54,14 @@ export function useRunDriver() {
   const open = useRef(true);
   const looping = useRef(false);
   const stopped = useRef(false);
+  /** Stops a request to the model on this computer. */
+  const local = useRef<AbortController | null>(null);
 
   useEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
+      local.current?.abort();
     };
   }, []);
 
@@ -71,7 +75,17 @@ export function useRunDriver() {
       let last = "";
       try {
         while (open.current && !stopped.current) {
-          const run = await stepOnce(client, runId);
+          let run: FreshStartRun;
+          if (client.getQueryData<FreshStartOverview>(queryKeys.freshStart)?.local_ai) {
+            local.current = new AbortController();
+            const step = await localStep(runId, local.current.signal);
+            run = step.run;
+            if (step.problem) {
+              storeRun(client, run);
+              setProblem(step.problem);
+              break;
+            }
+          } else run = await stepOnce(client, runId);
           storeRun(client, run);
           void client.invalidateQueries({ queryKey: queryKeys.proposals(runId) });
           if (!isReading(run)) break;
@@ -93,6 +107,7 @@ export function useRunDriver() {
 
   const stop = useCallback(() => {
     stopped.current = true;
+    local.current?.abort();
   }, []);
 
   return { driving, problem, drive, stop };

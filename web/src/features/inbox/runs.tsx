@@ -233,7 +233,7 @@ function RunDetailsDialog({ runId, onClose }: { runId: string; onClose: () => vo
             </section>
           ) : null}
 
-          {isInFlight(data.status) || data.status === "needs_input" ? (
+          {(isInFlight(data.status) || data.status === "needs_input") && !data.skill?.startsWith("winnowbox:") ? (
             <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
               <p className="text-xs text-muted">
                 {data.status === "queued" ? "Not sent to Claude yet. Stop waiting removes it from the queue." : "Cancel stops waiting here. The Claude session may keep going."}

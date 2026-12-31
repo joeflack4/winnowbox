@@ -1302,9 +1302,77 @@ export type paths = {
             cookie?: never;
         };
         get?: never;
-        /** Choose who answers: nobody, or a connected provider (the others can't be chosen yet). */
+        /** Choose who answers: nobody, a connected provider, or a model on the person's own computer (hosted can't be chosen yet). */
         put: operations["chooseAi"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/local-ai/jobs/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the model on the person's computer said. Untrusted; taken once. 409 result_invalid: ask once more. */
+        post: operations["answerLocalJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/local-ai/jobs/{id}/alive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The model is still at work, so the job waits a little longer. */
+        post: operations["keepLocalJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/local-ai/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drop a job. A later answer is refused. */
+        post: operations["cancelLocalJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/local-ai/fresh-start/runs/{id}/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The next request for the model on the person's computer (email text, in this response only). */
+        post: operations["nextLocalFreshStart"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2121,6 +2189,44 @@ export type components = {
             answers?: {
                 [key: string]: components["schemas"]["SkillAnswer"];
             } | null;
+            /**
+             * @description The person's AI is a model on their own computer: what the page asks it. The run waits
+             *     (`applying`) for `POST /api/local-ai/jobs/{id}/answer`. Never stored and never repeated.
+             */
+            local_job?: components["schemas"]["LocalJob"] | null;
+        };
+        LocalRequest: {
+            system: string;
+            user: string;
+            answer_schema: {
+                [key: string]: unknown;
+            };
+            max_tokens: number;
+        };
+        LocalEmail: {
+            thread_id: string;
+            subject: string;
+        };
+        LocalJob: {
+            /** Format: uuid */
+            id: string;
+            request: components["schemas"]["LocalRequest"];
+            emails: components["schemas"]["LocalEmail"][];
+        };
+        LocalAnswerRequest: {
+            text: string;
+        };
+        LocalCancelRequest: {
+            /** @enum {string} */
+            reason: "cancelled" | "failed";
+        };
+        LocalResult: {
+            started?: components["schemas"]["RunsStarted"] | null;
+            fresh_start?: components["schemas"]["FreshStartRun"] | null;
+        };
+        LocalStep: {
+            run: components["schemas"]["FreshStartRun"];
+            job?: components["schemas"]["LocalJob"] | null;
         };
         /** @enum {string} */
         SkillSource: "seed" | "runner" | "typed";
@@ -2399,6 +2505,8 @@ export type components = {
             ai_available: boolean;
             /** @description The person's own AI account reads: no limits of Winnowbox's apply. */
             own_ai: boolean;
+            /** @description The person's model is on their own computer. The page reads the run. */
+            local_ai?: boolean;
             provider: components["schemas"]["FreshStartProvider"];
             demo: components["schemas"]["FreshStartDemo"];
             max_per_run: number;
@@ -5003,6 +5111,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    answerLocalJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    keepLocalJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    cancelLocalJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    nextLocalFreshStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalStep"];
                 };
             };
             401: components["responses"]["Unauthorized"];
