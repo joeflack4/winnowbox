@@ -1,5 +1,5 @@
 import { EMAIL, PASSWORD, expect, httpError, test } from "../helpers/app";
-import { openPage, row, section, sectionTitles } from "../helpers/ui";
+import { openPage, row, saved, section, sectionTitles } from "../helpers/ui";
 
 type Page = import("@playwright/test").Page;
 
@@ -31,6 +31,7 @@ test("moving a label up in Settings moves its sections in the inbox, AI section 
 test("the order stays after a reload", async ({ page }) => {
   await page.getByRole("button", { name: "Move receipts up" }).click();
   await expect(page.getByRole("button", { name: "Move receipts down" })).toBeEnabled();
+  await saved(page);
   await page.reload();
   await expect(order(page).getByRole("listitem").filter({ hasText: "receipts" })).toBeVisible();
   await openPage(page, "Inbox");

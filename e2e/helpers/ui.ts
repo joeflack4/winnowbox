@@ -1,6 +1,6 @@
 // Locators and small flows, all by role and visible name (what the owner sees), never by CSS class.
 import { randomUUID } from "node:crypto";
-import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page, type Request } from "@playwright/test";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -13,8 +13,37 @@ export async function openInbox(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: "Sync" })).toBeEnabled();
 }
 
+/** Changes a page has sent and not heard back about. */
+const unsaved = new WeakMap<Page, Set<Request>>();
+
+/** Wait until every change the page has sent is answered: loading a page cuts off one still on its way. A list saves
+ * quick moves one after another, so nothing may be on its way for a moment, not just once. */
+export async function saved(page: Page): Promise<void> {
+  const waiting = () => unsaved.get(page)?.size ?? 0;
+  if (!unsaved.has(page)) return;
+  await expect(async () => {
+    for (let i = 0; i < 4; i += 1) {
+      expect(waiting(), "changes still being saved").toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }).toPass({ timeout: 10_000 });
+}
+
+function watchChanges(page: Page): void {
+  if (unsaved.has(page)) return;
+  const sent = new Set<Request>();
+  unsaved.set(page, sent);
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && !request.url().endsWith("/api/sync")) sent.add(request);
+  });
+  page.on("requestfinished", (request) => sent.delete(request));
+  page.on("requestfailed", (request) => sent.delete(request));
+}
+
 /** Open one of the other pages through the main navigation, as the owner would. */
 export async function openPage(page: Page, name: "Inbox" | "Actions" | "Runs" | "Classification" | "Settings"): Promise<void> {
+  watchChanges(page);
+  await saved(page);
   await page.goto(name === "Inbox" ? "/" : `/${name.toLowerCase()}`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   if (name === "Inbox") await expect(page.getByRole("heading", { level: 2, name: /^Uncategorized/ })).toBeVisible();
