@@ -38,7 +38,7 @@ Claude never files an email by itself. It adds a label with a question mark, lik
 
 The question mark is an ordinary Gmail label, so you can see what's waiting in Gmail as well.
 
-Prefer another AI? [Connect your own account](docs/PRIVACY.md#your-own-ai-account) under **Settings, Your AI**, and **Classify** asks it instead, a few emails at a time, with the same question-mark suggestions.
+Prefer another AI? [Connect your own account](docs/PRIVACY.md#your-own-ai-account) under **Settings, Your AI**, and **Classify** asks it instead, a few emails at a time, with the same question-mark suggestions. It can also be a model on your own computer (Ollama, LM Studio).
 
 [![Morning briefing sits in the purple ?news group. Confirm is clicked and it moves to news.](docs/media/confirm.webp)](docs/media/confirm.mp4)
 

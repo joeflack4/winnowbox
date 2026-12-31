@@ -21,6 +21,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from app import skill_library
+from app.ai.local import LOCAL_LABEL
 from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
 from app.domain.batching import pack
@@ -353,7 +354,9 @@ async def _queue_chunk(
             if apart:  # counted under the queue's lock, so that two clicks at once can't both fill the last place
                 await lock_queue(conn)
                 cur = await conn.execute(
-                    "select count(*) as n from runs where apart and status = any(%s)", (["queued", *IN_FLIGHT],)
+                    # one waiting for a model on the person's own computer takes none of the runner's places
+                    "select count(*) as n from runs where apart and status = any(%s) and ai is distinct from %s",
+                    (["queued", *IN_FLIGHT], LOCAL_LABEL),
                 )
                 busy: Any = await cur.fetchone()
                 if busy["n"] >= MAX_APART_RUNS:

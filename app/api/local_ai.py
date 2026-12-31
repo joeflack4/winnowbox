@@ -18,7 +18,7 @@ from psycopg import AsyncConnection
 from app import skill_library
 from app.ai.local import LocalProvider
 from app.ai.who import Use, who_answers
-from app.api import local_jobs
+from app.api import local_classify, local_jobs
 from app.api import schemas as s
 from app.api.common import Cfg, Gm, answer, gmail_guard, own_connection, session_router
 from app.api.freshstart import _db, _limits, _run_or_404, _run_view
@@ -135,7 +135,9 @@ async def answer_job(id: UUID, request: Request, body: s.LocalAnswerRequest, con
         job = await local_jobs.attempt(conn, id, now=clock.now())
     if job is None:
         raise _gone()
-    if job.kind == "skill":
+    if job.data.get("classify"):
+        result = s.LocalResult(started=await local_classify.answer_job(request, config, job, body.text))
+    elif job.kind == "skill":
         result = await _answer_skill(request, config, job, body.text)
     else:
         result = await _answer_fresh(request, job, body.text)
@@ -165,10 +167,19 @@ async def cancel_job(id: UUID, request: Request, body: s.LocalCancelRequest, con
         job = await local_jobs.take(conn, id)
         if job is None:
             raise _gone()
+        # "unusable": the model couldn't do these emails (too long, too slow, nothing readable). For Classify that
+        # counts like a chosen AI's refusal: asked about one at a time, then last.
+        classify = bool(job.data.get("classify"))
+        error = f"local_ai_{'failed' if body.reason == 'unusable' else body.reason}"
+        if classify and body.reason == "unusable":
+            error = "result_invalid"
         if job.kind == "skill":
-            await end_run(conn, job.run_id, error=f"local_ai_{body.reason}")
+            await end_run(conn, job.run_id, error=error)
     if job.kind == "skill":
-        return answer(s.LocalResult(started=await _started(request, config, job.run_id)), headers=_NO_STORE)
+        started = await _started(request, config, job.run_id)
+        if classify and error == "result_invalid" and len(job.data["sent"]) > 1:
+            started.retry_thread_ids = job.data["sent"]
+        return answer(s.LocalResult(started=started), headers=_NO_STORE)
     db, run_id = _db(request), UUID(job.run_id)
     await fresh_local.give_back(db, run_id, job.data)
     return answer(s.LocalResult(fresh_start=_run_view(await _run_or_404(db, run_id))), headers=_NO_STORE)

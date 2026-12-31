@@ -1,9 +1,9 @@
 // A model on the person's own computer (web/src/features/local-ai), against a stand-in for Ollama and LM Studio.
 // What the owner does: set it up in Settings, run a skill and Fresh Start, and read what went wrong.
 import type { Page } from "@playwright/test";
-import { expect, httpError, test } from "../helpers/app";
+import { expect, httpError, PASSWORD, test } from "../helpers/app";
 import { LocalModel } from "../helpers/local-model";
-import { openInbox, openRowMenu, row } from "../helpers/ui";
+import { openInbox, openRowMenu, row, toasts } from "../helpers/ui";
 
 const LUNCH = "Lunch on Thursday?";
 
@@ -143,5 +143,114 @@ test.describe("in Safari", () => {
     await page.goto("/settings");
     await expect(card(page)).toContainText("Safari blocks it");
     await expect(card(page).getByRole("button", { name: "Test" })).toHaveCount(0);
+  });
+});
+
+test.describe("Classify on a model on your own computer", () => {
+  test.use({ signedIn: false });
+
+  test("a new account sets up its computer, Classify all says how many requests, goes five at a time, and stops when told", async ({ page }) => {
+    test.setTimeout(120_000); // the whole sample inbox, a few emails at a time
+    await page.goto("/signup");
+    await page.getByLabel("Email").fill("local-sorter@example.com");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("checkbox", { name: /inbox/i }).check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await nav.getByRole("link", { name: "Settings" }).click();
+    await test_(page);
+    await card(page).getByRole("button", { name: "Use this model" }).click();
+    await expect(card(page)).toContainText("qwen3.5:4b on this computer is in use");
+    await nav.getByRole("link", { name: "Inbox" }).click();
+
+    // Two ticked emails: one request to the computer, and no question first.
+    const boxes = page.getByRole("checkbox", { name: /^Select / });
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
+    await page.getByRole("region", { name: "Bulk actions" }).getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: /^Classify/ }).click();
+    await expect(toasts(page)).toContainText(/to confirm|marked done/);
+
+    model.delay = 700;
+    const all = page.getByRole("button", { name: "Classify all" });
+    await all.click();
+    const question = page.getByRole("alertdialog", { name: "Classify all with your computer's model?" });
+    await expect(question).toContainText(/\d+ emails, about \d+ requests to your computer.*shows after the first answers/);
+    await expect(question).not.toContainText(/\$|limit/);
+    const before = model.asked().length;
+    await question.getByRole("button", { name: "Classify all" }).click();
+    expect(before).toBeLessThanOrEqual(1);
+    // Progress, with the time left once an answer has come.
+    await expect(page.getByText(/\d+ left, (less than a minute|about \d+ min|\d+m)/).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 }); // a phone's header still fits
+    await page.getByRole("button", { name: "Stop Classify all" }).click();
+    await expect(toasts(page)).toContainText("You stopped it");
+    await expect(page.getByRole("button", { name: "Stop Classify all" })).toHaveCount(0);
+    const stopped = model.asked().length;
+    await expect(page.getByRole("button", { name: /Confirm/ }).first()).toBeVisible();
+
+    model.delay = 0;
+    await all.click();
+    await expect(question).toContainText(/Roughly (less than a minute|about \d+ min), going by last time/);
+    await question.getByRole("button", { name: "Classify all" }).click();
+    await expect(toasts(page)).toContainText("Classify all finished", { timeout: 60_000 });
+    const calls = model.asked().slice(stopped).map((call) => (JSON.parse((JSON.parse(call.body) as { messages: { content: string }[] }).messages[1]!.content) as { emails: unknown[] }).emails.length);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(Math.max(...calls)).toBeLessThanOrEqual(5);
+  });
+});
+
+test.describe("Classify on a model that can't be asked", () => {
+  test.use({ signedIn: false });
+
+  test("says so before anything starts, keeps the way to the setup in reach, and saves no pace from a stopped request", async ({ page, allowConsole }) => {
+    allowConsole(/./); // the program that isn't there
+    await page.goto("/signup");
+    await page.getByLabel("Email").fill("no-model@example.com");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("checkbox", { name: /inbox/i }).check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await nav.getByRole("link", { name: "Settings" }).click();
+    await test_(page);
+    await card(page).getByRole("button", { name: "Use this model" }).click();
+    await expect(card(page)).toContainText("is in use");
+    await nav.getByRole("link", { name: "Inbox" }).click();
+    const asks: string[] = [];
+    page.on("request", (request) => void (request.url().endsWith("/api/classify-all") && asks.push(request.url())));
+    const all = page.getByRole("button", { name: "Classify all" });
+    const start = async () => {
+      await all.click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Classify all" }).click();
+    };
+
+    // Stopped while the first request is out: there is no pace to go by next time.
+    model.delay = 4000;
+    await start();
+    await expect.poll(() => model.asked().length).toBe(1);
+    await page.getByRole("button", { name: "Stop Classify all" }).click();
+    await expect(toasts(page)).toContainText("You stopped it");
+    await all.click();
+    await expect(page.getByRole("alertdialog")).toContainText("shows after the first answers");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+
+    // The program is gone: the message and the card are both there, and the card's link can be pressed.
+    model.delay = 0;
+    model.behaviour = "closed";
+    await start();
+    await expect(toasts(page)).toContainText("Classify all stopped");
+    await activity(page).getByRole("link", { name: "Open the setup" }).click();
+    await expect(page).toHaveURL(/\/settings/);
+    await nav.getByRole("link", { name: "Inbox" }).click();
+
+    // This browser has no model set up: said at the click, with no question and no request.
+    await page.evaluate(() => window.localStorage.removeItem("winnowbox:local-ai"));
+    await page.reload();
+    const before = asks.length;
+    await all.click();
+    await expect(activity(page)).toContainText("No model is set up in this browser");
+    await expect(activity(page).getByRole("link", { name: "Open the setup" })).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    expect(asks.length).toBe(before);
   });
 });

@@ -178,7 +178,7 @@ async def run(
     if model is not None:
         return _with_answers(request, await answered_now(model))
     if classify is not None and classify.label != DEFAULT_AI:
-        return await answered_now(None)
+        return _with_answers(request, await answered_now(None))
 
     async with own_connection(request) as conn:
         await require_loaded(conn, config, gmail)
@@ -247,13 +247,22 @@ async def classify_all(
             expected()
             return said(
                 await classify_on_model(
-                    request, config, gmail, classify, None, None, None, deadline=deadline, skip=skip
+                    request,
+                    config,
+                    gmail,
+                    classify,
+                    None,
+                    None,
+                    None,
+                    deadline=deadline,
+                    skip=skip,
+                    asks_local=body is not None and body.asks_local,
                 )
             )
 
         short = ShortConnection(partial(own_connection, request), request.state.user.id)
         try:
-            return await idempotent(request, cast(AsyncConnection[Any], short), key, on_model)
+            return _with_answers(request, await idempotent(request, cast(AsyncConnection[Any], short), key, on_model))
         finally:
             await short.rollback()
 

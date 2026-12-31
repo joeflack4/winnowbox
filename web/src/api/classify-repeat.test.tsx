@@ -152,6 +152,24 @@ describe("Classify repeats while the server says threads remain", () => {
     expect(data?.runs).toHaveLength(3);
   });
 
+  it("on a model on this computer, what it can't do with email that gives orders doesn't count as three in a row", async () => {
+    let calls = 0;
+    server.use(
+      http.post("/api/classify-all", () => {
+        calls += 1;
+        const bad = { ...run(`run_${calls}`, [`t${calls}`]), status: "failed", error: { code: "result_invalid", message: "No." } };
+        // Four such requests come first, as the server sends them, and then the ordinary mail.
+        return HttpResponse.json({ runs: [bad], archived: [], inbox_patch: empty(), remaining: calls < 6 ? 6 - calls : 0, ai: "own:Your computer", apart: calls <= 4 }, { status: 202 });
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync();
+    });
+    expect([calls, data?.stopped]).toEqual([6, undefined]);
+  });
+
   it("Stop makes no further request, and an error half-way says what was done", async () => {
     let calls = 0;
     let stop: () => void = () => {};

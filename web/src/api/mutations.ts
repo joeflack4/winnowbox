@@ -23,7 +23,9 @@ import type {
   ThreadResult,
 } from "./models";
 import { beginPending, endPending } from "./pending";
-import { runSkillJob } from "@/features/local-ai/jobs";
+import { cannotAsk } from "@/features/local-ai/client";
+import { LOCAL_AI, saveClassifyPace } from "@/features/local-ai/config";
+import { runClassifyJob, runSkillJob, sayCannot } from "@/features/local-ai/jobs";
 
 /** What a `send` function gets: the key to put on the request. One per click. */
 export interface SendContext {
@@ -201,6 +203,9 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   if (data.answers || (data.ai && data.ai !== "default")) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
 }
 
+/** Emails in one call to a chosen AI (`GROUP` in app/api/classify_ai.py). */
+export const AI_GROUP = 5;
+
 /** Most repeats of one click (a safety net: a request takes at most 300 emails, and each repeat handles some). */
 const MAX_REPEATS = 300;
 
@@ -224,6 +229,9 @@ const MAX_BAD_ANSWERS = 3;
 /** How many of the latest answers in a row were bad, counting on from ``before``. */
 function badInARow(data: RunsStarted, before: number): number {
   if (!onTheirAi(data)) return 0;
+  // On this computer, email that gives orders has a request to itself, first: what the model can't do with it says
+  // nothing about the rest. The server allows five such requests in ten minutes, which is its own limit.
+  if (data.apart) return before;
   return data.runs.reduce((count, run) => (isBadAnswer(run) ? count + 1 : run.status === "completed" ? 0 : count), before);
 }
 
@@ -326,12 +334,18 @@ export function useRunAction() {
       let ai = await confirmAiSkill(client, vars.action_id);
       const actions = client.getQueryData<Action[]>(queryKeys.actions);
       if (actions?.find((a) => a.id === vars.action_id)?.handler === "classify") ai = classifyAi(client);
+      const local = ai === LOCAL_AI && actions?.find((a) => a.id === vars.action_id)?.handler === "classify";
+      const cannot = local ? cannotAsk() : null;
+      if (cannot) {
+        sayCannot(cannot); // said, with the way to the setup, before anything is asked for
+        throw new NotConfirmed(cannot);
+      }
       const post = async (threadIds: string[], key: string) => {
         let data = await api
           .post<RunsStarted>(
             `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
             // One email left is checked against its own section; several, against whichever they are in.
-            { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null, ...(ai ? { ai } : {}) },
+            { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null, ...(ai ? { ai } : {}), ...(local ? { asks_local: true } : {}) },
             { idempotencyKey: key },
           )
           .catch((error: unknown) => {
@@ -341,7 +355,9 @@ export function useRunAction() {
             throw error;
           });
         // The AI is a model on this computer: the run waits for this page to ask it.
-        if (data.local_job && asked === answerGeneration()) data = await runSkillJob(client, data, data.local_job);
+        if (data.local_job && asked === answerGeneration()) {
+          data = local ? await runClassifyJob(client, data, data.local_job) : await runSkillJob(client, data, data.local_job);
+        }
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
         // answer, and the labels and sections of the inbox it was asked from.
         if (asked !== answerGeneration()) throw new NotConfirmed("Dropped: somebody else is here now.");
@@ -371,38 +387,67 @@ export function useClassifyAll() {
   const client = useQueryClient();
   const [remaining, setRemaining] = useState<number | null>(null);
   const [stopping, setStopping] = useState(false);
+  /** Roughly how long the rest will take on this computer, from the requests so far. */
+  const [left, setLeft] = useState<number | null>(null);
   const stop = useRef(false);
+  const asking = useRef<AbortController | null>(null);
   const mutation = useApiMutation<number | void, RunsStarted>({
     send: async (maxCalls, ctx) => {
       let ai = classifyAi(client);
       stop.current = false;
       setStopping(false);
-      const post = (key: string, skip: string[] = []) =>
-        api
+      asking.current = new AbortController();
+      const asked = answerGeneration();
+      // How long the requests took whose answer was used: a stopped or failed one says nothing about the pace.
+      let took = 0;
+      let jobs = 0;
+      const post = (key: string, skip: string[] = []) => {
+        const began = Date.now();
+        return api
           .post<RunsStarted>(
             "/api/classify-all",
-            { ...(skip.length > 0 ? { skip_thread_ids: skip } : {}), ...(ai ? { ai } : {}) },
+            { ...(skip.length > 0 ? { skip_thread_ids: skip } : {}), ...(ai ? { ai } : {}), ...(ai === LOCAL_AI ? { asks_local: true } : {}) },
             { idempotencyKey: key },
           )
           .catch((error: unknown) => {
             void client.invalidateQueries({ queryKey: queryKeys.status }); // perhaps who classifies changed
             throw error;
+          })
+          .then(async (data) => {
+            // The AI is a model on this computer: this page asks it, and the next request waits for that.
+            if (!data.local_job || asked !== answerGeneration()) return data;
+            const done = await runClassifyJob(client, data, data.local_job, asking.current?.signal);
+            if (asked !== answerGeneration()) throw new NotConfirmed("Dropped: somebody else is here now.");
+            const waiting = new Set(data.runs.filter((run) => run.status === "applying").map((run) => run.id));
+            if (done.runs.some((run) => waiting.has(run.id) && run.status === "completed")) {
+              took += Date.now() - began;
+              jobs += 1;
+              saveClassifyPace(took / jobs);
+            }
+            return done;
           });
+      };
       try {
         const seq = nextSeq();
         const first = await post(ctx.key);
         ai = first.ai ?? ai;
         applyRunsStarted(client, first, seq);
         // What was dealt with or held back is not asked about again, or it would be read over and over.
-        return await repeatWhileRemaining(client, first, (handled, key) => post(key, [...handled]), {
-          onProgress: setRemaining,
+        const data = await repeatWhileRemaining(client, first, (handled, key) => post(key, [...handled]), {
+          onProgress: (waiting) => {
+            setRemaining(waiting);
+            setLeft(jobs > 0 ? (took / jobs) * Math.ceil(waiting / AI_GROUP) : null);
+          },
           // On their own AI an error half-way says what was done. Claude's goes as it did.
           keepPartial: onTheirAi(first),
           stopped: () => stop.current,
           maxCalls: maxCalls ?? undefined,
         });
+        // A request under way on this computer is stopped too, and may have been the last.
+        return ai === LOCAL_AI && stop.current ? { ...data, stopped: "You stopped it." } : data;
       } finally {
         setRemaining(null);
+        setLeft(null);
       }
     },
     errorTitle: "Couldn't start classification",
@@ -411,8 +456,9 @@ export function useClassifyAll() {
   const stopNow = useCallback(() => {
     stop.current = true;
     setStopping(true);
+    asking.current?.abort(); // a model on this computer can take minutes: don't wait for it
   }, []);
-  return { ...mutation, remaining, stopping, stop: stopNow };
+  return { ...mutation, remaining, left, stopping, stop: stopNow };
 }
 
 interface SendVars {

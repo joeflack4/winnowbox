@@ -39,6 +39,8 @@ export type RunsStarted = S["RunsStarted"] & {
   stopped?: string;
   /** Set by the page: emails a shared call left out because one gives orders to an AI. */
   left_out?: string[];
+  /** A model on this computer was given email that gives orders (``LocalJob.apart``). */
+  apart?: boolean;
 };
 export type JobArgs = S["JobArgs"];
 export type Posting = S["Posting"];
