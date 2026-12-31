@@ -30,6 +30,7 @@ from psycopg import AsyncConnection
 
 from app.core.db import OWNER_ID
 from app.domain.models import ThreadHeader
+from app.fresh_start.detect import forget_checked
 from app.gmail.base import GmailLabel
 
 __all__ = [
@@ -338,6 +339,7 @@ def forget_memory(user_id: UUID | None = None) -> None:
     """Drop one person's headers (their account is gone), or everybody's, as a restart does."""
     for place in [p for p in _memory if user_id is None or p[-1] == user_id]:
         del _memory[place]
+    forget_checked()  # what was worked out from their rows goes too (everybody's: it is cheap to redo)
 
 
 async def keeps_on_server(conn: Conn) -> bool:

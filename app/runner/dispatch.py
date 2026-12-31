@@ -106,15 +106,20 @@ async def expire_stale(conn: AsyncConnection[Any], *, config: Config, now: datet
         )
 
 
+async def lock_queue(conn: AsyncConnection[Any]) -> None:
+    """One person's queue, for the rest of this transaction: counting and then writing is safe under it."""
+    await conn.execute(
+        "select pg_advisory_xact_lock(%s, hashtext(coalesce(current_setting('app.user_id', true), '')))",
+        (_QUEUE_LOCK,),
+    )
+
+
 async def claim_next(
     conn: AsyncConnection[Any], *, config: Config, now: datetime, to_status: str, fired: bool
 ) -> tuple[str, str] | None:
     """Move the oldest queued run to ``to_status`` if there is room. Commits. Returns ``(run_id, nonce)``."""
     await conn.commit()
-    await conn.execute(
-        "select pg_advisory_xact_lock(%s, hashtext(coalesce(current_setting('app.user_id', true), '')))",
-        (_QUEUE_LOCK,),
-    )
+    await lock_queue(conn)
     await expire_stale(conn, config=config, now=now)
     cur = await conn.execute(
         "select count(*) filter (where status = any(%s)) as busy,"
@@ -235,20 +240,22 @@ async def drain(
     now: datetime,
     context: FireContext | None = None,
     gmail: GmailClient | None = None,
-) -> None:
-    """Fire queued runs while there is room. Commits.
+    until: float | None = None,
+) -> bool:
+    """Fire queued runs while there is room, until ``until`` (``monotonic``). Commits. ``False`` when a start didn't
+    go through (no answer, or put back) or the time is up: the caller shouldn't go on trying.
 
     Raises ``ApiError`` 502 only when the runner refuses a run of ``context`` (the click that asked for it)."""
     if runner.name == "local":  # its script takes jobs itself (``service.next_queued_job``)
-        return
+        return True
     context = context or FireContext()
-    deadline = monotonic() + DRAIN_BUDGET_SECONDS
+    deadline = monotonic() + DRAIN_BUDGET_SECONDS if until is None else until
     while True:
         if not await ready_to_rebuild(conn, config, gmail):
-            return
+            return False
         claimed = await claim_next(conn, config=config, now=now, to_status="firing", fired=runner.name == "routine")
         if claimed is None:
-            return
+            return True
         run_id, nonce = claimed
         spec = await _spec_for(conn, run_id, nonce, context, config)
         await conn.commit()
@@ -257,15 +264,15 @@ async def drain(
                 checked = await _library_spec(spec, runner, config, gmail)
             except GmailError:  # Gmail's trouble, not the email's: back in the queue, a few times
                 await _refused(conn, run_id, now, "mail_not_read")
-                return
+                return False
             if isinstance(checked, str):
                 await _fail(conn, run_id, now, checked)
                 if monotonic() >= deadline:
-                    return
+                    return False
                 continue
             spec = checked
         if not await _fire(conn, runner, spec, context, now) or monotonic() >= deadline:
-            return
+            return False
 
 
 async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmail: GmailClient | None) -> JobSpec | str:

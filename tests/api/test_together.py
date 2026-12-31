@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import replace
@@ -9,12 +10,15 @@ from typing import Any
 
 from app import skill_library
 from app.domain.batching import pack
-from app.runner.base import RunnerUnavailable, StartResult
+from app.fresh_start import detect
+from app.gmail.headerstore import forget_memory
+from app.runner import service
+from app.runner.base import RunnerTimeout, RunnerUnavailable, StartResult
 from app.skill_library.answers import check_answer
-from tests.api.runhelpers import install_recorder
+from tests.api.runhelpers import advance, freeze, install_recorder
 from tests.api.test_skill_library import add, start
 from tests.api.test_skill_model import CONTRACT, INJECTION, LUNCH, real_owner
-from tests.conftest import Wb, WbFactory
+from tests.conftest import Wb, WbFactory, patch
 
 
 def test_pack_keeps_every_email_and_splits_on_count_and_text() -> None:
@@ -158,3 +162,73 @@ def test_more_dates_than_are_shown_are_cut_not_thrown_away() -> None:
     entry = {"thread_id": "a", "title": "t", "date": "2027-01-01", "quote": "q"}
     answer = check_answer("calendar", {"entries": [entry] * 53}, ["a"])
     assert (len(answer["entries"]), answer["more_entries"]) == (50, 3)
+
+
+async def one_at_a_time(wb: Wb) -> dict[str, Any]:
+    data = {"label": "Mine", "icon": "mail", "skill": "my-skill", "extra_prompt": "", "input_mode": "ref"}
+    body: dict[str, Any] = data | {"visibility": {"type": "all"}, "draft": False, "together": False}
+    mine: dict[str, Any] = (await wb.post("/api/actions", body)).json()
+    return mine
+
+
+async def test_once_a_start_gets_no_answer_or_takes_too_long_the_rest_are_only_queued(wb: Wb) -> None:
+    mine = await one_at_a_time(wb)
+    recorder = install_recorder(wb)
+
+    async def unanswered(job: Any) -> StartResult:
+        recorder.jobs.append(job)
+        raise RunnerTimeout("no answer")
+
+    recorder.start = unanswered  # type: ignore[method-assign]
+    r = await start(wb, mine, [LUNCH, CONTRACT, "t11"])
+    assert r.status_code == 202 and len(recorder.jobs) == 1
+    assert sorted(run["status"] for run in r.json()["runs"]) == ["queued", "queued", "unknown"]
+
+    for run in r.json()["runs"]:  # (reading the runs would move the queue on)
+        await wb.post(f"/api/runs/{run['id']}/cancel")
+    recorder = install_recorder(wb)
+    clock_ticks = iter([0.0, 0.0, 30.0, 30.0, 30.0, 30.0])  # the first start took half a minute
+    patch(service, "monotonic", lambda: next(clock_ticks))
+    assert (await start(wb, mine, ["t13", "t16", "t17"])).status_code == 202
+    assert len(recorder.jobs) == 1
+
+
+async def test_two_clicks_at_once_cannot_pass_the_limit_on_runs_apart(make_wb: WbFactory) -> None:
+    wb, _ = await real_owner(make_wb)
+    ids = await mail(wb, [f"Spam <s{n}@x.example>" for n in range(10)], "c")
+    install_recorder(wb, name="routine", state="connected")
+    action = await wb.action_id("classify-emails")
+    section = next(s["key"] for s in (await wb.inbox())["sections"] if ids[0] in s["thread_ids"])
+    both = await asyncio.gather(
+        *(
+            wb.post(f"/api/actions/{action}/run", {"thread_ids": half, "section_key": section})
+            for half in (ids[:5], ids[5:])
+        )
+    )
+    assert sum(len(r.json()["runs"]) for r in both) == 5
+    assert sum(len(r.json()["held_thread_ids"]) for r in both) == 5
+
+
+async def test_held_email_is_tried_before_what_was_tried_already(make_wb: WbFactory) -> None:
+    wb, _ = await real_owner(make_wb)
+    ids = await mail(wb, [f"Spam <s{n}@x.example>" for n in range(8)], "h")
+    install_recorder(wb, name="routine", state="connected")
+    action = await wb.action_id("classify-emails")
+    section = next(s["key"] for s in (await wb.inbox())["sections"] if ids[0] in s["thread_ids"])
+    body = {"thread_ids": ids, "section_key": section}
+    freeze()
+    first = (await wb.post(f"/api/actions/{action}/run", body)).json()
+    held = set(first["held_thread_ids"])
+    assert len(held) == 3
+    for run in first["runs"]:
+        await wb.post(f"/api/runs/{run['id']}/cancel")
+    advance(60)
+    again = (await wb.post(f"/api/actions/{action}/run", body)).json()
+    assert held <= {t for run in again["runs"] for t in run["thread_ids"]}
+
+
+async def test_what_was_worked_out_from_rows_keeps_no_words_and_goes_with_the_mail(wb: Wb) -> None:
+    await wb.inbox()
+    assert detect._CHECKED and all(len(key) == 32 for key in detect._CHECKED)
+    forget_memory()
+    assert not detect._CHECKED
