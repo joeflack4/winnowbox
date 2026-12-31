@@ -281,6 +281,9 @@ Keep option E, the local runner, as the documented fallback, and option B as the
 - `kind` is `skill`, `list_skills` or `propose_skill_update`.
 - `threads[].text` is email content. The saved prompt marks it as data. When it is omitted, the session reads the thread through the Gmail connector by `id`.
 - A bulk action is one job spec with many threads, at most 50. More than that is split into several runs.
+- Each action says **Several emails in one go** (the default) or **One email at a time** (`actions.together`, migration 0021), and the second makes one run per email. Some can only take one, whatever the setting (`app/domain/actions.py`): Apply to jobs, Organize, List job postings and Draft a reply.
+- A library skill's model reads only what it is handed, so its emails are also split to keep each text whole: whatever doesn't fit goes in a further call. A Claude session reads by ID anything its job spec has no room for, so text doesn't split those runs.
+- Email that seems to give orders to an AI never shares a run with other email. It goes in runs apart, grouped by sender, at most 5 active at once (`runs.apart`); the rest are returned in `held_thread_ids` and left as they are. It is checked message by message against whatever the server has read, so with Reference only, or past the read limits, against sender and subject alone.
 
 **Saved prompt of the routine** (kept in `docs/runner/ROUTINE_PROMPT.md`; the owner pastes it once):
 
@@ -567,7 +570,7 @@ It appears when at least one thread is checked: "N selected", then, left to righ
 - **Move to group:** replace the selection's groupable labels with one label, or move them to Uncategorized.
 - **Label:** the same multi-select menu as on a row (§9.5), with three states for several emails: all, some, none. Clicking "some" applies the label to all of them.
 - **Archive.**
-- **Actions:** only actions allowed for every checked row. A skill action becomes one run for all of them.
+- **Actions:** only actions allowed for every checked row. A skill action becomes as few runs as its setting and limits allow (§4.4). Over 3 AI calls, the bar says how many and asks first. If a click gets only part of the way, the emails not reached stay ticked and the bar says how many were done.
 - **Delete** (asks once, with the count), last of the action buttons, then **Clear.**
 
 **Where it sits.** On a phone (under 640 px) it stays at the bottom, as before. On a tablet or desktop (640 px and wider) it sits at the top, directly below the navbar, sticky, in the strip where the "N emails in your inbox" line is: the strip has one fixed height, so the list does not jump when the bar appears and the bar never covers the row being ticked. An email opened under its row scrolls clear of the navbar and the bar.

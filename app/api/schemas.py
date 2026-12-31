@@ -317,6 +317,7 @@ class ThreadSummary(Model):
     sender_kind: SenderKind = "other"
     counterpart: str | None = None  # the address behind you_and and to
     organize_text: str | None = None  # omitted unless the stage is copy
+    orders_ai: bool = False  # sender or subject seems to give orders to an AI (the text is checked when run)
 
 
 class RunSummary(Model):
@@ -530,6 +531,8 @@ class Action(Model):
     draft: bool
     forced: bool
     position: int
+    together: bool
+    per_call_limit: int
 
 
 class ActionInput(StrictModel):
@@ -540,6 +543,7 @@ class ActionInput(StrictModel):
     input_mode: InputMode
     visibility: Visibility
     draft: bool
+    together: bool = True
 
 
 class ActionPatch(StrictModel):
@@ -550,6 +554,7 @@ class ActionPatch(StrictModel):
     input_mode: InputMode | None = None
     visibility: Visibility | None = None
     draft: bool | None = None
+    together: bool | None = None
     # Use ``model_fields_set`` to tell "omitted" from an explicit null (``skill`` may be cleared).
 
 
@@ -572,6 +577,11 @@ class RunActionRequest(StrictModel):
     args: JobArgs | None = None
 
 
+class ClassifyAllRequest(StrictModel):
+    #: Threads an earlier request of the same click did not start: not read again.
+    skip_thread_ids: Annotated[list[ThreadIdStr], Field(max_length=5000)] = []
+
+
 class RunError(Model):
     code: str
     message: str
@@ -584,7 +594,7 @@ class RunOutcome(Model):
 
 
 SkillAnswerType = Literal["text", "list", "calendar", "table", "reply_draft"]
-SkillReads = Literal["email", "conversation", "selected_emails"]
+SkillReads = Literal["email", "conversation", "selected_emails", "selected_conversations"]
 
 
 class AnswerItem(Model):
@@ -619,6 +629,8 @@ class SkillAnswer(Model):
     unchecked_thread_ids: list[str] = []
     cut_thread_ids: list[str] = []
     left_out_thread_ids: list[str] = []
+    more_entries: Annotated[int, Field(ge=0)] = 0
+    unanswered_thread_ids: list[str] = []
     text: str | None = None
     items: list[AnswerItem] | None = None
     entries: list[AnswerEntry] | None = None
@@ -679,6 +691,7 @@ class RunsStarted(Model):
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
     answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
+    held_thread_ids: list[str] = []  # seem to give orders to an AI, and too many such runs are active already
 
 
 class SkillInfo(Model):

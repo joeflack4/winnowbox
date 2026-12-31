@@ -37,6 +37,7 @@ function initial(action: Action | undefined) {
     where: (visibility?.type === "uncategorized" || visibility?.type === "label_prefix" ? visibility.type : "all") as Where,
     prefix: visibility?.type === "label_prefix" ? visibility.prefix : "",
     draft: action?.draft ?? false,
+    together: action?.together ?? true,
   };
 }
 
@@ -62,7 +63,17 @@ function toInput(values: ReturnType<typeof initial>): ActionInput {
     input_mode: values.mode,
     visibility: values.where === "label_prefix" ? { type: "label_prefix", prefix: values.prefix.trim() } : { type: values.where },
     draft: values.draft,
+    together: values.together,
   };
+}
+
+/** Why this skill takes one email per AI call whatever the setting, or null when it can take several. */
+function onlyOneReason(skill: string, action: Action | undefined): string | null {
+  if (skill === "list-job-postings-from-email") return "This skill takes one email per AI call: its list of jobs is for that email alone.";
+  if (action && action.skill === skill && skill.startsWith("winnowbox:") && action.per_call_limit === 1) {
+    return "This skill takes one email per AI call, so nothing from one email ends up in another\u2019s answer. Tick several and each gets its own call.";
+  }
+  return null;
 }
 
 function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
@@ -99,9 +110,12 @@ export function ActionForm({ action, onClose }: ActionFormProps) {
   const create = useCreateAction();
   const update = useUpdateAction();
   const { toast } = useToast();
-  const ids = { label: useId(), skill: useId(), extra: useId(), prefix: useId(), draft: useId(), mode: useId(), where: useId() };
+  const ids = { label: useId(), skill: useId(), extra: useId(), prefix: useId(), draft: useId(), mode: useId(), where: useId(), together: useId() };
   const set = <K extends keyof typeof values>(key: K, value: (typeof values)[K]) => setValues((all) => ({ ...all, [key]: value }));
   const saving = create.isPending || update.isPending;
+  const oneOnly = onlyOneReason(values.skill.trim(), action);
+  /** The most emails a call of this skill takes, when a listing says (a new action has no listing). */
+  const most = action && action.skill === values.skill && action.per_call_limit > 1 ? action.per_call_limit : null;
   const describe = (key: keyof Errors, id: string, hint?: boolean) =>
     [errors[key] ? `${id}-error` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
 
@@ -198,6 +212,40 @@ export function ActionForm({ action, onClose }: ActionFormProps) {
               </label>
             ))}
           </div>
+        </fieldset>
+
+        <fieldset>
+          <legend className="mb-1 text-sm font-medium text-text">When you tick several emails</legend>
+          {oneOnly ? (
+            <p className="rounded-lg border border-border p-2.5 text-xs text-muted">{oneOnly}</p>
+          ) : (
+            <div className="space-y-1.5">
+              {(
+                [
+                  [true, "Several emails in one go", `Faster and cheaper: the emails share AI calls${most ? `, up to ${most} in each` : ""}.`],
+                  [false, "One email at a time", "Can be more careful, as each email gets a call of its own. Slower, and costs more."],
+                ] as const
+              ).map(([value, label, help]) => (
+                <label key={label} className="grid cursor-pointer grid-cols-[auto_1fr] items-start gap-x-2.5 rounded-lg border border-border p-2.5 has-[:checked]:border-accent/60 has-[:checked]:bg-accent/5">
+                  <input
+                    type="radio"
+                    name={ids.together}
+                    checked={values.together === value}
+                    onChange={() => set("together", value)}
+                    className="row-span-2 mt-1 accent-accent"
+                  />
+                  <span className="text-sm font-medium">{label}</span>
+                  <span className="col-start-2 text-xs text-muted">{help}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          {!values.skill.startsWith("winnowbox:") ? (
+            <p className="mt-1.5 text-xs text-muted">
+              Emails that seem to give orders to an AI go apart from the others. With Reference only, and for emails Winnowbox
+              hasn&rsquo;t read, it can only check the sender and subject.
+            </p>
+          ) : null}
         </fieldset>
 
         <fieldset>

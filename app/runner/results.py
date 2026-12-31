@@ -51,6 +51,7 @@ from app.gmail.base import (
     GmailLabel,
     GmailNotFound,
     GmailRateLimited,
+    GmailThread,
     GmailUnavailable,
     LabelExists,
 )
@@ -68,7 +69,7 @@ from app.runner.base import (
     SkillAnswerResult,
     SkillsResult,
 )
-from app.runner.jobspec import hash_nonce, library_text, may_run_library
+from app.runner.jobspec import hash_nonce, library_texts, may_run_library
 from app.runner.store import action_handler, build_result_json, fetch_run, transition
 from app.skill_library.answers import AnswerInvalid, check_answer
 from app.skill_library.demo import has_example
@@ -320,7 +321,7 @@ async def _check_mail(run: Run, skill: skill_library.Skill, gmail: GmailClient |
     text), which could not be checked, and which were too long to be handed over whole."""
     flagged: list[str] = []
     unchecked: list[str] = []
-    cut: list[str] = []
+    read: dict[str, GmailThread] = {}
     for thread_id in run.thread_ids:
         try:
             if gmail is None:
@@ -331,8 +332,9 @@ async def _check_mail(run: Run, skill: skill_library.Skill, gmail: GmailClient |
             continue
         if gives_instructions(*(x for m in thread.messages for x in (m.from_, m.subject, message_text(m).text))):
             flagged.append(thread_id)
-        if library_text(skill, thread, len(run.thread_ids))[1]:
-            cut.append(thread_id)
+        read[thread_id] = thread
+    texts = library_texts(skill, list(read.values()))
+    cut = [t for t, (_, was_cut) in zip(read, texts, strict=True) if was_cut]
     return {"flagged_thread_ids": flagged, "unchecked_thread_ids": unchecked, "cut_thread_ids": cut}
 
 

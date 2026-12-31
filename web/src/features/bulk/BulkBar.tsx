@@ -2,9 +2,10 @@ import { useStatus } from "@/api/hooks";
 import { Archive, ChevronDown, CircleAlert, CheckCheck, Eye, EyeOff, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useRef, useState } from "react";
-import type { Label, ThreadResult } from "@/api/models";
+import type { Action, Label, RunsStarted, ThreadResult } from "@/api/models";
 import {
   errorMessage,
+  notReached,
   resultToast,
   summarizeResults,
   useArchive,
@@ -19,14 +20,25 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { runStartedToast } from "@/features/inbox/commands";
+import { HELD_REASON, runStartedToast } from "@/features/inbox/commands";
 import { isIgnored, useIgnore } from "@/features/inbox/ignore";
 import { LabelPicker, LabelPopoverContent } from "@/features/inbox/LabelPicker";
 import { MoveItems } from "@/features/inbox/RowActions";
 import type { BulkBarProps } from "@/features/inbox/slots";
-import { allInAiSections, bulkActionItems, confirmItems } from "./selection-rules";
+import { allInAiSections, bulkActionItems, callsFor, confirmItems } from "./selection-rules";
+
+/** How many calls a click takes, in words. */
+function callsSentence(action: Action, { calls, apart }: { calls: number; apart: number }): string {
+  if (!action.together || action.per_call_limit === 1) return `This takes ${calls} AI calls, one for each email.`;
+  // Only a gallery skill's emails are split by how long they are.
+  if (action.skill?.startsWith("winnowbox:")) return `This takes ${calls} AI calls, or more if the emails are long.`;
+  const note = apart > 0 ? ` That includes ${apart} for emails that seem to give orders to an AI, which go apart.` : "";
+  return `This takes ${calls} AI calls.${note}`;
+}
 
 const CLAUDE_OFF = "Claude is not connected";
+/** More calls than this and the page says how many before starting. */
+const FEW_CALLS = 3;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface Failure {
@@ -37,6 +49,8 @@ interface Failure {
 interface Report {
   attempted: number;
   failures: Failure[];
+  /** Said instead of "could not be changed", for a skill that got part of the way. */
+  done?: number;
 }
 
 /**
@@ -59,6 +73,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
   const [report, setReport] = useState<Report | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [askDelete, setAskDelete] = useState(false);
+  const [askRun, setAskRun] = useState<Action | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
 
   const sectionByKey = useMemo(() => new Map(sections.map((section) => [section.key, section])), [sections]);
@@ -125,15 +140,37 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
     setProblem(null);
     try {
       const sectionKey = items[0]?.sectionKey ?? "";
-      const data = await runAction.mutateAsync({ action_id: actionId, thread_ids: ids, section_key: sectionKey });
-      toast(runStartedToast(label, data, standIn));
-      onClear();
+      // Some skills go in several requests: each names a section of its own first email.
+      const sections = Object.fromEntries(items.map((item) => [item.threadId, item.sectionKey]));
+      const data = await runAction.mutateAsync({ action_id: actionId, thread_ids: ids, section_key: sectionKey, sections });
+      toast(runStartedToast(label, data, standIn, (id) => threads[id]?.subject));
+      const left = unreached(data);
+      if (left.length === 0) return onClear();
+      // Only what wasn't reached stays ticked, so running again doesn't pay for the rest twice.
+      onRetain(left);
+      setReport({ attempted: ids.length, done: ids.length - left.length, failures: left.map((id) => ({ threadId: id, error: whyNot(data, id) })) });
     } catch (error) {
       setProblem(errorMessage(error));
     } finally {
       guard.current = false;
       setWorking(false);
     }
+  };
+
+  /** The ticked emails to keep ticked: none when everything went as asked. */
+  const unreached = (data: RunsStarted) => {
+    const wrong =
+      data.stopped !== undefined ||
+      data.remaining > 0 ||
+      (data.held_thread_ids?.length ?? 0) > 0 ||
+      (data.left_out?.length ?? 0) > 0 ||
+      data.runs.some((run) => run.status === "failed");
+    return wrong ? notReached(ids, data) : [];
+  };
+  const whyNot = (data: RunsStarted, id: string) => {
+    if (data.held_thread_ids?.includes(id)) return HELD_REASON;
+    if (data.left_out?.includes(id)) return "Seems to give orders to an AI, so it was left out. Run it by itself.";
+    return data.stopped ?? data.runs.find((run) => run.status === "failed")?.error?.message ?? "Not reached.";
   };
 
   const stillChecked = new Set(ids);
@@ -150,7 +187,9 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
         <div role="alert" className="mb-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm">
           <p className="flex items-center gap-2 font-medium text-text">
             <CircleAlert aria-hidden className="size-4 shrink-0 text-danger" />
-            {`${shownFailures.length} of ${report.attempted} could not be changed. They stay checked.`}
+            {report.done === undefined
+              ? `${shownFailures.length} of ${report.attempted} could not be changed. They stay checked.`
+              : `${report.done} done, ${shownFailures.length} not reached. ${shownFailures.length === 1 ? "It stays" : "They stay"} checked.`}
           </p>
           <ul className="mt-1.5 max-h-32 list-none space-y-0.5 overflow-y-auto p-0 text-xs text-muted">
             {shownFailures.map((failure) => (
@@ -164,7 +203,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
       {problem ? (
         <p role="alert" className="mb-2 flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-text">
           <CircleAlert aria-hidden className="size-4 shrink-0 text-danger" />
-          {problem} Nothing was changed; your selection is kept.
+          {problem} Your selection is kept.
         </p>
       ) : null}
 
@@ -247,7 +286,7 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
                     icon={iconForAction(action)}
                     disabled={Boolean(reason)}
                     hint={reason}
-                    onSelect={() => void doRun(action.id, action.label)}
+                    onSelect={() => (callsFor(action, ids, threads).calls > FEW_CALLS ? setAskRun(action) : void doRun(action.id, action.label))}
                   >
                     {action.label}
                   </MenuItem>
@@ -266,6 +305,18 @@ export function BulkBar({ items, sections, labels, actions, threads, runnerReady
           Clear
         </Button>
       </div>
+
+      <ConfirmDialog
+        open={askRun !== null}
+        onOpenChange={(open) => !open && setAskRun(null)}
+        title={`Run ${askRun?.label ?? ""} on ${plural(count, "email")}?`}
+        description={askRun ? callsSentence(askRun, callsFor(askRun, ids, threads)) : ""}
+        confirmLabel="Run"
+        tone="primary"
+        onConfirm={() => {
+          if (askRun) void doRun(askRun.id, askRun.label);
+        }}
+      />
 
       <ConfirmDialog
         open={askDelete}

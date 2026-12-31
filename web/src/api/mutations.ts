@@ -199,11 +199,30 @@ function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
   if (data.answers) void client.invalidateQueries({ queryKey: queryKeys.runsAll });
 }
 
-/** Most repeats of one Classify (a safety net: 300 threads need two or three). */
-const MAX_CLASSIFY_REPEATS = 20;
+/** Most repeats of one click (a safety net: a request takes at most 300 emails, and each repeat handles some). */
+const MAX_REPEATS = 300;
+
+/** A run that failed (the AI is out of credit, say) stops the repeats: the next would fail the same way. */
+const failed = (data: RunsStarted) => data.runs.some((run) => run.status === "failed");
 
 function handledIds(data: RunsStarted): string[] {
-  return [...data.runs.flatMap((run) => run.thread_ids), ...data.archived.map((item) => item.thread_id)];
+  return [
+    ...data.runs.flatMap((run) => run.thread_ids),
+    ...data.archived.map((item) => item.thread_id),
+    ...(data.held_thread_ids ?? []),
+  ];
+}
+
+const leftOutIn = (data: RunsStarted) => Object.values(data.answers ?? {}).flatMap((answer) => answer.left_out_thread_ids ?? []);
+
+/** Which of ``ids`` a click did nothing for: not in a run that worked, nor archived. */
+export function notReached(ids: readonly string[], data: RunsStarted): string[] {
+  const done = new Set([
+    ...data.runs.filter((run) => run.status !== "failed").flatMap((run) => run.thread_ids),
+    ...data.archived.filter((item) => item.status !== "failed").map((item) => item.thread_id),
+  ]);
+  for (const id of data.left_out ?? []) done.delete(id);
+  return ids.filter((id) => !done.has(id));
 }
 
 /**
@@ -215,17 +234,31 @@ function handledIds(data: RunsStarted): string[] {
 async function repeatWhileRemaining(
   client: QueryClient,
   first: RunsStarted,
-  request: (handled: ReadonlySet<string>, key: string) => Promise<RunsStarted> | null,
-  onProgress?: (remaining: number) => void,
+  request: (handled: ReadonlySet<string>, key: string, sofar: RunsStarted) => Promise<RunsStarted> | null,
+  {
+    onProgress,
+    keepPartial = false,
+  }: {
+    onProgress?: (remaining: number) => void;
+    /** An error stops the repeats and is handed back with what was done, instead of thrown. */
+    keepPartial?: boolean;
+  } = {},
 ): Promise<RunsStarted> {
   const handled = new Set(handledIds(first));
-  let merged = first;
-  for (let i = 0; i < MAX_CLASSIFY_REPEATS && merged.remaining > 0; i += 1) {
+  let merged: RunsStarted = { ...first, left_out: leftOutIn(first) };
+  for (let i = 0; i < MAX_REPEATS && merged.remaining > 0 && !failed(merged); i += 1) {
     onProgress?.(merged.remaining);
-    const pending = request(handled, newIdempotencyKey());
-    if (pending === null) break;
     const seq = nextSeq();
-    const next = await pending;
+    let next: RunsStarted;
+    try {
+      const pending = request(handled, newIdempotencyKey(), merged);
+      if (pending === null) break;
+      next = await pending;
+    } catch (error) {
+      const gone = error instanceof NotConfirmed || (error instanceof ApiError && error.code === "unauthorized");
+      if (!keepPartial || gone) throw error;
+      return { ...merged, stopped: errorMessage(error) };
+    }
     applyRunsStarted(client, next, seq);
     const before = handled.size;
     handledIds(next).forEach((id) => handled.add(id));
@@ -234,6 +267,8 @@ async function repeatWhileRemaining(
       ...next,
       runs: [...new Map([...merged.runs, ...next.runs].map((run) => [run.id, run])).values()],
       archived: [...merged.archived, ...next.archived],
+      held_thread_ids: [...(merged.held_thread_ids ?? []), ...(next.held_thread_ids ?? [])],
+      left_out: [...(merged.left_out ?? []), ...leftOutIn(next)],
     };
     if (!progressed) break;
   }
@@ -243,7 +278,10 @@ async function repeatWhileRemaining(
 /** Start a skill action on threads of one section. Optional `args` only for apply-to-jobs. */
 export function useRunAction() {
   const client = useQueryClient();
-  return useThreadMutation<{ action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs }, RunsStarted>({
+  return useThreadMutation<
+    { action_id: string; thread_ids: string[]; section_key: string; args?: JobArgs; sections?: Record<string, string> },
+    RunsStarted
+  >({
     threadIds: (vars) => vars.thread_ids,
     send: async (vars, ctx) => {
       const asked = answerGeneration();
@@ -251,7 +289,8 @@ export function useRunAction() {
       const post = async (threadIds: string[], key: string) => {
         const data = await api.post<RunsStarted>(
           `/api/actions/${encodeURIComponent(vars.action_id)}/run`,
-          { thread_ids: threadIds, section_key: vars.section_key, args: vars.args ?? null },
+          // One email left is checked against its own section; several, against whichever they are in.
+          { thread_ids: threadIds, section_key: vars.sections?.[threadIds[0]!] ?? vars.section_key, args: vars.args ?? null },
           { idempotencyKey: key },
         );
         // Somebody else signed in, or the session ended, while this was being answered. All of it is dropped: the
@@ -260,12 +299,17 @@ export function useRunAction() {
         return data;
       };
       const first = await post(vars.thread_ids, ctx.key);
-      if (first.remaining === 0) return first;
+      if (first.remaining === 0) return { ...first, left_out: leftOutIn(first) };
       applyRunsStarted(client, first, nextSeq());
-      return repeatWhileRemaining(client, first, (handled, key) => {
-        const rest = vars.thread_ids.filter((id) => !handled.has(id));
-        return rest.length > 0 ? post(rest, key) : null;
-      });
+      return repeatWhileRemaining(
+        client,
+        first,
+        (handled, key) => {
+          const rest = vars.thread_ids.filter((id) => !handled.has(id));
+          return rest.length > 0 ? post(rest, key) : null;
+        },
+        { keepPartial: true },
+      );
     },
     apply: applyRunsStarted,
     errorTitle: "Couldn't start the action",
@@ -278,12 +322,17 @@ export function useClassifyAll() {
   const [remaining, setRemaining] = useState<number | null>(null);
   const mutation = useApiMutation<void, RunsStarted>({
     send: async (_vars, ctx) => {
-      const post = (key: string) => api.post<RunsStarted>("/api/classify-all", {}, { idempotencyKey: key });
+      const post = (key: string, skip: string[] = []) =>
+        api.post<RunsStarted>("/api/classify-all", skip.length > 0 ? { skip_thread_ids: skip } : {}, { idempotencyKey: key });
       try {
         const seq = nextSeq();
         const first = await post(ctx.key);
         applyRunsStarted(client, first, seq);
-        return await repeatWhileRemaining(client, first, (_handled, key) => post(key), setRemaining);
+        // What was left alone or held back is not asked about again, or it would be read over and over.
+        const skip = (sofar: RunsStarted) => [...sofar.archived.map((item) => item.thread_id), ...(sofar.held_thread_ids ?? [])];
+        return await repeatWhileRemaining(client, first, (_handled, key, sofar) => post(key, skip(sofar)), {
+          onProgress: setRemaining,
+        });
       } finally {
         setRemaining(null);
       }

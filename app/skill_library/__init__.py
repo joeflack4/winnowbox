@@ -27,12 +27,15 @@ __all__ = ["LIBRARY", "PREFIX", "Skill", "SkillInvalid", "find", "is_library", "
 PREFIX = "winnowbox:"
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
-#: ``reads`` -> (the most emails in one run, whole conversation or newest message only, the words for people).
+#: ``reads`` -> (the most emails in one AI call, whole conversation or newest message only, the words for people).
 READS: dict[str, tuple[int, bool, str]] = {
-    "email": (1, False, "The newest message of one email you choose."),
-    "conversation": (1, True, "Every message of one conversation you choose."),
-    "selected_emails": (20, False, "The newest message of each email you tick, up to 20."),
+    "email": (1, False, "The newest message of one email. Each one you tick gets its own AI call."),
+    "conversation": (1, True, "Every message of one conversation. Each one you tick gets its own AI call."),
+    "selected_emails": (20, False, "The newest message of each email you tick, up to 20 in one AI call."),
+    "selected_conversations": (10, True, "Every message of each conversation you tick, up to 10 in one AI call."),
 }
+#: Answers that are one piece of writing, so nothing says which email each part is about.
+ONE_EMAIL_ANSWERS = frozenset({"text", "reply_draft"})
 #: ``with`` -> the words for people. Nothing else of an email goes with its subject and text.
 WITH: dict[str, str] = {
     "sender": "who sent it (name and address)",
@@ -133,6 +136,8 @@ def load_skill(folder: Path) -> Skill:
         raise SkillInvalid("changes must be empty: skills can't change anything yet")
     if not isinstance(answer, str) or answer not in ANSWERS:
         raise SkillInvalid("answer is not a kind Winnowbox accepts")
+    if answer in ONE_EMAIL_ANSWERS and READS[reads][0] > 1:
+        raise SkillInvalid("this answer can't name its emails, so the skill must read one at a time")
     return Skill(name, description, instructions, button.strip(), reads, answer, tuple(d for d in WITH if d in details))
 
 

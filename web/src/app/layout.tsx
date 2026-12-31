@@ -190,7 +190,7 @@ function InboxTools() {
 
   const startClassifyAll = () =>
     classifyAll.mutateAsync().then(
-      (data) => toast(runStartedToast(classifyLabel, data)),
+      (data) => toast(runStartedToast(classifyLabel, data, false, (id) => inbox.data?.threads[id]?.subject)),
       () => undefined,
     );
 

@@ -101,4 +101,30 @@ describe("Classify repeats while the server says threads remain", () => {
     });
     expect(bodies).toEqual([["t1", "t2", "t3", "t4"], ["t3", "t4"]]);
   });
+
+  it("a skill taken one call at a time sends each email left with its own section, and stops at a failed run", async () => {
+    const sent: { thread_ids: string[]; section_key: string }[] = [];
+    server.use(
+      http.post("/api/actions/:id/run", async ({ request }) => {
+        const body = (await request.json()) as { thread_ids: string[]; section_key: string };
+        sent.push({ thread_ids: body.thread_ids, section_key: body.section_key });
+        const one = run(`run_${sent.length}`, body.thread_ids.slice(0, 1));
+        return HttpResponse.json(
+          { runs: [sent.length === 2 ? { ...one, status: "failed" } : one], archived: [], inbox_patch: empty(), remaining: body.thread_ids.length - 1 },
+          { status: 202 },
+        );
+      }),
+    );
+    const { result } = renderHook(() => useRunAction(), { wrapper: Providers });
+    let left = 0;
+    await act(async () => {
+      const sections = { t1: "a", t2: "b", t3: "b" };
+      left = (await result.current.mutateAsync({ action_id: "a", thread_ids: ["t1", "t2", "t3"], section_key: "a", sections })).remaining;
+    });
+    expect(sent).toEqual([
+      { thread_ids: ["t1", "t2", "t3"], section_key: "a" },
+      { thread_ids: ["t2", "t3"], section_key: "b" },
+    ]);
+    expect(left).toBe(1); // said to the person, not dropped
+  });
 });

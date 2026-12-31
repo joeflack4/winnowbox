@@ -92,8 +92,12 @@ class _Entry(_Strict):
     quote: Line
 
 
+#: Calendar entries shown. More than this are cut off, and the answer says how many.
+MAX_ENTRIES = 50
+
+
 class _Calendar(_Strict):
-    entries: Annotated[list[_Entry], Field(max_length=20)]
+    entries: Annotated[list[_Entry], Field(max_length=MAX_ENTRIES)]
 
 
 class _Row(_Strict):
@@ -165,6 +169,10 @@ def _clean(value: Any, limits: dict[str, int], key: str = "") -> Any:
 def check_answer(kind: str, raw: Any, thread_ids: Sequence[str]) -> dict[str, Any]:
     """``raw`` as a clean answer of type ``kind`` about ``thread_ids``, or ``AnswerInvalid``."""
     model = _TYPES[kind]
+    more = 0
+    if kind == "calendar" and isinstance(raw, dict) and isinstance(raw.get("entries"), list):
+        more = max(0, len(raw["entries"]) - MAX_ENTRIES)  # a long list is cut, not thrown away
+        raw = raw | {"entries": raw["entries"][:MAX_ENTRIES]}
     try:
         data = model.model_validate(raw).model_dump(exclude_none=True)
     except ValidationError:
@@ -182,4 +190,4 @@ def check_answer(kind: str, raw: Any, thread_ids: Sequence[str]) -> dict[str, An
         except ValueError:
             raise AnswerInvalid("not a date") from None
     cleaned: dict[str, Any] = _clean(data, _MAX[kind])
-    return cleaned
+    return cleaned | {"more_entries": more} if more else cleaned

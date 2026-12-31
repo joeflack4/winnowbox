@@ -121,6 +121,14 @@ def library_text(
     return "\n\n---\n\n".join(short)[:share], True
 
 
+def library_texts(skill: skill_library.Skill, threads: Sequence[GmailThread]) -> list[tuple[str, bool]]:
+    """``library_text`` of the emails of one call: whole while together they fit, an equal share each if not."""
+    whole = [library_text(skill, thread, 1) for thread in threads]
+    if sum(len(text) for text, _ in whole) <= skill_library.MAX_TEXT_CHARS:
+        return whole
+    return [library_text(skill, thread, len(threads)) for thread in threads]
+
+
 def callback_url(public_base_url: str, run_id: str) -> str:
     """Where the session posts its result."""
     return f"{public_base_url.rstrip('/')}/api/agent/runs/{run_id}/result"

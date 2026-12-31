@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from app import skill_library
 from app.domain.models import ActionDef, ActionHandler, GroupingSettings, Section
+from app.runner.base import MAX_THREADS_PER_RUN
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -12,8 +14,10 @@ if TYPE_CHECKING:
     from app.api.schemas import ActionInput, ActionPatch
 
 __all__ = [
+    "emails_per_call",
     "intersect_actions",
     "is_action_allowed",
+    "per_call_limit",
     "resolve_actions",
     "validate_action_input",
 ]
@@ -24,6 +28,27 @@ FORCED_HANDLERS: frozenset[str] = frozenset({"confirm_classification", "classify
 JOB_PREFIX = "job"
 #: Visibility types an owner-made action may use.
 OWNER_VISIBILITY = frozenset({"all", "uncategorized", "label_prefix"})
+
+
+#: What an action does for one email only: it replies in that email's thread, or works through its jobs.
+ONE_EMAIL_HANDLERS = frozenset({"apply_to_jobs", "organize_hierarchy"})
+ONE_EMAIL_SKILLS = frozenset({"list-job-postings-from-email"})
+
+
+def per_call_limit(action: ActionDef) -> int:
+    """The most emails one AI call of this action can take, whatever its setting. A library skill's listing says;
+    built-in actions with no AI, and the ones above, take one."""
+    if skill_library.is_library(action.skill):
+        skill = skill_library.find(action.skill)
+        return 1 if skill is None else skill.max_emails
+    if action.kind != "skill" or action.handler in ONE_EMAIL_HANDLERS or action.skill in ONE_EMAIL_SKILLS:
+        return 1
+    return MAX_THREADS_PER_RUN
+
+
+def emails_per_call(action: ActionDef) -> int:
+    """How many emails one call takes now: the person's setting can only narrow ``per_call_limit``."""
+    return per_call_limit(action) if action.together else 1
 
 
 def _is_forced(action: ActionDef) -> bool:

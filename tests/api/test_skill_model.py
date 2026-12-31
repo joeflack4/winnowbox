@@ -224,7 +224,8 @@ async def test_big_emails_are_read_off_the_event_loop_once_each_and_cut(make_wb:
     messages = sum(len(wb.gmail._threads[t]) for t in (LUNCH, CONTRACT))
     r = await start(wb, action, [LUNCH, CONTRACT])
     answer = next(iter(r.json()["answers"].values()))
-    assert answer["cut_thread_ids"] == [LUNCH, CONTRACT]
+    # Each fills a call by itself: the second is left for the next one, not squeezed in.
+    assert answer["cut_thread_ids"] == [LUNCH] and r.json()["remaining"] == 1
     assert len(read) == messages and all(name.startswith("mail-html") for name, _ in read)
     assert max(size for _, size in read) <= skill_runs.MAX_SOURCE_CHARS
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import lru_cache
 
 from app.api import schemas as s
+from app.domain.actions import per_call_limit
 from app.domain.grouping import chips_for, to_label_view
 from app.domain.models import (
     ActionDef,
@@ -14,6 +16,7 @@ from app.domain.models import (
     Section,
     ThreadHeader,
 )
+from app.fresh_start.detect import gives_instructions
 from app.runner.base import Posting
 
 ORGANIZED = "organized"
@@ -29,6 +32,12 @@ _SENTENCES = {
     "result_invalid": "The AI's answer didn't fit the skill, so none of it was used.",
     "unexpected": "Something went wrong. Run it again.",
 }
+
+
+@lru_cache(maxsize=20_000)
+def _orders_ai(sender: str, subject: str) -> bool:
+    """Cached: the whole inbox is shown again and again, and the word check is not free."""
+    return gives_instructions(sender, subject)
 
 
 def label_view(label: GmailLabel, settings: GroupingSettings) -> s.Label:
@@ -74,6 +83,7 @@ def summary(
         sender_kind=kind,
         counterpart=header.counterpart if kind in ("you_and", "to") else None,
         organize_text=organize_text if stage == "copy" else None,
+        orders_ai=_orders_ai(header.sender, header.subject),
     )
 
 
@@ -143,5 +153,7 @@ def action_view(action: ActionDef) -> s.Action:
             "draft": action.draft,
             "forced": action.forced,
             "position": action.position,
+            "together": action.together,
+            "per_call_limit": per_call_limit(action),
         }
     )

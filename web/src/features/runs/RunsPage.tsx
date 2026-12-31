@@ -7,6 +7,8 @@ import type { Action, Run, RunStatus } from "@/api/models";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { runStartedToast } from "@/features/inbox/commands";
 import { isInFlight, outcomeWords, runTitle } from "@/features/inbox/runs";
 import { Gate, PageHeader } from "@/features/settings/parts";
 import { useHeldAnswer } from "@/features/skills/held";
@@ -96,6 +98,7 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
   const answer = run.answer ?? held?.answer;
   const inbox = useInbox();
   const again = useRunAction();
+  const { toast } = useToast();
   // A run whose answer isn't stored has no stored subjects either: take them from the inbox while the email is there.
   const subjects = run.thread_ids.map(
     (id, index) => run.thread_subjects?.[index] ?? held?.subjects.get(id) ?? inbox.data?.threads[id]?.subject ?? null,
@@ -206,7 +209,19 @@ function RunItem({ run, actions }: { run: Run; actions: Action[] | undefined }) 
                 size="sm"
                 loading={again.isPending}
                 disabled={!section || !run.action_id}
-                onClick={() => run.action_id && section && again.mutate({ action_id: run.action_id, thread_ids: run.thread_ids, section_key: section.key })}
+                onClick={() =>
+                  run.action_id &&
+                  section &&
+                  again.mutate(
+                    { action_id: run.action_id, thread_ids: run.thread_ids, section_key: section.key },
+                    {
+                      // Silent when all went well: the new run shows in the list.
+                      onSuccess: (data) => {
+                        if (data.stopped !== undefined || data.held_thread_ids?.length) toast(runStartedToast(title, data));
+                      },
+                    },
+                  )
+                }
               >
                 Run again
               </Button>
