@@ -10,15 +10,18 @@ from typing import Any
 import httpx
 import pytest
 
-from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, NO_AI_ON_CONNECTED
+from app.ai.adapters import _error_of
+from app.ai.base import LlmNotConfigured, LlmRefused
+from app.api.classify_ai import CHOOSE_FIRST, CLICKS_ONLY, HOSTED_NOT_YET, NO_AI_ON_CONNECTED
 from tests.api import test_gmail_connection
-from tests.api.runhelpers import install_recorder, names_of
+from tests.api.runhelpers import advance, freeze, install_recorder, names_of
 from tests.api.test_ai_accounts import add_key, choose, rows
 from tests.api.test_gmail_connection import ENV, ROBIN, Google, connect, synced
 from tests.api.test_isolation import sign_up
 from tests.api.test_skill_model import INJECTION, real_owner
 from tests.api.test_together import mail
 from tests.conftest import Wb, WbFactory
+from tests.pgfixtures import system_connect
 
 google = test_gmail_connection.google  # the fixture: a stand-in for Google
 
@@ -195,3 +198,125 @@ async def test_connected_mail_is_classified_only_as_far_as_the_deployment_allows
     if gate == "all":
         assert every.status_code == 202, every.text
     assert len(ai.asked) == {"off": 0, "clicks": 1, "all": 1 + bool(ids[1:])}[gate]
+
+
+async def click(person: Wb) -> tuple[list[dict[str, Any]], list[str]]:
+    """Classify all as the browser repeats it: every answer, and what was dealt with."""
+    answers: list[dict[str, Any]] = []
+    done: list[str] = []
+    for _ in range(100):
+        data = (await classify_all(person, skip_thread_ids=done)).json()
+        answers.append(data)
+        again = set(data["retry_thread_ids"])
+        done += [t for r in data["runs"] for t in r["thread_ids"] if t not in again]
+        done += [x["thread_id"] for x in data["archived"]] + data["held_thread_ids"]
+        if not data["remaining"]:
+            break
+    return answers, done
+
+
+class Refuser(Sorter):
+    """Refuses, as a content filter does, any call that holds the subject ``bad``."""
+
+    bad = ""
+
+    async def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            emails = json.loads(json.loads(request.content)["messages"][1]["content"])["emails"]
+            if any(e["subject"] == self.bad for e in emails):
+                self.asked.append(emails)
+                return httpx.Response(400, json={"error": {"code": "content_filter"}})
+        return await super().handle(request)
+
+
+async def test_one_email_the_model_refuses_costs_no_other_and_goes_last(live: Wb) -> None:
+    bea = await sign_up(live, features=["inbox"])
+    await own(live, bea)
+    ai = Refuser()
+    live.app.state.ai.transport = httpx.MockTransport(ai.handle)
+    before = await uncategorized(bea)
+    bad = before[2]
+    ai.bad = (await bea.inbox())["threads"][bad]["subject"]
+    answers, done = await click(bea)
+    assert set(done) == set(before) and await uncategorized(bea) == [bad]
+    # The call of five, then each of them once by itself.
+    assert [len(c) for c in ai.asked[:6]] == [5, 1, 1, 1, 1, 1]
+    failed = [r for a in answers for r in a["runs"] if r["status"] == "failed"]
+    assert [(r["error"]["code"], len(r["thread_ids"])) for r in failed] == [("ai_refused", 5), ("ai_refused", 1)]
+    assert all(not r["thread_subjects"] or set(r["thread_subjects"]) == {None} for a in answers for r in a["runs"])
+    assert await rows(live, "select 1 from runs where thread_subjects <> '{}'") == []
+
+    ai.asked.clear()
+    assert (await classify_all(bea)).json()["remaining"] == 0 and [len(c) for c in ai.asked] == [1]
+
+
+async def test_flagged_email_is_tried_least_first_and_one_that_changed_is_left_alone(make_wb: WbFactory) -> None:
+    wb, _ = await real_owner(make_wb, WINNOWBOX_GMAIL_CONNECT=ENV["WINNOWBOX_GMAIL_CONNECT"])
+    await mail(wb, [f"Spam <spam{n}@b.example>" for n in range(8)], "f")
+    ai = await own(wb, wb)
+    await wb.send("PUT", "/api/ai/classify", {"chosen": True})
+    ai.replies = [[]] * 20  # no label for anything
+    freeze()
+    await click(wb)
+    first = {e["subject"] for c in ai.asked for e in c if e["subject"].startswith("S f")}
+    advance(11 * 60)
+    ai.asked.clear()
+    ai.replies = [[]] * 20
+    await click(wb)
+    second = [e["subject"] for c in ai.asked for e in c if e["subject"].startswith("S f")]
+    assert len(first) == 5 and {f"S f{n:03}" for n in range(8)} - first <= set(second[:3])
+
+    # Archived while the model was asked: it gets no label.
+    advance(11 * 60)
+    ids = await uncategorized(wb)
+    assert wb.gmail is not None
+
+    async def archive_meanwhile(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            await wb.gmail.modify_thread(ids[0], [], ["INBOX"])  # type: ignore[union-attr]
+        return await ai.handle(request)
+
+    wb.app.state.ai.transport = httpx.MockTransport(archive_meanwhile)
+    ai.replies = []
+    data = (await classify(wb, ids[:1])).json()
+    assert data["runs"][0]["outcome"] == {"applied": 0, "failed": 0, "skipped": 1}
+    assert data["unsorted_thread_ids"] == [] and not any(n.startswith("?") for n in names_of(wb, ids[0]))
+
+
+async def test_the_switch_holds_for_one_account_and_the_page_that_says_claude_sends_nowhere_else(
+    make_wb: WbFactory,
+) -> None:
+    wb, _ = await real_owner(make_wb, WINNOWBOX_GMAIL_CONNECT=ENV["WINNOWBOX_GMAIL_CONNECT"])
+    install_recorder(wb, name="routine", state="connected")
+    ai = await own(wb, wb)
+    assert (await add_key(wb, "groq")).status_code == 200
+
+    async def switch_on() -> None:
+        r = await wb.send("PUT", "/api/ai/classify", {"chosen": True})
+        assert r.json()["classify_with_chosen"] is True
+
+    said = (await wb.get("/api/status")).json()["classify"]["ai"]
+    await switch_on()
+    r = await classify(wb, (await uncategorized(wb))[:1], ai=said)
+    assert (said, r.status_code, ai.asked) == ("default", 422, [])
+    assert (await choose(wb, "groq")).json()["classify_with_chosen"] is False  # another provider
+    await switch_on()
+    assert (await add_key(wb, "groq", "sk-another-made-up-key-ABCD")).status_code == 200  # another key
+    assert (await wb.get("/api/ai")).json()["classify_with_chosen"] is False
+
+
+async def test_the_hosted_ai_does_not_classify_until_its_agreement_says_so(live: Wb) -> None:
+    bea = await sign_up(live, features=["inbox"])
+    async with await system_connect(live.dsn) as conn:
+        await conn.execute(
+            "insert into ai_choice (user_id, mode, updated_at) "
+            "select id, 'hosted', now() from users where email = 'bea@example.com'"
+        )
+        await conn.commit()
+    r = await classify_all(bea)
+    assert r.json()["error"]["message"] == HOSTED_NOT_YET
+
+
+def test_a_filtered_input_is_not_a_bad_key() -> None:
+    body = {"error": {"code": 403, "metadata": {"flagged_input": "..."}}}
+    assert isinstance(_error_of(403, body), LlmRefused) and isinstance(_error_of(403, {}), LlmNotConfigured)

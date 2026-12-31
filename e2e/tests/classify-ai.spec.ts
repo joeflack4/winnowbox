@@ -35,10 +35,19 @@ test.describe("Classify on a person's own AI", () => {
       }
     });
     await all.click();
+    // Every request is paid for, so it says how many first.
+    const question = page.getByRole("alertdialog", { name: "Classify all with OpenAI?" });
+    await expect(question).toContainText(/\d+ emails, about \d+ requests to OpenAI, on your account/);
+    await question.getByRole("button", { name: "Classify all" }).click();
+    await expect(page.getByRole("button", { name: "Stop Classify all" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop Classify all" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(/\d+ left$/).filter({ visible: true })).toBeVisible(); // on a phone too
     await expect(toasts(page)).toContainText("Classify all finished", { timeout: 20_000 });
     await expect(toasts(page)).toContainText("to confirm");
     expect(calls.length).toBeGreaterThan(1);
     expect(Math.max(...calls)).toBeLessThanOrEqual(5);
     await expect(page.getByRole("button", { name: /Confirm/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop Classify all" })).toHaveCount(0);
   });
 });

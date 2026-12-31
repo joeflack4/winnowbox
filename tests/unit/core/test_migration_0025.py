@@ -18,7 +18,7 @@ ROLLBACK = MIGRATIONS_DIR.parent / "scripts" / "rollback_0025.sql"
 async def test_there_and_back(fresh_db: str, tmp_path: Path) -> None:
     conn = await system_connect(fresh_db)
     try:
-        await migrate(conn, directory=upto(tmp_path, 22))
+        await migrate(conn, directory=upto(tmp_path, 24))
         before = await schema(conn)
         await migrate(conn, directory=upto(tmp_path, 25))
         await conn.execute(ROLLBACK.read_text())

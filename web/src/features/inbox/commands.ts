@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import type { Action, RunsStarted, Section, ThreadSummary } from "@/api/models";
 import { useStatus } from "@/api/hooks";
-import { resultToast, useArchive, useConfirmClassification, useMoveThreads, useRunAction, useTrash } from "@/api/mutations";
+import { isBadAnswer, resultToast, useArchive, useConfirmClassification, useMoveThreads, useRunAction, useTrash } from "@/api/mutations";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
 import { EXAMPLE_NOTE, NOT_KEPT } from "@/features/skills/SkillAnswerView";
 import type { ThreadFocus } from "./slots";
@@ -57,6 +57,9 @@ export function runStartedToast(
     return { title: `${label} stopped`, description: `${done} done, ${unreached} not reached. ${broke ?? ""}`.trim(), tone: "danger" };
   }
   const onTheirs = data.ai !== undefined && data.ai !== null && data.ai !== "default" && data.runs.every((run) => run.skill?.startsWith("classify"));
+  if (onTheirs && (data.runs.length > 0 || data.stopped !== undefined)) {
+    return theirClassifyToast(label, data, subjectOf, [archivedText, heldText, leftText]);
+  }
   if (data.runs.length === 0 && heldText) return { title: `${label} not started`, description: heldText, tone: "danger" };
   if (data.runs.length === 0) {
     return {
@@ -68,21 +71,6 @@ export function runStartedToast(
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
   const failed = data.runs.find((run) => run.status === "failed");
   if (failed) return { title: `${label} failed`, description: [failed.error?.message, leftText].filter(Boolean).join(" "), tone: "danger" };
-  if (onTheirs) {
-    const suggested = data.runs.reduce((sum, run) => sum + (run.outcome?.applied ?? 0), 0);
-    const unsorted = data.unsorted_thread_ids ?? [];
-    const unsortedText =
-      unsorted.length > 0
-        ? `${unsorted.length} left Uncategorized${named(unsorted, subjectOf)}: the AI gave no label.`
-        : undefined;
-    return {
-      title: `${label} finished`,
-      description: [`${suggested} ${suggested === 1 ? "suggestion" : "suggestions"} to confirm.`, unsortedText, archivedText, heldText, leftText]
-        .filter(Boolean)
-        .join(" "),
-      tone: unsorted.length > 0 || held.length > 0 ? "info" : "ok",
-    };
-  }
   if (data.runs.every((run) => run.answer_not_kept)) {
     return { title: `${label} finished`, description: [NOT_KEPT, heldText, leftText].filter(Boolean).join(" "), tone: "ok" };
   }
@@ -95,6 +83,40 @@ export function runStartedToast(
       archivedText, heldText, leftText,
     ].filter(Boolean).join(" "),
     tone: "info",
+  };
+}
+
+/** Classify on the person's own AI: what it did, also when it ended early, and which emails it couldn't sort. */
+function theirClassifyToast(
+  label: string,
+  data: RunsStarted,
+  subjectOf: ((id: string) => string | undefined) | undefined,
+  [archivedText, heldText, leftText]: readonly (string | undefined)[],
+): ToastOptions {
+  const suggested = data.runs.reduce((sum, run) => sum + (run.outcome?.applied ?? 0), 0);
+  const unsorted = data.unsorted_thread_ids ?? [];
+  // Refused or unreadable, and not sorted by a later call.
+  const sorted = new Set(data.runs.filter((run) => !isBadAnswer(run)).flatMap((run) => run.thread_ids));
+  const unread = [...new Set(data.runs.filter(isBadAnswer).flatMap((run) => run.thread_ids))].filter((id) => !sorted.has(id));
+  const broke = data.stopped ?? data.runs.find((run) => run.status === "failed" && !isBadAnswer(run))?.error?.message;
+  return {
+    title: `${label} ${broke === undefined ? "finished" : "stopped"}`,
+    description: [
+      `${suggested} ${suggested === 1 ? "suggestion" : "suggestions"} to confirm.`,
+      unsorted.length > 0
+        ? `${unsorted.length} left Uncategorized${named(unsorted, subjectOf)}: the AI gave no label.`
+        : undefined,
+      unread.length > 0
+        ? `${unread.length} not sorted${named(unread, subjectOf)}: the AI refused, or its answer couldn't be read.`
+        : undefined,
+      broke,
+      archivedText,
+      heldText,
+      leftText,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    tone: broke !== undefined && data.stopped !== "You stopped it." ? "danger" : unsorted.length + unread.length > 0 ? "info" : "ok",
   };
 }
 

@@ -74,6 +74,11 @@ its word; the `done` rule is the app's, decided before the model is asked.
   and can reject.
 - The person's rules and general instructions go in as their own words. Email text goes in as JSON data.
 - An email left out, answered twice or given an unknown number stays Uncategorized and is named.
+- An email that makes a model (or a provider's filter) refuse, or answer with nothing readable, can't stop the rest:
+  the emails of that call are asked about one at a time, once, and it goes last from then on. Three such answers in a
+  row end the click (counted by the browser: the cost is the person's own). No credit, a refused key, busy and down
+  stop at once.
+- An email archived or labelled while the model was asked is left as it is.
 
 ## Library skills (the gallery)
 

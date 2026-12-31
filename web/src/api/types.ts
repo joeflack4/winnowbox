@@ -2154,6 +2154,8 @@ export type components = {
             held_thread_ids?: string[];
             /** @description Classify on a chosen AI only. Asked about and given no label; still Uncategorized. */
             unsorted_thread_ids?: string[];
+            /** @description Classify on a chosen AI only. They shared a call that was refused or gave no readable answer. They are in `runs[].thread_ids` of that failed run and still to do: a repeat asks about them one at a time. A failed run with `ai_refused` or `result_invalid` does not end a click; three in a row should. */
+            retry_thread_ids?: string[];
             /** @description By run id, what a model answered in this request. Never stored and never repeated. */
             answers?: {
                 [key: string]: components["schemas"]["SkillAnswer"];

@@ -174,6 +174,7 @@ async def _answer(
     remaining: int = 0,
     held: Sequence[str] = (),
     unsorted: Sequence[str] = (),
+    retry: Sequence[str] = (),
 ) -> StoredResponse:
     patch = await build_patch(
         request,
@@ -189,6 +190,7 @@ async def _answer(
         remaining=remaining,
         held_thread_ids=list(held),
         unsorted_thread_ids=list(unsorted),
+        retry_thread_ids=list(retry),
     )
     return stored(started, 202)
 

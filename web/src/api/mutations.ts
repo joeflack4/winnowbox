@@ -1,6 +1,6 @@
 import { confirmAiSkill, NotConfirmed, SKILL_LIBRARY_KEY } from "@/features/skills/aiNotice";
 import { answerGeneration, holdAnswers } from "@/features/skills/held";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
 import { checkForNewer } from "@/cache/freshness";
@@ -206,18 +206,33 @@ const MAX_REPEATS = 300;
 /** Classify on a chosen AI: who the page said would read, so that a click goes there or nowhere. */
 function classifyAi(client: QueryClient): string | null {
   const classify = client.getQueryData<Status>(queryKeys.status)?.classify;
-  return classify?.by === "ai" ? (classify.ai ?? null) : null;
+  return classify?.ai ?? null; // also "default": a page that says Claude sends to no other
 }
 
+const onTheirAi = (data: RunsStarted) => Boolean(data.ai) && data.ai !== "default";
+
+/** A call the AI would not take, or whose answer couldn't be read: about those emails, not about the account. */
+export const isBadAnswer = (run: Run) => run.status === "failed" && (run.error?.code === "ai_refused" || run.error?.code === "result_invalid");
+
 /** A run that failed (the AI is out of credit, say) stops the repeats: the next would fail the same way. */
-const failed = (data: RunsStarted) => data.runs.some((run) => run.status === "failed");
+const failed = (data: RunsStarted) => data.runs.some((run) => run.status === "failed" && !(onTheirAi(data) && isBadAnswer(run)));
+
+/** This many unreadable answers in a row, and it is the model rather than the emails. */
+const MAX_BAD_ANSWERS = 3;
+
+/** How many of the latest answers in a row were bad, counting on from ``before``. */
+function badInARow(data: RunsStarted, before: number): number {
+  if (!onTheirAi(data)) return 0;
+  return data.runs.reduce((count, run) => (isBadAnswer(run) ? count + 1 : run.status === "completed" ? 0 : count), before);
+}
 
 function handledIds(data: RunsStarted): string[] {
+  const again = new Set(data.retry_thread_ids ?? []);
   return [
     ...data.runs.flatMap((run) => run.thread_ids),
     ...data.archived.map((item) => item.thread_id),
     ...(data.held_thread_ids ?? []),
-  ];
+  ].filter((id) => !again.has(id));
 }
 
 const leftOutIn = (data: RunsStarted) => Object.values(data.answers ?? {}).flatMap((answer) => answer.left_out_thread_ids ?? []);
@@ -245,15 +260,21 @@ async function repeatWhileRemaining(
   {
     onProgress,
     keepPartial = false,
+    stopped,
   }: {
     onProgress?: (remaining: number) => void;
+    /** Asked before each repeat: has the person pressed Stop? */
+    stopped?: () => boolean;
     /** An error stops the repeats and is handed back with what was done, instead of thrown. */
     keepPartial?: boolean;
   } = {},
 ): Promise<RunsStarted> {
   const handled = new Set(handledIds(first));
   let merged: RunsStarted = { ...first, left_out: leftOutIn(first) };
+  let bad = badInARow(first, 0);
   for (let i = 0; i < MAX_REPEATS && merged.remaining > 0 && !failed(merged); i += 1) {
+    if (bad >= MAX_BAD_ANSWERS) return { ...merged, stopped: `The AI gave ${bad} answers in a row that couldn't be used.` };
+    if (stopped?.()) return { ...merged, stopped: "You stopped it." };
     onProgress?.(merged.remaining);
     const seq = nextSeq();
     let next: RunsStarted;
@@ -269,7 +290,8 @@ async function repeatWhileRemaining(
     applyRunsStarted(client, next, seq);
     const before = handled.size;
     handledIds(next).forEach((id) => handled.add(id));
-    const progressed = handled.size > before || next.remaining < merged.remaining;
+    const progressed = handled.size > before || next.remaining < merged.remaining || Boolean(next.retry_thread_ids?.length);
+    bad = badInARow(next, bad);
     merged = {
       ...next,
       runs: [...new Map([...merged.runs, ...next.runs].map((run) => [run.id, run])).values()],
@@ -339,9 +361,13 @@ export function useRunAction() {
 export function useClassifyAll() {
   const client = useQueryClient();
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const stop = useRef(false);
   const mutation = useApiMutation<void, RunsStarted>({
     send: async (_vars, ctx) => {
       let ai = classifyAi(client);
+      stop.current = false;
+      setStopping(false);
       const post = (key: string, skip: string[] = []) =>
         api
           .post<RunsStarted>(
@@ -361,6 +387,9 @@ export function useClassifyAll() {
         // What was dealt with or held back is not asked about again, or it would be read over and over.
         return await repeatWhileRemaining(client, first, (handled, key) => post(key, [...handled]), {
           onProgress: setRemaining,
+          // On their own AI an error half-way says what was done. Claude's goes as it did.
+          keepPartial: onTheirAi(first),
+          stopped: () => stop.current,
         });
       } finally {
         setRemaining(null);
@@ -368,7 +397,12 @@ export function useClassifyAll() {
     },
     errorTitle: "Couldn't start classification",
   });
-  return Object.assign(mutation, { remaining });
+  /** No further request is made; the one under way finishes and what it did is kept. */
+  const stopNow = useCallback(() => {
+    stop.current = true;
+    setStopping(true);
+  }, []);
+  return { ...mutation, remaining, stopping, stop: stopNow };
 }
 
 interface SendVars {

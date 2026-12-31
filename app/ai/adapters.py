@@ -70,6 +70,13 @@ def _codes(value: Any, depth: int = 0) -> Iterator[str | int]:
             yield from _codes(item, depth + 1)
 
 
+def _flagged(body: Any) -> bool:
+    """Does the error say which input a filter objected to? Only the key's presence is looked at."""
+    error = body.get("error") if isinstance(body, dict) else None
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    return isinstance(metadata, dict) and "flagged_input" in metadata
+
+
 def _error_of(status: int, body: Any) -> LlmError:
     """``status`` 200: an error that came inside a successful answer."""
     codes = set(_codes(body))
@@ -87,6 +94,8 @@ def _error_of(status: int, body: Any) -> LlmError:
         return LlmDown(maybe_spent=True)
     if status == 402:
         return LlmOutOfCredit()
+    if status == 403 and _flagged(body):  # OpenRouter's content filter: it is the text, not the key
+        return LlmRefused()
     if status in (401, 403):
         return LlmNotConfigured()
     if status == 429:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -24,14 +24,13 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from app.ai.base import LlmError
+from app.ai.base import LlmError, LlmRefused
 from app.ai.who import gate_allows, who_answers
 from app.api import schemas as s
 from app.api import skill_runs
 from app.api.common import mailbox_of, own_connection, require_loaded
 from app.api.gmailops import Changes, Outcome
 from app.api.inboxdata import InboxView, load_view
-from app.api.labelcache import refresh_label_cache
 from app.api.runflow import _answer, _flagged, archive_outcomes, check_section, read_for_classify
 from app.core import clock
 from app.core.config import Config
@@ -59,7 +58,8 @@ from app.fresh_start.prompt import (
     clean_text,
     read_answers,
 )
-from app.gmail.base import GmailClient, GmailError, GmailThread
+from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound, GmailThread
+from app.gmail.headerstore import store_for
 from app.runner.base import ClassifyItem, JobThread
 from app.runner.jobspec import hash_nonce, make_nonce, new_run_id
 from app.runner.model import MODEL_MIN_SECONDS, ModelRunner
@@ -85,6 +85,9 @@ GROUP = 5
 #: ``RunsStarted.ai`` when Classify goes as it did before (Claude, or the sample's stand-in).
 DEFAULT_AI = "default"
 APART_WINDOW = timedelta(minutes=10)
+#: A call that ended like this says something about the emails in it, not about the account: the model (or the
+#: provider's filter) would not take them, or answered nothing that can be read. The rest goes on.
+BAD_ANSWER = ("ai_refused", "result_invalid")
 MAX_RULE_CHARS = 600
 MAX_GENERAL_CHARS = 2000
 MAX_NEW_LABEL_CHARS = 40
@@ -92,6 +95,7 @@ MAX_NEW_LABEL_CHARS = 40
 NO_AI_ON_CONNECTED = "This Winnowbox doesn't let any AI read a connected Gmail."
 CLICKS_ONLY = "On a connected Gmail, Classify all is off: tick the emails you want and click Classify."
 CHOOSE_FIRST = "Choose who answers first: connect your AI in Settings, under Your AI, then classify."
+HOSTED_NOT_YET = "Classify doesn't work with Winnowbox's hosted AI yet. Choose your own AI account in Settings."
 LOCAL_NOT_YET = "Classify can't run on a model on your own computer yet. Choose another AI in Settings."
 NOT_USABLE = "The AI you chose can't be used right now. Check it in Settings, under Your AI."
 NO_LABELS = (
@@ -138,6 +142,8 @@ async def classify_by(request: Request, conn: AsyncConnection[Any], *, every: bo
         return ClassifyBy(problem=CLICKS_ONLY if every and gate_allows(config, "skill") else NO_AI_ON_CONNECTED)
     if who.mode == "local":
         return ClassifyBy(problem=LOCAL_NOT_YET)
+    if who.mode == "hosted":  # not until what a person agrees to for the hosted AI names Classify (#253)
+        return ClassifyBy(problem=HOSTED_NOT_YET)
     if not who.provider.available:
         return ClassifyBy(problem=NOT_USABLE)
     return ClassifyBy(runner=ModelRunner(who.provider, own=who.own, passes_on=who.passes_on))
@@ -148,8 +154,8 @@ async def classify_status(request: Request, conn: AsyncConnection[Any]) -> s.Cla
     every = await classify_by(request, conn, every=True)
     if some.problem is not None:
         return s.ClassifyStatus(by="blocked", reason=some.problem, all_reason=every.problem)
-    if some.runner is None:
-        return s.ClassifyStatus(by="default", all_reason=every.problem)
+    if some.runner is None:  # "default" is sent back too: a page that says Claude never sends to another
+        return s.ClassifyStatus(by="default", ai=DEFAULT_AI, all_reason=every.problem)
     return s.ClassifyStatus(by="ai", name=some.runner.provider.name, ai=some.label, all_reason=every.problem)
 
 
@@ -171,6 +177,40 @@ def _labels(names: Sequence[str], rules: ClassificationRules) -> list[RunLabel]:
 
 
 @dataclass(frozen=True)
+class _Tried:
+    """What earlier calls to a person's AI did with one email."""
+
+    bad: bool
+    """Its latest call gave nothing that could be used."""
+    shared: bool
+    """That call had other emails in it too."""
+    apart_at: float
+    """When it was last in a call for email that gives orders. 0: never."""
+
+    @property
+    def turn(self) -> int:
+        """0: in a call that failed with others, so asked by itself now. 1: ordinary. 2: failed by itself, so last
+        (and by itself)."""
+        if not self.bad:
+            return 1
+        return 0 if self.shared else 2
+
+
+_NEVER = _Tried(False, False, 0.0)
+
+
+def _in_turn(candidates: list[str], history: dict[str, _Tried]) -> list[str]:
+    """Emails to try by themselves first, then the others, then those that already failed by themselves. Within
+    each, email that gives orders and was tried lately goes last, so that the same few aren't the only ones tried."""
+
+    def key(thread_id: str) -> tuple[int, float]:
+        tried = history.get(thread_id, _NEVER)
+        return tried.turn, tried.apart_at
+
+    return sorted(candidates, key=key)
+
+
+@dataclass(frozen=True)
 class _Start:
     view: InboxView
     rules: ClassificationRules
@@ -179,6 +219,7 @@ class _Start:
     active: dict[str, str]
     existing: list[Run]
     apart_left: int
+    history: dict[str, _Tried]
 
 
 async def _load(
@@ -227,8 +268,24 @@ async def _load(
         )
         row = await cur.fetchone()
         assert row is not None
+        cur = await conn.execute(
+            "select t, (array_agg(r.error_code order by r.created_at desc, r.id desc))[1] as code,"
+            " (array_agg(cardinality(r.thread_ids) order by r.created_at desc, r.id desc))[1] as emails,"
+            " max(r.created_at) filter (where r.apart) as apart_at"
+            " from runs r, unnest(r.thread_ids) as t where r.ai is not null and t = any(%s)"
+            " and r.action_id in (select id from actions where handler in ('classify', 'classify_all'))"
+            " group by t",
+            (ids,),
+        )
+        history = {
+            x["t"]: _Tried(
+                x["code"] in BAD_ANSWER, x["emails"] > 1, 0.0 if x["apart_at"] is None else x["apart_at"].timestamp()
+            )
+            for x in await cur.fetchall()
+        }
         await conn.commit()
-    return action, _Start(view, rules, names, ids, active, existing, max(0, MAX_APART_RUNS - row["n"]))
+    left = max(0, MAX_APART_RUNS - row["n"])
+    return action, _Start(view, rules, names, ids, active, existing, left, history)
 
 
 def _emails(inputs: Sequence[JobThread], threads: dict[str, GmailThread]) -> list[EmailInput]:
@@ -277,7 +334,7 @@ async def _record(
     request: Request, action: ActionDef, group: list[JobThread], *, apart: bool, ai: str
 ) -> tuple[Run | None, str]:
     """The run, held by this request ("applying": no queue fires it, and if this instance dies it becomes
-    "unknown"). ``(run, _)``: these emails are already being classified."""
+    "unknown"). No subjects are kept. ``(run, _)``: these emails are already being classified."""
     run_id, now = new_run_id(), clock.now()
     ids = [j.id for j in group]
     async with own_connection(request) as conn:
@@ -286,7 +343,7 @@ async def _record(
                 "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
                 " created_at, started_at, updated_at, ai, apart)"
                 " values (%s, %s, 'skill', 'applying', %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (run_id, action.id, ids, [j.subject for j in group], Jsonb({}), hash_nonce(make_nonce()),
+                (run_id, action.id, ids, [], Jsonb({}), hash_nonce(make_nonce()),
                  now, now, now, ai, apart),
             )  # fmt: skip
             for thread_id in sorted(ids):
@@ -328,6 +385,19 @@ async def _finish(
     return run
 
 
+def _calls(
+    inputs: list[JobThread], flagged: Mapping[str, str], apart_left: int
+) -> tuple[list[tuple[list[JobThread], bool]], list[str]]:
+    """The calls to make for what was read, as ``(emails, apart)``: the ordinary emails together, then those that
+    give orders, one sender's to a call. Senders past what is left of the limit are held back."""
+    ordinary = [j for j in inputs if j.id not in flagged]
+    odd = [j for j in inputs if j.id in flagged]
+    apart = [[odd[i] for i in part] for part in call_groups([(flagged[j.id], True) for j in odd])] if odd else []
+    calls = [(ordinary, False)] if ordinary else []
+    calls += [(group, True) for group in apart[:apart_left]]
+    return calls, [j.id for group in apart[apart_left:] for j in group]
+
+
 async def classify_on_model(
     request: Request,
     config: Config,
@@ -340,8 +410,8 @@ async def classify_on_model(
     deadline: float,
     skip: Sequence[str] = (),
 ) -> StoredResponse:
-    """One bounded step: up to ``GROUP`` emails read, one call, its suggestions applied, and the ``done`` ones
-    archived. Nothing is changed unless the model was asked (or there was nothing to ask about), by the same AI the
+    """One bounded step: up to ``GROUP`` emails read, a call for them (and one for each sender of email that gives
+    orders), the suggestions applied, and the ``done`` ones archived. Nothing is changed unless the model was asked (or there was nothing to ask about), by the same AI the
     click began with. ``action`` and ``thread_ids`` are ``None`` for Classify all."""
     if by.problem is not None or by.runner is None:
         raise ApiError(422, "action_not_allowed_here", by.problem or NOT_USABLE)
@@ -350,59 +420,68 @@ async def classify_on_model(
     headers = {h.id: h for h in start.view.headers}
     skip_ids = {lb.id for lb in start.view.labels if lb.name.casefold() in SKIP_CLASSIFY_LABELS}
     done_with = set(skip) | set(start.active)
-    candidates = [
-        t for t in start.ids if t not in done_with and not (t in headers and skip_ids & set(headers[t].label_ids))
-    ]
+    candidates = _in_turn(
+        [t for t in start.ids if t not in done_with and not (t in headers and skip_ids & set(headers[t].label_ids))],
+        start.history,
+    )
+    turns = [start.history.get(t, _NEVER).turn for t in candidates[:GROUP]]
+    # One that has failed goes by itself; ordinary ones never share a call with one.
+    most = 1 if not turns or turns[0] != 1 else next((n for n, turn in enumerate(turns) if turn != 1), len(turns))
 
     failed: list[s.ThreadResult] = []
     held: list[str] = []
     unsorted: list[str] = []
-    runs: list[Run] = list(start.existing)
+    retry: list[str] = []
+    runs: list[Run] = []
     applied_threads: list[GmailThread] = []
     archived: list[Outcome] = []
     with skill_runs.place_for(request, by.runner):
         try:
             async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):
                 found = await read_for_classify(
-                    request, gmail, start.view, start.rules, candidates, failed, most=GROUP,
+                    request, gmail, start.view, start.rules, candidates[:most], failed, most=most,
                     deadline=time.monotonic() + (deadline - time.monotonic()) / 3,
                 )  # fmt: skip
                 flagged = await _flagged(start.view, found.inputs, found.threads)
         except TimeoutError:
             raise skill_runs.too_slow() from None
 
-        group = [j for j in found.inputs if j.id not in flagged]
-        odd = [j for j in found.inputs if j.id in flagged]
+        groups, held = _calls(found.inputs, flagged, start.apart_left)
         deferred: list[str] = []
-        if odd and start.apart_left == 0:
-            held = [j.id for j in odd]
-        elif odd and not group:  # one sender's, in a call of their own; the others wait for the next request
-            first = call_groups([(flagged[j.id], True) for j in odd])[0]
-            group = [odd[i] for i in first]
-            deferred = [j.id for j in odd if j not in group]
-        else:
-            deferred = [j.id for j in odd]
-        apart = bool(group) and group[0].id in flagged
-
-        if group:
-            # Reading took a while: ask again who classifies, and whether the key is still there, before sending.
+        for number, (group, apart) in enumerate(groups):
+            # Reading and the calls before took a while: ask again who classifies, and whether the key is still there.
             async with own_connection(request) as conn:
                 current = await classify_by(request, conn, every=every)
-            if current.runner is None or current.label != by.label:
+            changed = current.runner is None or current.label != by.label
+            late = deadline - time.monotonic() < MODEL_MIN_SECONDS
+            if number == 0 and changed:
                 raise skill_runs.ai_changed()
-            if deadline - time.monotonic() < MODEL_MIN_SECONDS:
+            if number == 0 and late:
                 raise skill_runs.too_slow()
+            if changed or late or any(r.status == "failed" for r in runs):  # the next request sees to them
+                deferred += [j.id for j in group]
+                continue
+            assert current.runner is not None
             existing, run_id = await _record(request, action, group, apart=apart, ai=current.label)
             if existing is not None:
                 runs.append(existing)
-            else:
-                run, unsorted = await _classify_group(
-                    request, gmail, current.runner, start, run_id, group, found.threads,
-                    apart=apart, applied=applied_threads, deadline=deadline,
-                )  # fmt: skip
-                runs.append(run)
+                continue
+            run, unlabelled, again = await _classify_group(
+                request, gmail, current.runner, start, run_id, group, found.threads,
+                apart=apart, applied=applied_threads, deadline=deadline,
+            )  # fmt: skip
+            runs.append(run)
+            unsorted += unlabelled
+            retry += again
         if found.done:
             archived = await archive_outcomes(request, gmail, failed, found.threads, found.done)
+
+    new_labels_in_gmail = None
+    if applied_threads and config.gmail_mode != "demo":
+        try:  # asked with no connection held: a "?label" may be new
+            new_labels_in_gmail = await gmail.list_labels()
+        except GmailError as exc:
+            logger.warning("labels not refreshed after classify: %s", type(exc).__name__)
 
     async with own_connection(request) as conn:
         changes = Changes(request, conn, config, gmail, start.view.labels, start.view.settings)
@@ -411,15 +490,14 @@ async def classify_on_model(
         results = list(changes.results)
         for thread in applied_threads:
             await changes.settle(Outcome(thread.id, thread=thread))
-        if applied_threads and config.gmail_mode != "demo":
-            try:
-                await refresh_label_cache(conn, gmail, config)  # a "?label" may be new
-            except GmailError as exc:
-                logger.warning("labels not refreshed after classify: %s", type(exc).__name__)
-        remaining = len(candidates) - found.attempted + len(deferred)
+        if new_labels_in_gmail is not None:
+            await (await store_for(conn)).replace_labels(new_labels_in_gmail)
+            await conn.commit()
+        remaining = len(candidates) - found.attempted + len(deferred) + len(retry)
         return await _answer(
-            request, conn, config, list({r.id: r for r in runs}.values()), [*results, *failed], changes, (),
-            remaining, held, unsorted,
+            request, conn, config, list({r.id: r for r in [*start.existing, *runs]}.values()), [*results, *failed],
+            changes, (),
+            remaining, held, unsorted, retry,
         )  # fmt: skip
 
 
@@ -435,8 +513,9 @@ async def _classify_group(
     apart: bool,
     applied: list[GmailThread],
     deadline: float,
-) -> tuple[Run, list[str]]:
-    """Ask about ``group``, apply what passes the checks and end the run. Also the emails left without a label."""
+) -> tuple[Run, list[str], list[str]]:
+    """Ask about ``group``, apply what passes the checks and end the run. Also the emails left without a label, and
+    those to ask about again one at a time (a call with several gave nothing usable)."""
     ids = [j.id for j in group]
     # A model never names a label for email that gives orders.
     new_labels = start.rules.allow_new_labels and not apart
@@ -450,23 +529,26 @@ async def _classify_group(
             seconds=deadline - time.monotonic(),
         )
         items = classify_items(start.names, reply.text, ids, new_labels=new_labels)
-        status, outcome, code, message, accepted_ids = await apply_answer(
-            await _held_run(request, run_id), items, gmail, start.view.settings, new_labels=new_labels, applied=applied
-        )
+        before = {h.id: frozenset(h.label_ids) for h in start.view.headers if h.id in ids}
+        status, outcome, code, message, handled = await apply_answer(
+            await _held_run(request, run_id), items, gmail, start.view.settings,
+            new_labels=new_labels, applied=applied, before=before,
+        )  # fmt: skip
+    except (LlmRefused, ValueError) as exc:  # before LlmError: a refusal is one too
+        code = "ai_refused" if isinstance(exc, LlmRefused) else "result_invalid"
+        run = await _finish(request, run_id, "failed", None, code, None)
+        return run, [], ids if len(ids) > 1 else []
     except LlmError as exc:
-        kinds = skill_runs._FAILURES
-        code = next(name for kind, name in kinds if isinstance(exc, kind))
-        return await _finish(request, run_id, "failed", None, code, None), []
-    except ValueError:
-        return await _finish(request, run_id, "failed", None, "result_invalid", None), []
+        code = next(name for kind, name in skill_runs._FAILURES if isinstance(exc, kind))
+        return await _finish(request, run_id, "failed", None, code, None), [], []
     except Exception as exc:
         logger.error("classify failed: %s", type(exc).__name__)  # never its words: they could quote mail
-        return await _finish(request, run_id, "failed", None, "unexpected", None), []
+        return await _finish(request, run_id, "failed", None, "unexpected", None), [], []
     except BaseException:  # the request is being cancelled: still don't leave the run in progress
         await asyncio.shield(_finish(request, run_id, "failed", None, "unexpected", None))
         raise
     run = await _finish(request, run_id, status, outcome, code, message)
-    return run, [t for t in ids if t not in accepted_ids]
+    return run, [t for t in ids if t not in handled], []
 
 
 async def apply_answer(
@@ -477,25 +559,44 @@ async def apply_answer(
     *,
     new_labels: bool,
     applied: list[GmailThread],
+    before: Mapping[str, frozenset[str]],
 ) -> tuple[RunStatus, RunOutcome | None, str | None, str | None, set[str]]:
-    """Add the suggestions that pass the same checks as a Claude run's. Also the emails that got one. Names that
-    don't pass only leave their email unsorted: a model's odd answer is not a failure of Gmail."""
+    """Add the suggestions that pass the same checks as a Claude run's. Also the emails that got one, or were left
+    alone because they changed. Names that don't pass only leave their email unsorted: a model's odd answer is not a
+    failure of Gmail."""
+    labels = await gmail.list_labels()
     accepted = validate_classify_result(
-        items,
-        thread_ids=run.thread_ids,
-        labels=await gmail.list_labels(),
-        settings=settings,
-        allow_new_labels=new_labels,
+        items, thread_ids=run.thread_ids, labels=labels, settings=settings, allow_new_labels=new_labels
     ).accepted
+    theirs = {x.id for x in labels if x.type == "user"}
+    moved = await _moved_on(gmail, [t for t, _ in accepted], before, theirs)
     status, outcome, code, message = await apply_classify_now(
         run,
-        tuple(ClassifyItem(t, label, "") for t, label in accepted),
+        tuple(ClassifyItem(t, label, "") for t, label in accepted if t not in moved),
         gmail,
         settings=settings,
         allow_new_labels=new_labels,
         changed=applied,
     )
     return status, outcome, code, message, {t for t, _ in accepted}
+
+
+async def _moved_on(
+    gmail: GmailClient, thread_ids: Sequence[str], before: Mapping[str, frozenset[str]], theirs: set[str]
+) -> set[str]:
+    """The emails that were archived, deleted or labelled while the model was asked: they are left as they are."""
+    moved = set()
+    for thread_id in thread_ids:
+        try:
+            now = (await gmail.get_thread(thread_id, full=False)).label_ids
+        except GmailNotFound:
+            moved.add(thread_id)
+        except GmailError:
+            continue  # applying it will say what is wrong
+        else:
+            if INBOX not in now or (set(now) & theirs) - before.get(thread_id, frozenset()):
+                moved.add(thread_id)
+    return moved
 
 
 async def _held_run(request: Request, run_id: str) -> Run:

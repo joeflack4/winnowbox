@@ -716,6 +716,7 @@ class RunsStarted(Model):
     ai: str | None = None  # library skills and Classify: who answered
     held_thread_ids: list[str] = []  # seem to give orders to an AI, and too many such runs are active already
     unsorted_thread_ids: list[str] = []  # Classify on a chosen AI: asked about, and given no label
+    retry_thread_ids: list[str] = []  # in a call that gave nothing usable: ask again, one at a time
 
 
 class SkillInfo(Model):

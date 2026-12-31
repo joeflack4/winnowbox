@@ -127,4 +127,55 @@ describe("Classify repeats while the server says threads remain", () => {
     ]);
     expect(left).toBe(1); // said to the person, not dropped
   });
+
+  it("on the person's own AI, goes past an answer it can't use, stops after three in a row, and keeps what was done", async () => {
+    const bad = (id: string, threads: string[]) => ({ ...run(id, threads), status: "failed", error: { code: "ai_refused", message: "No." } });
+    const skips: string[][] = [];
+    server.use(
+      http.post("/api/classify-all", async ({ request }) => {
+        const body = (await request.json()) as { skip_thread_ids?: string[] };
+        skips.push(body.skip_thread_ids ?? []);
+        const n = skips.length;
+        const answer = { archived: [], inbox_patch: empty(), remaining: 20, ai: "own:OpenAI" };
+        if (n === 1) return HttpResponse.json({ ...answer, runs: [bad("run_1", ["t1", "t2"])], retry_thread_ids: ["t1", "t2"] }, { status: 202 });
+        return HttpResponse.json({ ...answer, runs: [bad(`run_${n}`, [`t${n - 1}`])] }, { status: 202 });
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync();
+    });
+    expect(skips).toEqual([[], [], ["t1"]]); // the two that shared a call are asked about again
+    expect(data?.stopped).toContain("3 answers in a row");
+    expect(data?.runs).toHaveLength(3);
+  });
+
+  it("Stop makes no further request, and an error half-way says what was done", async () => {
+    let calls = 0;
+    let stop: () => void = () => {};
+    server.use(
+      http.post("/api/classify-all", () => {
+        calls += 1;
+        if (calls === 1) stop();
+        if (calls === 3) return HttpResponse.json({ error: { code: "rate_limited", message: "Slow down." } }, { status: 429 });
+        return HttpResponse.json(
+          { runs: [{ ...run(`run_${calls}`, [`t${calls}`]), status: "completed" }], archived: [], inbox_patch: empty(), remaining: 30, ai: "own:OpenAI" },
+          { status: 202 },
+        );
+      }),
+    );
+    const { result } = renderHook(() => useClassifyAll(), { wrapper: Providers });
+    stop = () => result.current.stop();
+    let data: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      data = await result.current.mutateAsync();
+    });
+    expect([calls, data?.stopped, data?.runs.length]).toEqual([1, "You stopped it.", 1]);
+    stop = () => {};
+    await act(async () => {
+      data = await result.current.mutateAsync();
+    });
+    expect([calls, data?.stopped, data?.runs.length]).toEqual([3, "Slow down.", 1]);
+  });
 });
