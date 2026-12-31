@@ -66,6 +66,9 @@ if (typeof window !== "undefined") {
   });
 }
 
+/** The model couldn't do what it was given. Anything else (nothing answers, no access) would fail for any email. */
+export const isAboutTheEmails = (problem: LocalProblem | "cancelled" | null) => problem === "too_long" || problem === "slow" || problem === "bad_answer";
+
 /** The model is asked one thing at a time. */
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -81,8 +84,9 @@ function isJson(text: string): boolean {
 /**
  * Ask the model what a job holds and hand its answer to the server. A broken answer is asked for once more. On any
  * failure the job is dropped, so that a later answer is refused, and what the server says then is returned with why.
+ * ``saysUnusable``: the server is told when it is these emails the model couldn't do (Classify asks them one by one).
  */
-export async function runJob(job: LocalJob, signal?: AbortSignal): Promise<{ result: LocalResult | null; problem: LocalProblem | "cancelled" | null; words: string | null }> {
+export async function runJob(job: LocalJob, signal?: AbortSignal, saysUnusable = false): Promise<{ result: LocalResult | null; problem: LocalProblem | "cancelled" | null; words: string | null }> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   // Stop (or leaving the page) can come while the job was still being made: no event would follow for it.
@@ -127,7 +131,7 @@ export async function runJob(job: LocalJob, signal?: AbortSignal): Promise<{ res
     }
   } catch (error) {
     const problem = ended ? null : controller.signal.aborted ? "cancelled" : error instanceof LocalAiError ? error.problem : null;
-    const reason = problem === "cancelled" ? "cancelled" : "failed";
+    const reason = problem === "cancelled" ? "cancelled" : saysUnusable && isAboutTheEmails(problem) ? "unusable" : "failed";
     const result = await tell(job.id, "cancel", { reason }).catch(() => null);
     const words = ended ?? (problem === "cancelled" ? null : problem ? problemWords(problem, config) : error instanceof Error ? error.message : "Something went wrong.");
     return { result, problem, words };
@@ -165,6 +169,40 @@ export async function runSkillJob(client: QueryClient, first: RunsStarted, job: 
   const subjects = new Map(job.emails.map((email) => [email.thread_id, email.subject]));
   const runs = done.runs.map((run) => ({ ...run, thread_subjects: run.thread_ids.map((id) => subjects.get(id) ?? "") }));
   return { ...done, runs, remaining: first.remaining, ai: first.ai };
+}
+
+/**
+ * One request of Classify: the server's answer holds a job for up to five emails. Returns what that request came to
+ * once the model had answered, shaped like a chosen AI's answer, so that the repeats go on (or stop) the same way.
+ */
+export async function runClassifyJob(client: QueryClient, first: RunsStarted, job: LocalJob, signal?: AbortSignal): Promise<RunsStarted> {
+  const asked = answerGeneration();
+  applyInboxPatch(client, first.inbox_patch, nextSeq());
+  addActiveRuns(client, first.runs);
+  show(job.id, { emails: job.emails.length });
+  const { result, problem, words } = await runJob(job, signal, true);
+  if (asked !== answerGeneration()) return { ...first, local_job: null }; // the caller drops it: somebody else is here
+  // What one email is too much for is said at the end with the rest; what stops everything is shown now.
+  if (words && !isAboutTheEmails(problem)) show(job.id, { problem: words });
+  else show(job.id, null);
+  void client.invalidateQueries({ queryKey: queryKeys.runsAll });
+  const active = client.getQueryData<Inbox>(queryKeys.inbox)?.active_runs ?? [];
+  setActiveRuns(client, active.filter((run) => !first.runs.some((mine) => mine.id === run.id)));
+  const done = result?.started;
+  const ended = done?.runs ?? first.runs.map((run) => ({ ...run, status: "failed" as const }));
+  const runs = [...new Map([...first.runs, ...ended].map((run) => [run.id, run])).values()].map((run) =>
+    words && run.status === "failed" ? { ...run, error: { code: run.error?.code ?? "unexpected", message: words } } : run,
+  );
+  return {
+    ...first,
+    local_job: null,
+    runs,
+    inbox_patch: done?.inbox_patch ?? first.inbox_patch,
+    archived: [...first.archived, ...(done?.archived ?? [])],
+    remaining: first.remaining + (done?.retry_thread_ids?.length ?? 0),
+    unsorted_thread_ids: done?.unsorted_thread_ids ?? [],
+    retry_thread_ids: done?.retry_thread_ids ?? [],
+  };
 }
 
 /** One step of Fresh Start on this computer: the server reads, the model here judges. */

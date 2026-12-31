@@ -63,7 +63,7 @@ export function AiAccountsCard() {
     <Card
       id="your-ai-heading"
       title="Your AI"
-      intro="Connect your own AI account and choose it, and it answers Classify, your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key. Or use a model on your own computer (not for Classify yet)."
+      intro="Connect your own AI account and choose it, and it answers Classify, your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key. Or use a model on your own computer."
     >
       <Gate query={settings} what="your AI accounts" rows={3}>
         {(data) => <YourAi data={data} />}
@@ -99,7 +99,11 @@ function YourAi({ data }: { data: AiSettings }) {
           ) : data.mode === "local" ? (
             <>
               <strong className="font-medium">A model on your own computer</strong> answers. No AI company gets your emails, unless the program on your computer passes them on.
-              {data.mail === "owner" ? " Classify and your own skills still go to Claude." : ""}
+              {data.mail !== "owner"
+                ? ""
+                : data.classify_with_chosen
+                  ? " Your own skills still go to Claude."
+                  : " Classify and your own skills still go to Claude."}
             </>
           ) : (
             nobody(data.mail)
@@ -111,10 +115,9 @@ function YourAi({ data }: { data: AiSettings }) {
           </Button>
         ) : null}
       </div>
-      {data.mode === "local" && data.mail !== "owner" ? (
-        <Banner tone="warn">Classify and Classify all don&rsquo;t work with a model on your computer yet.</Banner>
+      {data.mail === "owner" && (chosen || data.mode === "local") ? (
+        <ClassifyToo on={data.classify_with_chosen ?? false} name={chosen?.name ?? "the model on your computer"} />
       ) : null}
-      {data.mail === "owner" && chosen ? <ClassifyToo on={data.classify_with_chosen ?? false} name={chosen.name} /> : null}
       {data.connections.length > 0 ? (
         <ul aria-label="Connected AI accounts" className="space-y-2">
           {data.connections.map((connection) => {

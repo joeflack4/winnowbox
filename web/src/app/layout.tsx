@@ -5,7 +5,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react
 import { ApiError } from "@/api/client";
 import type { Feature } from "@/api/models";
 import { isRunnerReady, useActions, useInbox, useSession, useStatus } from "@/api/hooks";
-import { useClassifyAll } from "@/api/mutations";
+import { AI_GROUP, useClassifyAll } from "@/api/mutations";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
@@ -20,6 +20,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatSyncedAt } from "@/features/inbox/format";
 import { RunDetailsProvider, useRunPolling } from "@/features/inbox";
 import { AiNoticeDialog } from "@/features/skills/AiNoticeDialog";
+import { classifyPace, LOCAL_AI, roughTime } from "@/features/local-ai/config";
 import { LocalAiActivity } from "@/features/local-ai/LocalAiActivity";
 import { runStartedToast } from "@/features/inbox/commands";
 import { cn } from "@/lib/cn";
@@ -179,9 +180,6 @@ function TopBar({ inbox }: { inbox: boolean }) {
   );
 }
 
-/** Emails in one call to a chosen AI (`GROUP` in app/api/classify_ai.py). */
-const AI_GROUP = 5;
-
 /** Sync and Classify all: only where there is an inbox. */
 function InboxTools() {
   const { syncing, sync } = useSync();
@@ -199,13 +197,16 @@ function InboxTools() {
   // On the person's own AI, or kept from it: the server says. Otherwise it is up to the runner, as before.
   const ready = classify && (classify.by !== "default" || classify.all_reason) ? !classify.all_reason : runnerReady;
   const why = classify?.all_reason ?? offReason;
-  const asks = classify?.by === "ai" ? classify.name : "Claude";
+  const local = classify?.ai === LOCAL_AI;
+  const asks = classify?.by === "ai" ? (local ? "the model on your computer" : classify.name) : "Claude";
 
   const [asking, setAsking] = useState(false);
   const theirs = classify?.by === "ai";
   const waiting = inbox.data?.sections.find((section) => section.kind === "uncategorized")?.thread_ids.length ?? 0;
   const requests = Math.ceil(waiting / AI_GROUP);
   const running = theirs && classifyAll.isPending;
+  const pace = local && asking ? classifyPace() : null;
+  const howMany = `${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"}`;
 
   const startClassifyAll = () =>
     // Refused emails cost extra requests: it stops at about twice the number shown (and a group's worth, for few).
@@ -247,7 +248,9 @@ function InboxTools() {
             >
               {classifyAll.isPending ? <Spinner className="text-current" /> : <BrainCircuit aria-hidden className="size-4" />}
               <span className="hidden md:inline">
-                {classifyAll.isPending && classifyAll.remaining ? `${classifyLabel}: ${classifyAll.remaining} left` : classifyLabel}
+                {classifyAll.isPending && classifyAll.remaining
+                  ? `${classifyLabel}: ${classifyAll.remaining} left${local && classifyAll.left ? `, ${roughTime(classifyAll.left)}` : ""}`
+                  : classifyLabel}
               </span>
               {running && classifyAll.remaining ? <span className="md:hidden">{classifyAll.remaining} left</span> : null}
             </Button>
@@ -261,8 +264,12 @@ function InboxTools() {
           <ConfirmDialog
             open={asking}
             onOpenChange={setAsking}
-            title={`${classifyLabel} with ${classify?.name ?? "your AI"}?`}
-            description={`${waiting} ${waiting === 1 ? "email" : "emails"}, about ${requests} ${requests === 1 ? "request" : "requests"} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}, more if the AI refuses some. You can stop it part way; what is done is kept.`}
+            title={`${classifyLabel} with ${local ? "your computer's model" : (classify?.name ?? "your AI")}?`}
+            description={
+              local
+                ? `${howMany} to your computer, more if the model can't do some. ${pace ? `Roughly ${roughTime(pace * requests)}, going by last time.` : "How long it takes shows after the first answers."} Keep this page open. You can stop it part way; what is done is kept.`
+                : `${howMany} to ${classify?.name}${classify?.ai?.startsWith("own:") ? ", on your account" : ""}${classify?.ai?.startsWith("hosted:") ? ", within your daily limit" : ""}, more if the AI refuses some. You can stop it part way; what is done is kept.`
+            }
             confirmLabel={classifyLabel}
             tone="primary"
             onConfirm={() => void startClassifyAll()}

@@ -2295,7 +2295,7 @@ export type components = {
         };
         LocalCancelRequest: {
             /** @enum {string} */
-            reason: "cancelled" | "failed";
+            reason: "cancelled" | "failed" | "unusable";
         };
         LocalResult: {
             started?: components["schemas"]["RunsStarted"] | null;

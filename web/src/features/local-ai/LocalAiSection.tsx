@@ -117,6 +117,8 @@ function Setup({ chosen }: { chosen: boolean }) {
       await Promise.all([
         client.invalidateQueries({ queryKey: SKILL_LIBRARY_KEY }),
         client.invalidateQueries({ queryKey: queryKeys.freshStart }),
+        client.invalidateQueries({ queryKey: queryKeys.status }), // who Classify asks
+        client.invalidateQueries({ queryKey: queryKeys.hostedAi }),
       ]);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That didn't work.");
