@@ -11,7 +11,7 @@ for (committing ``firing`` before the fire request and the outcome after it); ``
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -24,6 +24,7 @@ from app.core.config import ClaudeSecrets, Config
 from app.core.errors import ApiError
 from app.domain.batching import pack
 from app.domain.models import ACTIVE_RUN_STATUSES, ActionDef, ClassificationRules, JobArgs, Run
+from app.fresh_start.detect import call_groups
 from app.gmail.base import GmailClient
 from app.runner.base import (
     MAX_THREADS_PER_RUN,
@@ -33,7 +34,15 @@ from app.runner.base import (
     SkillRunner,
 )
 from app.runner.disabled import DisabledRunner
-from app.runner.dispatch import APPLYING_STALE, FireContext, claim_next, drain, ready_to_rebuild, rebuild_spec
+from app.runner.dispatch import (
+    APPLYING_STALE,
+    IN_FLIGHT,
+    FireContext,
+    claim_next,
+    drain,
+    ready_to_rebuild,
+    rebuild_spec,
+)
 from app.runner.fake import FAKE_RUNNER_DELAY_SECONDS, FakeRunner
 from app.runner.jobspec import args_to_dict, hash_nonce, make_nonce, may_run_library, new_run_id
 from app.runner.local import LocalRunner
@@ -45,6 +54,9 @@ logger = logging.getLogger("winnowbox.runs")
 
 _ACTIVE = tuple(sorted(ACTIVE_RUN_STATUSES))
 _MAX_ATTEMPTS = 3
+#: Runs of email that seems to give orders to an AI that may be active at once. Anyone can send such email, from as
+#: many addresses as they like, so without a limit they could fill the queue and spend the day's runs.
+MAX_APART_RUNS = 5
 #: Statuses a list always shows, however old: a long queue must not push the runs at work off the page.
 _AT_WORK = ["applying", "firing", "needs_input", "running"]
 
@@ -161,19 +173,29 @@ async def cancel_run(conn: AsyncConnection[Any], run_id: str, *, now: datetime) 
 
 
 def _chunks(
-    action: ActionDef, ids: list[str], inputs: Sequence[JobThread], per_run: int, alone: Collection[str]
-) -> list[list[str]]:
-    """The emails of each run: as few as ``per_run`` allows, those in ``alone`` by themselves. A library skill's
+    action: ActionDef, ids: list[str], inputs: Sequence[JobThread], per_run: int, flagged: Mapping[str, str]
+) -> tuple[list[list[str]], list[list[str]]]:
+    """The emails of each run, as few as ``per_run`` allows: ``(ordinary runs, runs apart)``. A library skill's
     model reads only what it is handed, so its runs are also split to keep every text whole. Other skills' sessions
-    read by ID whatever doesn't fit the job spec, so text does not split those."""
+    read by ID whatever doesn't fit the job spec, so text does not split those.
+
+    ``flagged`` is ``thread id -> sender key`` of the emails that seem to give orders to an AI. They go in runs
+    apart, one sender's together and nobody else's with them (``call_groups``)."""
     texts = {t.id: len(t.text or "") for t in inputs}
-    groups = pack(
-        [texts.get(t, 0) for t in ids],
-        most=min(per_run, MAX_THREADS_PER_RUN),
-        budget=skill_library.MAX_TEXT_CHARS if skill_library.is_library(action.skill) else None,
-        alone=[t in alone for t in ids],
-    )
-    return [[ids[i] for i in group] for group in groups]
+    most = min(per_run, MAX_THREADS_PER_RUN)
+    budget = skill_library.MAX_TEXT_CHARS if skill_library.is_library(action.skill) else None
+
+    def split(group: list[str]) -> list[list[str]]:
+        sizes = [texts.get(t, 0) for t in group]
+        return [[group[i] for i in part] for part in pack(sizes, most=most, budget=budget)]
+
+    ordinary = [t for t in ids if t not in flagged]
+    odd = [t for t in ids if t in flagged]
+    apart: list[list[str]] = []
+    if odd:
+        for group in call_groups([(flagged[t], True) for t in odd]):
+            apart += split([odd[i] for i in group])
+    return split(ordinary), apart
 
 
 async def _active_runs_for_threads(
@@ -202,10 +224,15 @@ async def start_runs(
     label_names: Sequence[str] | None = None,
     gmail: GmailClient | None = None,
     per_run: int = MAX_THREADS_PER_RUN,
-    alone: Collection[str] = (),
+    flagged: Mapping[str, str] | None = None,
+    held: list[str] | None = None,
 ) -> list[Run]:
     """One run per chunk of at most ``per_run`` (and 50) threads, see ``_chunks``, each queued, then fired while
-    there is room (``dispatch.drain``). The rest stay ``queued``: no request is refused for being large.
+    there is room (``dispatch.drain``). The rest stay ``queued``: no request is refused for being large. Each run
+    is queued only after the ones before it were sent, so a refusal stops the rest from being started.
+
+    ``flagged`` emails get runs apart, at most ``MAX_APART_RUNS`` active at once; the emails of any more are not
+    started and are added to ``held``.
 
     A thread that already has an active run for this action returns that run (the database rule
     ``run_threads_one_active`` decides, not a check-then-insert). A run waiting in ``needs_input`` is
@@ -234,6 +261,7 @@ async def start_runs(
         if row is not None:
             return [run_from_row(row)]
         chunks: list[list[str]] = [[]]
+        apart: list[list[str]] = []
     else:
         existing = await _active_runs_for_threads(conn, action.id, ids)
         for run_id in dict.fromkeys(existing.values()):
@@ -249,22 +277,31 @@ async def start_runs(
             else:
                 add(found)
         free = [t for t in ids if t not in existing]
-        chunks = _chunks(action, free, thread_inputs, per_run, alone)
+        chunks, apart = _chunks(action, free, thread_inputs, per_run, flagged or {})
+        if apart:
+            cur = await conn.execute(
+                "select count(*) as n from runs where apart and status = any(%s)", (["queued", *IN_FLIGHT],)
+            )
+            busy: Any = await cur.fetchone()
+            room = max(0, MAX_APART_RUNS - busy["n"])
+            if held is not None:
+                held += [t for chunk in apart[room:] for t in chunk]
+            apart = apart[:room]
         await conn.commit()
-    if not chunks:
+    if not chunks and not apart:
         return runs
 
     own: list[str] = []
-    for chunk in chunks:
+    context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
+    for chunk, is_apart in [*((c, False) for c in chunks if c or action is None), *((c, True) for c in apart)]:
         new_id, others = await _queue_chunk(
-            conn, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, now=now
+            conn, kind=kind, action=action, chunk=chunk, inputs=thread_inputs, args=args, now=now, apart=is_apart
         )
         for run in others:
             add(run)
         if new_id is not None:
             own.append(new_id)
-    context = FireContext(own=own, inputs={t.id: t for t in thread_inputs}, rules=rules, label_names=label_names)
-    await drain(conn, runner, config=config, now=now, context=context, gmail=gmail)
+            await drain(conn, runner, config=config, now=now, context=context, gmail=gmail)
     for run_id in own:
         queued = await fetch_run(conn, run_id)
         assert queued is not None
@@ -282,6 +319,7 @@ async def _queue_chunk(
     inputs: Sequence[JobThread],
     args: JobArgs | None,
     now: datetime,
+    apart: bool,
 ) -> tuple[str | None, list[Run]]:
     """Insert one ``queued`` run (and its thread rows) and commit. Returns its ID, and the runs that already
     held some of the threads."""
@@ -293,10 +331,10 @@ async def _queue_chunk(
         try:
             await conn.execute(
                 "insert into runs (id, action_id, kind, status, thread_ids, thread_subjects, args, nonce_hash,"
-                " created_at, updated_at) values (%s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s)",
+                " created_at, updated_at, apart) values (%s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s, %s)",
                 (run_id, None if action is None else action.id, kind, pending,
                  [subjects_by_id.get(t, "") for t in pending], Jsonb(args_to_dict(args)),
-                 hash_nonce(make_nonce()), now, now),
+                 hash_nonce(make_nonce()), now, now, apart),
             )  # fmt: skip
             if action is not None:
                 for thread_id in sorted(pending):  # sorted: overlapping bulk requests lock in one order

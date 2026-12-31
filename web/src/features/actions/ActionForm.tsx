@@ -240,6 +240,12 @@ export function ActionForm({ action, onClose }: ActionFormProps) {
               ))}
             </div>
           )}
+          {!values.skill.startsWith("winnowbox:") ? (
+            <p className="mt-1.5 text-xs text-muted">
+              Emails that seem to give orders to an AI go apart from the others. With Reference only, and for emails Winnowbox
+              hasn&rsquo;t read, it can only check the sender and subject.
+            </p>
+          ) : null}
         </fieldset>
 
         <fieldset>

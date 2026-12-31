@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Any
 
@@ -32,8 +32,8 @@ from app.core.stores import get_classification_rules, list_actions, list_pipelin
 from app.domain.actions import emails_per_call, is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
-from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
-from app.domain.text import last_message_text, thread_text
+from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader, address_key
+from app.domain.text import last_message_text, message_text, thread_text
 from app.fresh_start.detect import gives_instructions
 from app.gmail.base import (
     INBOX,
@@ -164,6 +164,7 @@ async def _answer(
     changes: Changes | None = None,
     gone: Sequence[str] = (),
     remaining: int = 0,
+    held: Sequence[str] = (),
 ) -> StoredResponse:
     patch = await build_patch(
         request,
@@ -173,7 +174,11 @@ async def _answer(
         removed=[*(() if changes is None else changes.removed), *gone],
     )
     started = s.RunsStarted(
-        runs=[run_view(r) for r in runs], archived=list(archived), inbox_patch=patch, remaining=remaining
+        runs=[run_view(r) for r in runs],
+        archived=list(archived),
+        inbox_patch=patch,
+        remaining=remaining,
+        held_thread_ids=list(held),
     )
     return stored(started, 202)
 
@@ -219,13 +224,30 @@ async def read_last_messages(
     return out, attempted
 
 
-async def _alone(view: InboxView, inputs: Sequence[JobThread]) -> set[str]:
-    """The emails that seem to give orders to an AI, by sender, subject and the text at hand. None of them shares a
-    call with other email. (A text the server hasn't read can't be checked here.)"""
+def _orders(sender: str, job: JobThread, thread: GmailThread | None) -> str | None:
+    """``None`` for ordinary email. Else whose it is, for grouping: the address that gave the orders, or ``""`` (a
+    run of its own) when several did. Each message of a conversation is checked by itself, so a long one can't
+    push a later one past what is read. A text the server hasn't read can't be checked."""
+    if thread is not None:
+        by = {
+            address_key(m.from_)
+            for m in thread.messages
+            if gives_instructions(m.from_, m.subject, message_text(m).text)
+        }
+        if by:
+            return by.pop() if len(by) == 1 else ""
+    return address_key(sender) if gives_instructions(sender, job.subject, job.text or "") else None
+
+
+async def _flagged(view: InboxView, inputs: Sequence[JobThread], threads: Mapping[str, GmailThread]) -> dict[str, str]:
+    """``thread id -> sender key`` of the emails that seem to give orders to an AI (``_orders``)."""
     senders = {h.id: h.sender for h in view.headers}
-    return await off_loop(
-        lambda: {j.id for j in inputs if gives_instructions(senders.get(j.id, ""), j.subject, j.text or "")}
-    )
+
+    def check() -> dict[str, str]:
+        found = {j.id: _orders(senders.get(j.id, ""), j, threads.get(j.id)) for j in inputs}
+        return {t: key for t, key in found.items() if key is not None}
+
+    return await off_loop(check)
 
 
 async def _text_inputs(
@@ -302,6 +324,7 @@ async def run_action(
                 raise ApiError(422, "job_request_invalid", "Unknown step")
 
     inputs = await _text_inputs(request, gmail, view, action, ids, threads)
+    held: list[str] = []
     runs = await start_runs(
         conn,
         runner,
@@ -315,9 +338,11 @@ async def run_action(
         now=clock.now(),
         gmail=gmail,
         per_run=per_run,
-        alone=await _alone(view, inputs) if per_run > 1 else (),
+        # One at a time, every email has a run of its own already.
+        flagged=await _flagged(view, inputs, threads) if per_run > 1 else None,
+        held=held,
     )
-    return await _answer(request, conn, config, runs)
+    return await _answer(request, conn, config, runs, held=held)
 
 
 async def can_run_library(request: Request, config: Config, conn: Any) -> bool:
@@ -404,6 +429,7 @@ async def _run_library(
     await release(conn)
     threads = await read_inbox_threads(request, gmail, now, strict=True)
     inputs = [_input(view, t, library_text(skill, threads[t], 1)[0]) for t in now]
+    held: list[str] = []
     runs = await start_runs(
         conn,
         runner,
@@ -417,12 +443,15 @@ async def _run_library(
         now=clock.now(),
         gmail=gmail,
         per_run=emails_per_call(action),
-        alone=await _alone(view, inputs),
+        flagged=await _flagged(view, inputs, threads) if emails_per_call(action) > 1 else None,
+        held=held,
     )
-    return await _answer(request, conn, config, runs, remaining=len(later))
+    return await _answer(request, conn, config, runs, remaining=len(later), held=held)
 
 
-async def classify_all(request: Request, conn: Any, config: Config, gmail: GmailClient) -> StoredResponse:
+async def classify_all(
+    request: Request, conn: Any, config: Config, gmail: GmailClient, skip: Sequence[str] = ()
+) -> StoredResponse:
     """``POST /classify-all``: every Uncategorized inbox thread, a bounded part per request."""
     actions = await list_actions(conn)
     action = next((a for a in actions if a.handler == "classify_all" and not a.deleted), None)
@@ -434,7 +463,7 @@ async def classify_all(request: Request, conn: Any, config: Config, gmail: Gmail
     if not view.complete:
         raise ApiError(422, "validation_error", "Finish syncing the inbox first")
     uncategorized = next(sec for sec in view.sections if sec.kind == "uncategorized")
-    return await _classify(request, conn, config, gmail, view, action, list(uncategorized.thread_ids))
+    return await _classify(request, conn, config, gmail, view, action, list(uncategorized.thread_ids), skip)
 
 
 async def _classify(
@@ -445,6 +474,7 @@ async def _classify(
     view: InboxView,
     action: ActionDef,
     ids: list[str],
+    skip: Sequence[str] = (),
 ) -> StoredResponse:
     """One bounded step of classifying: the ``done`` rule first, then a run for the rest.
 
@@ -472,12 +502,14 @@ async def _classify(
     await release(conn)
     headers = {h.id: h for h in view.headers}
     skip_ids = {lb.id for lb in view.labels if lb.name.casefold() in SKIP_CLASSIFY_LABELS}
-    candidates = [t for t in ids if t not in active and not (t in headers and skip_ids & set(headers[t].label_ids))]
+    done_with = set(skip) | set(active)
+    candidates = [t for t in ids if t not in done_with and not (t in headers and skip_ids & set(headers[t].label_ids))]
 
     deadline = monotonic() + CLASSIFY_BUDGET_SECONDS
     changes = Changes(request, conn, config, gmail, view.labels, view.settings)
     failed: list[s.ThreadResult] = []
     inputs: list[JobThread] = []
+    read: dict[str, GmailThread] = {}
     attempted = 0
     while attempted < min(len(candidates), CLASSIFY_THREAD_CAP) and (attempted == 0 or monotonic() < deadline):
         batch = candidates[attempted : attempted + READ_BATCH]
@@ -489,6 +521,7 @@ async def _classify(
                 failed.append(s.ThreadResult(thread_id=thread_id, status="failed", error="Gmail could not read it"))
         partition = partition_for_classify(list(threads.values()), archive_done=rules.archive_done)
         await _archive_done(request, gmail, changes, failed, threads, partition.to_archive)
+        read |= threads
         for thread_id in partition.to_classify:
             thread = threads[thread_id]
             inputs.append(
@@ -503,6 +536,7 @@ async def _classify(
     archived = [*changes.results, *failed]
 
     await release(conn)
+    held: list[str] = []
     runs = await start_runs(
         conn,
         runner,
@@ -517,10 +551,11 @@ async def _classify(
         label_names=label_names,
         gmail=gmail,
         per_run=emails_per_call(action),
-        alone=await _alone(view, inputs),
+        flagged=await _flagged(view, inputs, read),
+        held=held,
     )
     merged = list({r.id: r for r in [*existing, *runs]}.values())
-    return await _answer(request, conn, config, merged, archived, changes, (), remaining)
+    return await _answer(request, conn, config, merged, archived, changes, (), remaining, held)
 
 
 async def _archive_done(

@@ -1744,6 +1744,8 @@ export type components = {
             /** @description Names of the thread's non-group labels, such as priorities. */
             chips: string[];
             organize_stage: components["schemas"]["OrganizeStage"];
+            /** @description The sender or subject seems to give orders to an AI, so it would get a run apart. */
+            orders_ai?: boolean;
             /**
              * @description Whom the row shows. `other`: someone else wrote last, show `sender`. When the owner wrote last (the
              *     `SENT` label): `you_and` shows "You, <counterpart>" (the newest other sender), `to` shows
@@ -2090,6 +2092,10 @@ export type components = {
             /** Format: date-time */
             finished_at: string | null;
         };
+        ClassifyAllRequest: {
+            /** @description Threads an earlier request of the same click did not start (`archived`, `held_thread_ids`). */
+            skip_thread_ids?: string[];
+        };
         RunsStarted: {
             runs: components["schemas"]["Run"][];
             /**
@@ -2109,6 +2115,8 @@ export type components = {
              *     classify run is skipped, so repeating never classifies anything twice.
              */
             remaining: number;
+            /** @description Not started: they seem to give orders to an AI, and 5 runs of such email (grouped by sender) are already active. Left as they were. */
+            held_thread_ids?: string[];
             /** @description By run id, what a model answered in this request. Never stored and never repeated. */
             answers?: {
                 [key: string]: components["schemas"]["SkillAnswer"];
@@ -2249,6 +2257,8 @@ export type components = {
             cut_thread_ids?: string[];
             /** @description Emails kept out of the request because one gives orders to an AI. */
             left_out_thread_ids?: string[];
+            /** @description Calendar entries past the first 50, which are not shown. */
+            more_entries?: number;
             /** @description Emails of a shared call that the model skipped or listed twice: no answer for them. */
             unanswered_thread_ids?: string[];
             text?: string | null;
@@ -4088,7 +4098,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": components["schemas"]["ClassifyAllRequest"];
             };
         };
         responses: {

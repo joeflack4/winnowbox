@@ -10,4 +10,5 @@ do $$ begin
 end $$;
 
 alter table actions drop column together;
+alter table runs drop column apart;
 delete from schema_migrations where name = '0021_action_together.sql';

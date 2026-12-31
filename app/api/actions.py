@@ -199,10 +199,17 @@ def _with_answers(request: Request, response: Response) -> Response:
 @router.post(
     "/classify-all", operation_id="classifyAll", tags=["actions"], status_code=202, response_model=s.RunsStarted
 )
-async def classify_all(request: Request, conn: Conn, config: Cfg, gmail: LoadedGm, key: IdemKey = None) -> Response:
+async def classify_all(
+    request: Request,
+    conn: Conn,
+    config: Cfg,
+    gmail: LoadedGm,
+    body: s.ClassifyAllRequest | None = None,
+    key: IdemKey = None,
+) -> Response:
     """Classify every Uncategorized inbox thread (the app archives ``done`` threads itself first)."""
 
     async def handler() -> StoredResponse:
-        return await _classify_all(request, conn, config, gmail)
+        return await _classify_all(request, conn, config, gmail, () if body is None else body.skip_thread_ids)
 
     return await idempotent(request, conn, key, handler)
