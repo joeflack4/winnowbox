@@ -7,6 +7,7 @@ import type { FormattedBody } from "@/api/models";
 import { errorMessage } from "@/api/mutations";
 import { forgetSavedThreads } from "@/cache/device-cache";
 import { Button } from "@/components/ui/button";
+import { holdBack, loadPictures } from "./pictures";
 
 /** A message can ask to be any height. Past this it scrolls inside its frame, and what is below stays in reach. */
 export const MAX_FRAME_HEIGHT = 2400;
@@ -20,7 +21,7 @@ export function framedDocument(html: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">
 <style>html,body{margin:0;background:#fff;color:#111}body{padding:12px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;display:flow-root}img{max-width:100%;height:auto}table{max-width:100%}</style>
-</head><body>${html}</body></html>`;
+</head><body>${holdBack(html)}</body></html>`;
 }
 
 /**
@@ -43,6 +44,14 @@ export function FormattedMessage({ messageId, initial, title }: { messageId: str
     const root = frame.current?.contentDocument?.body;
     if (root) setHeight(Math.min(MAX_FRAME_HEIGHT, Math.ceil(root.getBoundingClientRect().height)));
   };
+  const stopLoading = useRef<() => void>(() => undefined);
+  const loaded = () => {
+    measure();
+    stopLoading.current();
+    const doc = frame.current?.contentDocument;
+    if (doc) stopLoading.current = loadPictures(doc, measure);
+  };
+  useEffect(() => () => stopLoading.current(), []);
   useEffect(() => {
     const element = frame.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -124,7 +133,7 @@ export function FormattedMessage({ messageId, initial, title }: { messageId: str
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={framedDocument(body.html)}
-        onLoad={measure}
+        onLoad={loaded}
         style={{ height }}
         className="block w-full rounded-lg border-0 bg-white [color-scheme:light]"
       />

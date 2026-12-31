@@ -108,3 +108,30 @@ test("an email cannot make its frame so tall that the buttons under it are out o
   await panel.getByRole("button", { name: "Show plain text" }).click();
   await expect(panel).toContainText("Total: 42.00 USD.");
 });
+
+test("a newsletter with many pictures loads them all, a few at a time, asking again when refused", async ({ page, allowConsole }) => {
+  allowConsole(FRAME_REFUSED_SCRIPT);
+  allowConsole(/status of 429.*\/api\/mail-image/); // the refusal staged below
+  await page.route("**/api/threads/t19", async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    const picture = /<img[^>]*src="\/api\/mail-image[^>]*>/.exec(detail.messages[0].formatted.html)![0];
+    detail.messages[0].formatted.html = picture.repeat(40);
+    await route.fulfill({ response, json: detail });
+  });
+  let now = 0;
+  let most = 0;
+  let refused = false;
+  await page.route("**/api/mail-image**", async (route) => {
+    most = Math.max(most, ++now);
+    await new Promise((done) => setTimeout(done, 30));
+    now -= 1;
+    if (refused) return route.continue();
+    refused = true;
+    await route.fulfill({ status: 429 });
+  });
+  await openInbox(page);
+  const { mail } = await openDemoEmail(page);
+  await expect.poll(() => loaded(mail), { timeout: 15_000 }).toBe(40);
+  expect(most).toBeLessThanOrEqual(4);
+});
