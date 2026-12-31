@@ -152,7 +152,9 @@ async def test_mail_reaches_the_hosted_model_only_with_the_switch_and_the_curren
     held = provider(wb, bea_id, spy)  # made while it was still on, as for a step under way
     asked = len(spy.asked)
     assert (await switch(bea, on=False))["reader"] == "built_in"
-    assert (await bea.post(f"/api/fresh-start/runs/{run['id']}/step")).status_code == 200
+    stepped = (await bea.post(f"/api/fresh-start/runs/{run['id']}/step")).json()
+    assert stepped["pause_reason"] == "ai_changed"  # it doesn't go on with whoever answers now
+    await bea.post(f"/api/fresh-start/runs/{run['id']}/cancel")
     with pytest.raises(LlmNotConfigured):
         await held.complete(**ASK, seconds=5)
     await every_path(bea, action)
@@ -244,7 +246,7 @@ async def test_one_click_of_several_calls_pays_for_each_and_stops_at_the_first_r
     assert used == await everyone(wb) > 0 and await holds(wb) == 0
     await switch(bea, on=False)  # the agreement is withdrawn before the repeat
     r = await click(ai=first["ai"])
-    assert r.status_code == 422 and "choice of AI changed" in r.json()["error"]["message"]
+    assert r.status_code == 422 and "Who answers has changed" in r.json()["error"]["message"]
     await switch(bea)
     await sql(wb, "update ai_spend set micro_usd = 10000000")  # the day is used up before the repeat
     r = await click(ai=first["ai"])
