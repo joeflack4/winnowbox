@@ -25,6 +25,7 @@ from app.api.testhooks import _HostedStandIn
 from app.core import alerts, clock
 from app.core.config import DEFAULT_LLM_MODEL
 from app.core.db import OWNER_ID
+from app.core.lifecycle import purge_expired
 from app.domain.models import ActionDef
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.prompt import EmailInput, build_prompt
@@ -581,3 +582,10 @@ async def test_what_is_left_for_everyone_shows_without_others_figures_and_old_ta
     clock.set_now(datetime.now(UTC) + timedelta(days=200))
     await provider(wb, await user_id(wb, "cal@example.com"), spy).complete(**ASK, seconds=5)
     assert await sql(wb, "select count(*) from ai_spend where user_id = %s", bea_id) == [0]
+    clock.set_now(datetime.now(UTC) + timedelta(days=400))  # and at start-up, when nobody asks anything
+    async with await system_connect(wb.dsn) as conn:
+        await purge_expired(conn, now=clock.now())
+        await conn.commit()
+    assert (
+        await sql(wb, "select count(*) from ai_spend") == await sql(wb, "select count(*) from ai_spend_everyone") == [0]
+    )

@@ -57,6 +57,9 @@ begin
   delete from public.runs where finished_at is not null and finished_at < now() - interval '90 days';
   delete from public.fresh_start_runs where finished_at is not null and finished_at < now() - interval '90 days';
   delete from public.owner_alerts where sent_at < now() - interval '90 days';
+  delete from public.ai_spend where day < (now() at time zone 'utc')::date - 90;
+  delete from public.ai_spend_holds where day < (now() at time zone 'utc')::date - 90;
+  delete from public.ai_spend_everyone where day < (now() at time zone 'utc')::date - 90;
   delete from public.gmail_connect_states where expires_at < now();
   delete from public.ai_oauth_states where expires_at < now();
 end $$;
