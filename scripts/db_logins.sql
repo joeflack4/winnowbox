@@ -54,8 +54,20 @@ create or replace function winnowbox_purge() returns void
 language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 begin
   delete from public.idempotency_keys where created_at < now() - interval '48 hours';
-  delete from public.runs where finished_at is not null and finished_at < now() - interval '90 days';
-  delete from public.fresh_start_runs where finished_at is not null and finished_at < now() - interval '90 days';
+  -- Runs, 30 days after they were started, finished or not (app/core/retention.py: delete_expired_runs).
+  perform 1 from public.fresh_start_runs where created_at < now() - interval '30 days' for update;
+  insert into public.settings (user_id, key, value)
+    select distinct r.user_id, 'fresh_start_expired', 'true'::jsonb from public.fresh_start_runs r
+    where r.created_at < now() - interval '30 days' and not exists (select 1 from public.fresh_start_runs n
+      where n.user_id = r.user_id and n.created_at >= now() - interval '30 days')
+    on conflict (user_id, key) do update set updated_at = now();
+  update public.fresh_start_usage u set emails = greatest(0, u.emails - x.n) from (
+    select b.user_id, sum(b.emails) as n from public.fresh_start_batches b
+    join public.fresh_start_runs r on r.id = b.run_id
+    where b.state = 'reserved' and r.created_at < now() - interval '30 days' group by b.user_id
+  ) x where u.user_id = x.user_id;
+  delete from public.fresh_start_runs where created_at < now() - interval '30 days';
+  delete from public.runs where created_at < now() - interval '30 days';
   delete from public.owner_alerts where sent_at < now() - interval '90 days';
   delete from public.ai_spend where day < (now() at time zone 'utc')::date - 90;
   delete from public.ai_spend_holds where day < (now() at time zone 'utc')::date - 90;

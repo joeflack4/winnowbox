@@ -24,6 +24,7 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
+from app.core.retention import EXPIRED_FRESH_START
 from app.fresh_start.detect import call_groups
 from app.fresh_start.labels import RunLabel
 from app.fresh_start.learn import Decided, Lesson, lessons
@@ -142,6 +143,13 @@ async def latest_run(db: Db) -> Row | None:
         return row
 
 
+async def run_expired(db: Db) -> bool:
+    """Whether the person's last run was deleted because of its age (``app/core/retention.py``)."""
+    async with db() as conn:
+        cur = await conn.execute("select 1 from settings where key = %s", (EXPIRED_FRESH_START,))
+        return await cur.fetchone() is not None
+
+
 async def create_run(
     db: Db,
     *,
@@ -173,6 +181,7 @@ async def create_run(
             row = await cur.fetchone()
             assert row is not None
             run_id: UUID = row["id"]
+            await conn.execute("delete from settings where key = %s", (EXPIRED_FRESH_START,))
             await conn.execute(
                 "delete from fresh_start_runs where finished_at is not null and id not in "
                 "(select id from fresh_start_runs order by created_at desc, id limit %s)",

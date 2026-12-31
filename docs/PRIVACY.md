@@ -1,6 +1,6 @@
 # Privacy policy
 
-> **DRAFT. Not in force.** The owner has not approved this text, and no lawyer has checked it. It describes what the code does today. Text in [square brackets] is still to be decided.
+> **DRAFT. Not in force.** The owner has not approved this text, and no lawyer has checked it. It describes what the code does today.
 
 Winnowbox helps people sort their email. This page is about a hosted copy of it: one that somebody, the **owner**, runs on the internet, and that other people can make accounts on when the owner allows it. The owner's own Gmail is connected. Other accounts work on a **sample mailbox of made-up emails**, unless the owner allows people to connect their own Gmail and you do so.
 
@@ -19,7 +19,7 @@ Winnowbox helps people sort their email. This page is about a hosted copy of it:
 | Sign-ins: a hash of the sign-in cookie | 14 days, or until you sign out or change your password |
 | Browsers you signed in from: a hash of a cookie, and when | 90 days after the last sign-in there |
 
-We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: no other account can see your emails, labels or settings. The owner can see a list of accounts (email address, when each was made and last signed in, which features it uses and how many emails Fresh Start has read), and can switch an account off. A switched-off account can't sign in, export or delete itself: [how to ask the owner].
+We don't send email, so your address isn't confirmed. Each person's data is kept apart by the database itself: no other account can see your emails, labels or settings. The owner can see a list of accounts (email address, when each was made and last signed in, which features it uses and how many emails Fresh Start has read), and can switch an account off. A switched-off account can't sign in, export or delete itself. The app has no way to message the owner: ask the person who gave you its address.
 
 **Bot check.** If the owner turns it on, the sign-up page loads [Cloudflare Turnstile](https://www.cloudflare.com/turnstile-privacy-policy/), which looks at your browser to tell people from bots.
 
@@ -30,12 +30,12 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
 | The addresses of senders whose pictures you chose to always show | Until you take one back or delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
-| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 90 days after a run finishes |
-| Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
+| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 30 days after it was started, finished or not |
+| Fresh Start: the sender, subject, date and suggested label of each email in a run | 30 days after the run was started, finished or not (then its suggestions and its Undo buttons are gone; labels you approved stay in your mailbox), or sooner when ten newer runs exist |
 | How many emails AI has read for your account (a number) | Until you delete your account |
 | While a model on your own computer is being asked: which emails the request is for (their numbers, never their text) | Until it is answered or stopped, else about half an hour at most while the server runs |
 | If you switched on the hosted AI: when you agreed, and to which version of the text | Until you delete your account |
-| What your requests to the hosted AI cost, a figure per day. No email text | 90 days, or until you delete your account |
+| What your requests to the hosted AI cost, a figure per day. Nothing about your email | 90 days, or until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
 | If paid plans are on: the payment provider's number for you, your plan, its state and dates. Never card details | Until you delete your account |
 
@@ -47,7 +47,7 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | A keyed hash of the mailbox's address, so that one mailbox isn't connected to two accounts | The same |
 | While you are at Google's page: a random value for that one trip | Ten minutes at most |
 
-What the next paragraphs say about the owner's Gmail then goes for yours as well, except for AI: none reads it unless you connect and choose your own and the owner allows it for connected mailboxes (not at all by default; see [Your own AI account](#your-own-ai-account)). Where the owner allows it only for emails you choose, Classify works on the emails you tick or click and "Classify all" is off. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history of that mailbox. If Google can't be reached, the key is deleted all the same and the app says so: then also remove Winnowbox at [myaccount.google.com/connections](https://myaccount.google.com/connections). Do that too if your account is switched off, because you can't sign in to disconnect then.
+What the next paragraphs say about the owner's Gmail then goes for yours as well, except for AI: none reads it unless you connect and choose your own and the owner allows it for connected mailboxes (not at all by default; see [Your own AI account](#your-own-ai-account)). Where the owner allows it only for emails you choose, Classify works on the emails you tick or click and "Classify all" is off. When you disconnect, Winnowbox tells Google to end the permission, deletes the key, and deletes the history of that mailbox, its Fresh Start runs, its saved subjects and labels, what the records against double clicks held about it, and your agreement to the hosted AI. Connecting another mailbox in its place does the same; connecting the same one again deletes nothing. The addresses of senders whose pictures you chose to always show are a setting of yours and are kept. If Google can't be reached, the key is deleted all the same and the app says so: then also remove Winnowbox at [myaccount.google.com/connections](https://myaccount.google.com/connections). Do that too if your account is switched off, because you can't sign in to disconnect then.
 
 **For a connected Gmail**, the server reads mail from Gmail and passes it to your browser. To show the inbox it holds the subject, sender name, the other person in the conversation, date and labels of inbox emails **in its memory only**. They are gone when the server stops, which it does by itself soon after nobody uses it. Your browser keeps a signed copy of the same data and gives it back when the server has started again.
 
@@ -77,15 +77,17 @@ The key is never shown again, never in your export, and never written to a log. 
 | If paid plans are on: the number and type of each message from the payment provider. It names nobody | Kept |
 | If the help assistant is on: how many questions each account asked it that day, under the made-up id below, and how many everyone did. No question is kept with them | About two days |
 
-Old records are cleared when the app starts, or when the same kind of thing next happens, so some can stay a little longer than shown.
+Old records are cleared when the app starts, about every quarter of an hour while it is in use, or when the same kind of thing next happens, so some can stay a little longer than shown.
 
-Accounts that are never used are not removed today. [Whether to remove them, and after how long.]
+**Runs older than 30 days are never shown or used**: the database leaves them out of everything read for you, and they are deleted before your next request where possible. The server sleeps when nobody uses it, and deletes nothing while it sleeps: until somebody next uses the app, an expired run can still be in the database. No daily wake-up is set up today, so there is no fixed limit on how long that is.
+
+Accounts that are never used are not removed today.
 
 **Pictures in emails.** Pictures that come inside an email are shown with it. Pictures that are elsewhere on the internet, which often tell the sender that you opened the email, are not loaded until you choose "Show images", or "Always show" for that sender (which also needs Gmail's check that the email really is from their domain). The server then fetches them for you, so the sender's side sees the server, not your address or browser, and it sends them no cookies. They can still tell that the email was opened, and when. Winnowbox doesn't keep the pictures or log their addresses.
 
 **Logs.** The app writes no list of page visits. Its own error log names the kind of error and the place in the code, never email content or addresses of people. The hosting company keeps its own request logs, which include internet addresses and the address of each page asked for. By default it keeps them for 30 days. When you come back from Google's page, that address contains Google's one-time code. It is used up at once, and is worth nothing without a secret that only the server has.
 
-**Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. [How long, from the database plan in use.]
+**Backups.** The database company keeps a history of the database, to restore it after a fault. Deleted data can stay in that history for a while. How long depends on the database host's plan, and has not been checked for this copy.
 
 **In your browser.** Winnowbox sets cookies only to keep you signed in, to recognise a browser you used before, and for the few minutes of a Google sign-in. It remembers which inbox sections you folded away.
 
@@ -167,7 +169,7 @@ The model has no tools: it can't open, change or send anything. Its answer is sh
 
 If you choose a model on your own computer (Ollama, LM Studio or another program like them), Classify, your gallery skills and Fresh Start go to it, and to no AI company unless that program passes them on. (For the owner, Classify stays with Claude unless they switch it over.) Winnowbox's server never contacts your computer. It puts together what the model is to read (the same things as above, a few emails at a time) and sends it to the page you have open, and your browser hands it to the program on your computer. **What the model answers (labels, lists, tables, drafts) comes back through Winnowbox's server**, which checks it like any AI's answer. What it says for Classify can only become a "?label" suggestion on an email that was in that request. Answers of skills are not saved; the labels Fresh Start suggests are kept like any other suggestion.
 
-The server notes which emails a request was for (their numbers, never their text). That note is deleted when the request is answered or stopped, or when you disconnect Gmail; one that is left behind ends at most 20 minutes after it was made and is cleared away within a quarter of an hour after that while the server runs, or when it next starts. The record of the run itself keeps the emails' numbers as for any run (see the table above), for up to 90 days. Which program, which port and which model you chose stay in your browser. A key for your own program stays in your browser too, and is erased when you sign out.
+The server notes which emails a request was for (their numbers, never their text). That note is deleted when the request is answered or stopped, or when you disconnect Gmail; one that is left behind ends at most 20 minutes after it was made and is cleared away within a quarter of an hour after that while the server runs, or when it next starts. The record of the run itself keeps the emails' numbers as for any run (see the table above), for up to 30 days. Which program, which port and which model you chose stay in your browser. A key for your own program stays in your browser too, and is erased when you sign out.
 
 Winnowbox can't see what your program does with the text. A program that passes it on to another computer, or keeps it, does so under your settings, not ours. LM Studio's LM Link is one way it can: it answers at the same address with a model on another computer you have linked, so the text goes there. Turn it off to keep email on the computer you are using. Winnowbox leaves out models that a server says run in a cloud, but it can only go by what the server says.
 
@@ -208,12 +210,12 @@ If you have a paid plan, end it first. The owner's account can't be deleted this
 
 **Your own Gmail.** You can disconnect it at any time in Settings, or at [myaccount.google.com/connections](https://myaccount.google.com/connections). Winnowbox asks for one permission. With it, it shows your inbox, and labels, archives, trashes and sends when you ask for it. It can't delete email permanently.
 
-**The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can end this access at any time at [myaccount.google.com/connections](https://myaccount.google.com/connections). Ending it does not delete what was already stored: today that means deleting the database. [A step that disconnects Gmail and deletes what was stored.]
+**The owner's Gmail.** With the owner's permission, Winnowbox reads and changes the owner's own Gmail: it shows the inbox, adds and removes labels, archives, moves email to the trash, and sends replies and forwards. Emails are sent or deleted only when the owner asks for it in the app. It can't delete email permanently. The owner can disconnect it in Settings: Winnowbox tells Google to end the permission, stops using the key, and deletes what it stored from that mailbox: the history of actions and runs, Fresh Start runs, saved subjects and labels, what the records against double clicks held about it, and the owner's agreement to the hosted AI. Labels, actions, rules, settings and counts stay, the addresses of senders whose pictures are always shown among them, and nothing in Gmail changes. When the app starts with a key for another address, it deletes nothing and reads no mail until the owner answers in Settings: delete the same things, or keep them because it is the same mailbox with a new address. Connecting the same mailbox again, an expired key or a new version of the app deletes nothing. Ending the access at [myaccount.google.com/connections](https://myaccount.google.com/connections) does not by itself delete anything: press Disconnect in Settings as well. The key stays in the hosting company's secret store until the owner deletes it there, unused.
 
 Winnowbox's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements.
 
 ## Questions
 
-[A private way to reach whoever runs this copy.] For questions about the software itself, open an issue at [github.com/joeflack4/winnowbox](https://github.com/joeflack4/winnowbox/issues). Issues are public, so don't put personal details in them.
+The app has no private way to reach whoever runs this copy: ask the person who gave you its address. For questions about the software itself, open an issue at [github.com/joeflack4/winnowbox](https://github.com/joeflack4/winnowbox/issues). Issues are public, so don't put personal details in them.
 
 See also the draft [terms of use](TERMS.md).

@@ -56,6 +56,7 @@ ErrorCode = Literal[
     "csrf_failed",
     "origin_not_allowed",
     "not_found",
+    "already_answered",
     "validation_error",
     "idempotency_key_missing",
     "idempotency_key_reused",
@@ -237,6 +238,15 @@ class GmailConnection(Model):
     state: GmailConnectionState
     address: str | None
     connected_at: datetime | None
+    #: The deployment's own mailbox, set up with scripts/gmail_connect.py. It can be disconnected, not connected here.
+    owner: bool = False
+    #: The owner's key is for another address than what is stored came from: they are asked what to do.
+    different_mailbox: bool = False
+
+
+class GmailDifferentMailbox(StrictModel):
+    #: False: it is the same mailbox with a new address, so everything saved is kept.
+    delete_saved: bool
 
 
 class GmailConnectionStart(Model):
@@ -979,6 +989,8 @@ class FreshStartOverview(Model):
     presets: list[PresetLabel]
     existing_labels: list[str]
     latest_run: FreshStartRun | None
+    expired_run: bool = False
+    """The person's last run was deleted because of its age."""
 
 
 class Proposal(Model):

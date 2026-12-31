@@ -220,6 +220,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/gmail/connection/different-mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The owner says what to do with saved data when their key is for another address.
+         * @description CSRF token and Origin, no idempotency key. 409 `already_answered` when no question is open, and nothing changes. 404 for everyone but the owner of a real mailbox.
+         */
+        post: operations["answerDifferentGmailMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gmail/connection/start": {
         parameters: {
             query?: never;
@@ -1677,7 +1697,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "ai_key_refused" | "ai_unavailable" | "ai_sign_in_expired" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "already_answered" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "ai_key_refused" | "ai_unavailable" | "ai_sign_in_expired" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -1748,6 +1768,13 @@ export type components = {
             address: string | null;
             /** Format: date-time */
             connected_at: string | null;
+            /** @description The deployment's own mailbox. It can be disconnected here, not connected. */
+            owner?: boolean;
+            /** @description The owner's key is for another address than the saved data came from. */
+            different_mailbox?: boolean;
+        };
+        GmailDifferentMailbox: {
+            delete_saved: boolean;
         };
         GmailConnectionStart: {
             url: string;
@@ -2609,6 +2636,8 @@ export type components = {
             presets: components["schemas"]["PresetLabel"][];
             existing_labels: string[];
             latest_run: components["schemas"]["FreshStartRun"] | null;
+            /** @description The last run was deleted because of its age. */
+            expired_run?: boolean;
         };
         FreshStartAiConfirm: {
             ai: string;
@@ -3350,6 +3379,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    answerDifferentGmailMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GmailDifferentMailbox"];
+            };
+        };
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnection"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     startGmailConnection: {

@@ -72,6 +72,20 @@ describe("signed in", () => {
     expect(screen.queryByText(/Demo mode\./)).toBeNull();
   });
 
+  it("points to the question in Settings while the owner's key is for another address", async () => {
+    mockDb.mode = { gmail: "real", runner: "routine" };
+    mockDb.status = { ...mockDb.status, gmail: { state: "not_connected" } };
+    server.use(
+      http.get("/api/gmail/connection", () =>
+        HttpResponse.json({ available: false, state: "not_connected", address: "owner@example.com", connected_at: null, owner: true, different_mailbox: true }),
+      ),
+    );
+    renderAt("/");
+    expect(await screen.findByText(/answer the question in Settings/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Answer in Settings" })).toHaveAttribute("href", "/settings");
+    expect(screen.queryByText(/Gmail isn.t connected yet/)).toBeNull();
+  });
+
   it("signs out to the login page", async () => {
     const user = userEvent.setup();
     const { router } = renderAt("/");

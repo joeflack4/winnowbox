@@ -29,6 +29,7 @@ from app.core.csrf import require_csrf, require_origin
 from app.core.db import Database, get_conn
 from app.core.errors import ApiError
 from app.core.idempotency import StoredResponse, run_idempotent
+from app.core.retention import expire_for
 from app.gmail.base import (
     GmailAuthError,
     GmailClient,
@@ -66,6 +67,12 @@ async def load_mailbox(request: Request) -> None:
     connections: GmailConnections | None = getattr(request.app.state, "gmail_connections", None)
     on = connections is not None and request.app.state.config.gmail_connect and not user.is_owner
     request.state.mailbox = await connections.current(user.id) if connections is not None and on else None
+
+
+async def expire_runs(request: Request) -> None:
+    """Dependency of every route that reads a person's runs: theirs that are too old are deleted before anything is
+    read (``app/core/retention.py``)."""
+    await expire_for(request.app.state.pool, _user_of(request).id)
 
 
 def mailbox_of(request: Request) -> ConnectedMailbox | None:
@@ -226,9 +233,11 @@ class WbRouter(APIRouter):
         own = any(getattr(d, "dependency", None) in OWN_AUTH for d in deps)
         if not own:
             methods = {m.upper() for m in kwargs.get("methods") or ()}
-            deps = [Depends(require_session), Depends(load_mailbox), *deps]
+            deps = [Depends(require_session), Depends(expire_runs), Depends(load_mailbox), *deps]
             if methods - {"GET", "HEAD", "OPTIONS"}:
                 deps.append(CSRF)
+        elif any(getattr(d, "dependency", None) is require_agent for d in deps):
+            deps.append(Depends(expire_runs))
         super().add_api_route(path, endpoint, dependencies=deps, **kwargs)
 
 

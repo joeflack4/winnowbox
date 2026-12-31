@@ -171,6 +171,20 @@ You do this once, and only the mailbox's owner can.
 
 Secrets are read when an instance starts, so a deploy is how a change takes effect at once. If Gmail later stops working, the refresh token has probably been revoked, unused for six months, or invalidated by a password change: run the script again.
 
+**Running the script again with the same mailbox deletes nothing.** With **another address**, nothing is deleted either: the app reads no mail until you answer in **Settings**, then **Gmail**. Either delete what was stored (the history of actions and runs, Fresh Start runs, saved subjects and labels, your agreement to the hosted AI), or keep it because it is the same mailbox with a new address. Labels, actions, rules and settings stay either way.
+
+**To disconnect,** open **Settings** in the app, then **Gmail**, then **Disconnect**. It ends the permission at Google, deletes the same, and stops using the key, also after a deploy. To connect again, run the script and deploy. Do this **before** you remove the secret or set `GMAIL_MODE` back to `demo`: without the key the app has no Disconnect button, and removing the access at Google or the secret deletes nothing by itself.
+
+### Clearing old runs while the server sleeps (optional)
+
+Runs are deleted 30 days after they were started. The app clears them when it starts, about every quarter of an hour while it is in use, and, for the person asking, before their request. The database also leaves expired runs out of everything read for a person: one is never shown or used, deleted or not. The server sleeps when nobody uses it, though, and then nothing is deleted until the next visit. To limit that to about a day, have something ask for `/api/health` once a day, which wakes the app. With Google's Cloud Scheduler (it has a small free allowance per billing account; check the current price):
+
+```bash
+gcloud services enable cloudscheduler.googleapis.com --project YOUR_PROJECT
+gcloud scheduler jobs create http winnowbox-daily-wake --project YOUR_PROJECT --location YOUR_REGION \
+  --schedule "17 4 * * *" --uri "https://YOUR-ADDRESS/api/health" --http-method GET
+```
+
 ## 9. Connect Claude (optional)
 
 Skill actions (classify, organize, list job postings, apply to jobs) need a Claude Code routine. Create one by following `docs/runner/ROUTINE_PROMPT.md` and `docs/runner/SKILL_CONTRACT.md` (written with the runner package), and give its environment the agent token:
@@ -399,6 +413,16 @@ For your own computer, `e2e/fake_ai.py` stands in for every provider (`npm test 
 ### Separate database logins (optional)
 
 To give requests and sign-in database logins of their own, so that the running app never holds the database owner's, follow [runbooks/separate-db-logins.md](runbooks/separate-db-logins.md). It is off until you do.
+
+### Going back to an older version
+
+Deploying an older version of the app does not undo the database changes of a newer one. Most need nothing, but **version 0026 (runs kept 30 days) has to be undone, with one database login too.** Without that, the older app can't see an expired Fresh Start run that is still stored, and an unfinished one then stops you starting a new one. Take a backup, deploy the older version, then run, with the database's owner address (`DATABASE_URL`, or `DATABASE_OWNER_URL` with separate logins):
+
+```bash
+psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0026.sql
+```
+
+The newer version applies it again when it is next deployed. What was deleted can't be brought back. [Separate database logins](runbooks/separate-db-logins.md#rolling-back-migrations) has the order for undoing several.
 
 ## 12. Error alerts and the error log
 

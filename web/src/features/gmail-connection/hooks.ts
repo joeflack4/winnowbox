@@ -7,8 +7,8 @@ import { eraseSavedMail } from "@/cache/device-cache";
 import { resetDrafts } from "@/features/thread/drafts";
 import { browser } from "./browser";
 
-export function useGmailConnection() {
-  return useQuery({ queryKey: queryKeys.gmailConnection, queryFn: () => api.get<GmailConnection>("/api/gmail/connection") });
+export function useGmailConnection(enabled = true) {
+  return useQuery({ queryKey: queryKeys.gmailConnection, queryFn: () => api.get<GmailConnection>("/api/gmail/connection"), enabled });
 }
 
 /** Off to Google, where the person chooses the account and allows it. */

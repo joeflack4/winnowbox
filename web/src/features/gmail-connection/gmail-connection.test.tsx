@@ -75,4 +75,63 @@ describe("connect your own Gmail", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(replace).toHaveBeenCalledWith("/settings");
   });
+
+  it("lets the owner disconnect the deployment's mailbox, and says what that deletes", async () => {
+    let deletes = 0;
+    server.use(
+      http.get("/api/gmail/connection", () => HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true })),
+      http.delete("/api/gmail/connection", () => {
+        deletes += 1;
+        return HttpResponse.json({ revoked: true });
+      }),
+    );
+    const replace = vi.spyOn(browser, "replace").mockImplementation(() => undefined);
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Fresh Start runs");
+    expect(deletes).toBe(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
+  });
+
+  it("asks what to do when the owner's key is for another address, and deletes only after a confirmation", async () => {
+    const answers: unknown[] = [];
+    server.use(
+      http.get("/api/gmail/connection", () =>
+        HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true, state: "not_connected", different_mailbox: true }),
+      ),
+      http.post("/api/gmail/connection/different-mailbox", async ({ request }) => {
+        answers.push(await request.json());
+        return HttpResponse.json(CONNECTED);
+      }),
+    );
+    const replace = vi.spyOn(browser, "replace").mockImplementation(() => undefined);
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Different mailbox: delete" }));
+    expect(answers).toEqual([]);
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings"));
+    expect(answers).toEqual([{ delete_saved: true }]);
+  });
+
+  it("says so when the question was answered already, and shows what is true now", async () => {
+    let asked = true;
+    server.use(
+      http.get("/api/gmail/connection", () =>
+        HttpResponse.json({ ...CONNECTED, available: false, connected_at: null, owner: true, state: asked ? "not_connected" : "connected", different_mailbox: asked }),
+      ),
+      http.post("/api/gmail/connection/different-mailbox", () => {
+        asked = false;
+        return apiError(409, "already_answered", "This was already answered, perhaps in another tab. Nothing was changed.");
+      }),
+    );
+    renderWithApp(<GmailConnectionCard />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Same mailbox, new address: keep" }));
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+    expect(screen.getAllByText(/already answered/).length).toBeGreaterThan(0);
+  });
 });

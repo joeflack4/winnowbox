@@ -127,15 +127,15 @@ async def test_purge_expired(dsn: str) -> None:
         "insert into idempotency_keys (key, route, request_hash, status, created_at) values (gen_random_uuid(), 'r', 'h', 'done', %s)",
         (T0 - timedelta(hours=60),),
     )
-    await conn.execute(
-        "insert into runs (id, kind, status, nonce_hash, finished_at) values ('run_old', 'skill', 'completed', 'h', %s)",
-        (T0 - timedelta(days=91),),
-    )
-    await conn.execute(
-        "insert into runs (id, kind, status, nonce_hash, finished_at) values ('run_new', 'skill', 'completed', 'h', %s)",
-        (T0 - timedelta(days=89),),
-    )
-    await conn.execute("insert into runs (id, kind, status, nonce_hash) values ('run_live', 'skill', 'running', 'h')")
+    for run_id, days, status in (
+        ("run_old", 31, "completed"),
+        ("run_new", 29, "completed"),
+        ("run_live", 1, "running"),
+    ):
+        await conn.execute(
+            "insert into runs (id, kind, status, nonce_hash, created_at) values (%s, 'skill', %s, 'h', %s)",
+            (run_id, status, datetime.now(UTC) - timedelta(days=days)),  # runs go by the database's clock
+        )
     await conn.execute(
         "insert into login_failures (addr_hash, failed_at) values ('a', %s), ('b', %s)",
         (T0 - timedelta(days=2), T0 - timedelta(minutes=5)),

@@ -42,6 +42,17 @@ def account_view(request: Request, config: Config, user: User) -> s.AccountUser:
     )
 
 
+def _mailbox_id(request: Request, user: User) -> str | None:
+    """Changes when the person's mailbox does, so that a browser drops what it saved of the one before."""
+    if user.is_owner:
+        owner = getattr(request.app.state, "owner_mailbox", None)
+        if owner is not None and owner.different:  # hidden until the owner answers, saved copies too
+            return f"owner-{owner.changes}-asked"
+        return f"owner-{owner.changes}" if owner is not None and owner.changes else None
+    mailbox = mailbox_of(request)
+    return None if mailbox is None else str(mailbox.id)
+
+
 @router.post("/login", operation_id="login", tags=["session"], status_code=204, response_class=Response,
              dependencies=[Depends(require_origin)])  # fmt: skip
 async def login(request: Request, body: s.LoginRequest) -> Response:
@@ -76,7 +87,7 @@ async def get_session(request: Request, config: Cfg, session: SessionData = Depe
         csrf_token=session.csrf_token,
         mode=s.SessionMode(gmail=config.gmail_mode, runner=config.runner_mode),
         app_version=__version__,
-        mailbox_id=None if session.user.is_owner or (mailbox := mailbox_of(request)) is None else str(mailbox.id),
+        mailbox_id=_mailbox_id(request, session.user),
         user=account_view(request, config, session.user),
     )
     return answer(info)

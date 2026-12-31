@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from app.core.db import OWNER_ID
 from app.core.errors import ApiError
 
-__all__ = ["KEY_RETENTION", "StoredResponse", "purge_old_keys", "run_idempotent"]
+__all__ = ["KEY_RETENTION", "StoredResponse", "forget_answers", "purge_old_keys", "run_idempotent"]
 
 logger = logging.getLogger("winnowbox.idempotency")
 
@@ -40,6 +40,12 @@ ANSWER_BYTES_KEPT = 10_000_000
 #: The newest full answers, by person and key. Used only when the database says that the key was used for this request.
 _recent: OrderedDict[tuple[UUID | None, UUID], Any] = OrderedDict()
 RECENT_KEPT = 200
+
+
+def forget_answers(person: UUID | None) -> None:
+    """Drop the full answers kept in memory for a person, when what they hold about their mail is deleted."""
+    for found in [k for k in _recent if k[0] == person]:
+        del _recent[found]
 
 
 def _without_mail(body: Any) -> Any:
