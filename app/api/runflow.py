@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -19,7 +20,7 @@ from fastapi import Request
 from app import skill_library
 from app.api import schemas as s
 from app.api.common import gmail_guard, own_connection, release, require_loaded, runner_of, stored
-from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
+from app.api.gmailops import Changes, Outcome, failure_text, run_limited, safe_modify
 from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
 from app.api.skill_runs import model_runner, place_for, run_now, too_slow
@@ -32,7 +33,14 @@ from app.core.stores import get_classification_rules, list_actions, list_pipelin
 from app.domain.actions import emails_per_call, is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
-from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader, address_key
+from app.domain.models import (
+    ActionDef,
+    ClassificationRules,
+    JobArgs,
+    Section,
+    ThreadHeader,
+    address_key,
+)
 from app.domain.text import last_message_text, message_text, thread_text
 from app.fresh_start.detect import gives_instructions
 from app.gmail.base import (
@@ -165,6 +173,7 @@ async def _answer(
     gone: Sequence[str] = (),
     remaining: int = 0,
     held: Sequence[str] = (),
+    unsorted: Sequence[str] = (),
 ) -> StoredResponse:
     patch = await build_patch(
         request,
@@ -179,6 +188,7 @@ async def _answer(
         inbox_patch=patch,
         remaining=remaining,
         held_thread_ids=list(held),
+        unsorted_thread_ids=list(unsorted),
     )
     return stored(started, 202)
 
@@ -505,33 +515,15 @@ async def _classify(
     done_with = set(skip) | set(active)
     candidates = [t for t in ids if t not in done_with and not (t in headers and skip_ids & set(headers[t].label_ids))]
 
-    deadline = monotonic() + CLASSIFY_BUDGET_SECONDS
     changes = Changes(request, conn, config, gmail, view.labels, view.settings)
     failed: list[s.ThreadResult] = []
-    inputs: list[JobThread] = []
-    read: dict[str, GmailThread] = {}
-    attempted = 0
-    while attempted < min(len(candidates), CLASSIFY_THREAD_CAP) and (attempted == 0 or monotonic() < deadline):
-        batch = candidates[attempted : attempted + READ_BATCH]
-        messages, count = await read_last_messages(request, gmail, headers, batch, deadline=deadline, cap=len(batch))
-        attempted += count
-        threads = {t: GmailThread(t, headers[t].history_id, (m,)) for t, m in messages.items() if m is not None}
-        for thread_id in batch:
-            if thread_id not in threads:
-                failed.append(s.ThreadResult(thread_id=thread_id, status="failed", error="Gmail could not read it"))
-        partition = partition_for_classify(list(threads.values()), archive_done=rules.archive_done)
-        await _archive_done(request, gmail, changes, failed, threads, partition.to_archive)
-        read |= threads
-        for thread_id in partition.to_classify:
-            thread = threads[thread_id]
-            inputs.append(
-                JobThread(
-                    id=thread_id,
-                    subject=headers[thread_id].subject,
-                    last_message_from_owner=thread.last_message.sent_by_owner,
-                    text=await off_loop(partial(last_message_text, thread)),
-                )
-            )
+    found = await read_for_classify(
+        request, gmail, view, rules, candidates, failed, most=CLASSIFY_THREAD_CAP,
+        deadline=monotonic() + CLASSIFY_BUDGET_SECONDS,
+    )  # fmt: skip
+    for outcome in await archive_outcomes(request, gmail, failed, found.threads, found.done):
+        await changes.settle(outcome)
+    inputs, read, attempted = found.inputs, found.threads, found.attempted
     remaining = len(candidates) - attempted
     archived = [*changes.results, *failed]
 
@@ -558,15 +550,65 @@ async def _classify(
     return await _answer(request, conn, config, merged, archived, changes, (), remaining, held)
 
 
-async def _archive_done(
+@dataclass
+class ReadForClassify:
+    """What ``read_for_classify`` read: the threads (newest message only), which the ``done`` rule archives, what
+    is left to classify, and how many of the candidates were reached."""
+
+    threads: dict[str, GmailThread]
+    done: list[str]
+    inputs: list[JobThread]
+    attempted: int
+
+
+async def read_for_classify(
     request: Request,
     gmail: GmailClient,
-    changes: Changes,
+    view: InboxView,
+    rules: ClassificationRules,
+    candidates: Sequence[str],
+    failed: list[s.ThreadResult],
+    *,
+    most: int,
+    deadline: float,
+) -> ReadForClassify:
+    """Read the newest message of up to ``most`` candidates, in batches of 5, until ``deadline`` (at least one
+    batch). What Gmail can't read is added to ``failed``. Nothing is changed."""
+    headers = {h.id: h for h in view.headers}
+    found = ReadForClassify({}, [], [], 0)
+    while found.attempted < min(len(candidates), most) and (found.attempted == 0 or monotonic() < deadline):
+        batch = list(candidates[found.attempted : found.attempted + READ_BATCH])
+        messages, count = await read_last_messages(request, gmail, headers, batch, deadline=deadline, cap=len(batch))
+        found.attempted += count
+        threads = {t: GmailThread(t, headers[t].history_id, (m,)) for t, m in messages.items() if m is not None}
+        for thread_id in batch:
+            if thread_id not in threads:
+                failed.append(s.ThreadResult(thread_id=thread_id, status="failed", error="Gmail could not read it"))
+        partition = partition_for_classify(list(threads.values()), archive_done=rules.archive_done)
+        found.done += partition.to_archive
+        found.threads |= threads
+        for thread_id in partition.to_classify:
+            thread = threads[thread_id]
+            found.inputs.append(
+                JobThread(
+                    id=thread_id,
+                    subject=headers[thread_id].subject,
+                    last_message_from_owner=thread.last_message.sent_by_owner,
+                    text=await off_loop(partial(last_message_text, thread)),
+                )
+            )
+    return found
+
+
+async def archive_outcomes(
+    request: Request,
+    gmail: GmailClient,
     failed: list[s.ThreadResult],
     threads: dict[str, GmailThread],
     thread_ids: Sequence[str],
-) -> None:
-    """Archive threads whose newest message is only ``done`` (from anyone), after re-reading the headers.
+) -> list[Outcome]:
+    """Archive threads whose newest message is only ``done`` (from anyone), after re-reading the headers. The
+    caller records the outcomes (``Changes.settle``).
 
     A newer reply (the message read is no longer the last) means it is not archived."""
 
@@ -592,9 +634,7 @@ async def _archive_done(
             failed.append(s.ThreadResult(thread_id=thread_id, status="failed", error=verdict))
         else:  # a newer reply, or gone: leave it alone
             failed.append(s.ThreadResult(thread_id=thread_id, status="not_applicable"))
-    outcomes = await run_limited(to_archive, lambda t: safe_modify(request, gmail, t, [], [INBOX]))
-    for outcome in outcomes:
-        await changes.settle(outcome)
+    return await run_limited(to_archive, lambda t: safe_modify(request, gmail, t, [], [INBOX]))
 
 
 __all__ = ["classify_all", "run_action", "run_on_model"]

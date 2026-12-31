@@ -14,12 +14,12 @@ from psycopg import AsyncConnection
 
 from app import skill_library
 from app.api import schemas as s
+from app.api.classify_ai import DEFAULT_AI, classify_by, classify_on_model
 from app.api.common import (
     Cfg,
     Conn,
     Gm,
     IdemKey,
-    LoadedGm,
     ShortConnection,
     answer,
     dump,
@@ -131,12 +131,15 @@ async def run(
 
     The route opens its own connections: a skill answered by a model must hold none while it waits."""
     deadline = time.monotonic() + DEADLINE_SECONDS
-    model, ai = None, None
+    model, ai, classify = None, None, None
     async with own_connection(request) as conn:
         found = await get_action(conn, id)
         if found is not None and skill_library.is_library(found.skill):
             model = await model_runner(request, conn)
             ai = who_label(model)
+        elif found is not None and found.handler == "classify":
+            classify = await classify_by(request, conn, every=False)
+            ai = classify.label
 
     def expected() -> None:
         """The browser says who it told the person would read (``ai``). Checked inside the handler, so that a
@@ -150,13 +153,20 @@ async def run(
             return result
         return StoredResponse(result.status_code, result.body | {"ai": ai})
 
-    async def answered_now(model: ModelRunner) -> Response:
+    async def answered_now(model: ModelRunner | None) -> Response:
         async def handler() -> StoredResponse:
             async with own_connection(request) as conn:
                 action = await get_action(conn, id)
             if action is None or action.deleted:
                 raise ApiError(404, "not_found", "No such action")
             expected()
+            if classify is not None:
+                return said(
+                    await classify_on_model(
+                        request, config, gmail, classify, action, body.thread_ids, body, deadline=deadline
+                    )
+                )
+            assert model is not None
             return said(await run_on_model(request, config, gmail, model, action, body, deadline=deadline))
 
         short = ShortConnection(partial(own_connection, request), request.state.user.id)
@@ -167,6 +177,8 @@ async def run(
 
     if model is not None:
         return _with_answers(request, await answered_now(model))
+    if classify is not None and classify.label != DEFAULT_AI:
+        return await answered_now(None)
 
     async with own_connection(request) as conn:
         await require_loaded(conn, config, gmail)
@@ -201,15 +213,50 @@ def _with_answers(request: Request, response: Response) -> Response:
 )
 async def classify_all(
     request: Request,
-    conn: Conn,
     config: Cfg,
-    gmail: LoadedGm,
+    gmail: Gm,
     body: s.ClassifyAllRequest | None = None,
     key: IdemKey = None,
 ) -> Response:
-    """Classify every Uncategorized inbox thread (the app archives ``done`` threads itself first)."""
+    """Classify every Uncategorized inbox thread (the app archives ``done`` threads itself first). On a chosen AI,
+    one small group per request: the browser repeats until nothing remains.
 
-    async def handler() -> StoredResponse:
-        return await _classify_all(request, conn, config, gmail, () if body is None else body.skip_thread_ids)
+    The route opens its own connections: a model that is asked must find none held."""
+    deadline = time.monotonic() + DEADLINE_SECONDS
+    skip = () if body is None else body.skip_thread_ids
+    async with own_connection(request) as conn:
+        classify = await classify_by(request, conn, every=True)
 
-    return await idempotent(request, conn, key, handler)
+    def said(result: StoredResponse) -> StoredResponse:
+        if result.body is None:
+            return result
+        return StoredResponse(result.status_code, result.body | {"ai": classify.label})
+
+    def expected() -> None:
+        if body is not None and body.ai is not None and body.ai != classify.label:
+            raise ai_changed()
+
+    if classify.label != DEFAULT_AI:
+
+        async def on_model() -> StoredResponse:
+            expected()
+            return said(
+                await classify_on_model(
+                    request, config, gmail, classify, None, None, None, deadline=deadline, skip=skip
+                )
+            )
+
+        short = ShortConnection(partial(own_connection, request), request.state.user.id)
+        try:
+            return await idempotent(request, cast(AsyncConnection[Any], short), key, on_model)
+        finally:
+            await short.rollback()
+
+    async with own_connection(request) as conn:
+        await require_loaded(conn, config, gmail)
+
+        async def handler() -> StoredResponse:
+            expected()
+            return said(await _classify_all(request, conn, config, gmail, skip))
+
+        return await idempotent(request, conn, key, handler)

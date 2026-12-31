@@ -141,10 +141,26 @@ class AiAccounts:
         row = await cur.fetchone()
         return ("none", None) if row is None else (row["mode"], row["provider"])
 
+    async def classify_choice(self, conn: AsyncConnection[Any]) -> bool:
+        """Did the owner say their chosen AI is to do Classify too (instead of Claude)? Off unless they did."""
+        cur = await conn.execute("select classify from ai_choice where user_id = app_user_id()")
+        row = await cur.fetchone()
+        return row is not None and bool(row["classify"])
+
+    async def set_classify(self, conn: AsyncConnection[Any], on: bool, *, now: datetime) -> bool:
+        """``False``: there is no choice of AI to hang it on."""
+        cur = await conn.execute(
+            "update ai_choice set classify = %s, updated_at = %s where user_id = app_user_id() and mode <> 'none'",
+            (on, now),
+        )
+        return cur.rowcount == 1
+
     async def choose(self, conn: AsyncConnection[Any], mode: AiMode, provider: str | None, *, now: datetime) -> None:
         await conn.execute(
             "insert into ai_choice (mode, provider, updated_at) values (%s, %s, %s) on conflict (user_id) "
-            "do update set mode = excluded.mode, provider = excluded.provider, updated_at = excluded.updated_at",
+            "do update set mode = excluded.mode, provider = excluded.provider, updated_at = excluded.updated_at, "
+            # stopping using one also takes back the owner's Classify switch
+            "classify = ai_choice.classify and excluded.mode <> 'none'",
             (mode, provider, now),
         )
 

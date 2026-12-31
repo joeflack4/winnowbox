@@ -40,7 +40,7 @@ from app.core.errors import ApiError
 from app.core.stores import get_classification_rules, get_grouping_settings, upsert_skills
 from app.domain.classify import validate_classify_result
 from app.domain.mime import build_reply
-from app.domain.models import Run, RunOutcome, RunStatus
+from app.domain.models import GroupingSettings, Run, RunOutcome, RunStatus
 from app.domain.organize import build_organize_body, self_reply_recipients
 from app.domain.text import message_text
 from app.fresh_start.detect import gives_instructions
@@ -441,13 +441,42 @@ async def _apply_classify(
     conn: AsyncConnection[Any], run: Run, items: tuple[ClassifyItem, ...], gmail: GmailClient | None
 ) -> _Done:
     """Add ``?label`` to each accepted thread. Only AI labels, only on the run's threads, never a removal."""
-    if gmail is None:
-        raise _Failed("gmail_unavailable", "Gmail is not connected")
     for item in items:
         if not (isinstance(item.thread_id, str) and isinstance(item.label, str) and isinstance(item.reason, str)):
             raise _Invalid
     settings = await get_grouping_settings(conn)
     rules = await get_classification_rules(conn)
+    return await _add_labels(run, items, gmail, settings, rules.allow_new_labels)
+
+
+async def apply_classify_now(
+    run: Run,
+    items: tuple[ClassifyItem, ...],
+    gmail: GmailClient,
+    *,
+    settings: GroupingSettings,
+    allow_new_labels: bool,
+    changed: list[GmailThread],
+) -> tuple[RunStatus, RunOutcome | None, str | None, str | None]:
+    """The same, for an answer got while the person waits (``app.api.classify_ai``), which holds no database
+    connection: ``(status, outcome, error code, message)``. Each thread Gmail changed is added to ``changed``."""
+    try:
+        done = await _add_labels(run, items, gmail, settings, allow_new_labels, changed)
+    except _Failed as exc:
+        return "failed", exc.outcome, exc.code, exc.message
+    return done.status, done.outcome, done.error_code, done.error_message
+
+
+async def _add_labels(
+    run: Run,
+    items: tuple[ClassifyItem, ...],
+    gmail: GmailClient | None,
+    settings: GroupingSettings,
+    allow_new_labels: bool,
+    changed: list[GmailThread] | None = None,
+) -> _Done:
+    if gmail is None:
+        raise _Failed("gmail_unavailable", "Gmail is not connected")
     try:
         labels = await gmail.list_labels()
     except GmailError:
@@ -461,7 +490,7 @@ async def _apply_classify(
         thread_ids=set(run.thread_ids),
         labels=labels,
         settings=settings,
-        allow_new_labels=rules.allow_new_labels,
+        allow_new_labels=allow_new_labels,
     )
     listed = set(run.thread_ids)
     applied = failed = 0
@@ -489,7 +518,9 @@ async def _apply_classify(
             if label.type != "user" or not label.name.startswith(prefix):
                 failed += 1
                 continue
-            await gmail.modify_thread(thread_id, [label.id], [])
+            thread = await gmail.modify_thread(thread_id, [label.id], [])
+            if changed is not None:
+                changed.append(thread)
             applied += 1
         except GmailAuthError:
             auth_broken = True

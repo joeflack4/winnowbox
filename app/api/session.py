@@ -6,6 +6,7 @@ from fastapi import Depends, Request, Response
 
 from app import __version__
 from app.api import schemas as s
+from app.api.classify_ai import classify_status
 from app.api.common import Cfg, Conn, answer, gmail_state, mailbox_of, runner_of, session_router
 from app.core import clock
 from app.core.auth import (
@@ -94,6 +95,7 @@ async def get_status(request: Request, conn: Conn, config: Cfg) -> Response:
         saved = await (await store_for(conn)).state()
         synced_at, complete = saved["synced_at"], bool(saved["complete"])
     status = s.Status(
+        classify=await classify_status(request, conn),
         gmail=s.GmailStatus(state=state),
         runner=s.RunnerStatusBody(state=runner.state, delivery=runner.delivery),
         sync=s.SyncStatus(synced_at=synced_at, complete=complete),
