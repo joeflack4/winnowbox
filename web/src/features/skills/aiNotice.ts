@@ -56,8 +56,8 @@ export async function confirmAiSkill(client: QueryClient, actionId: string): Pro
   const action = client.getQueryData<Action[]>(queryKeys.actions)?.find((a) => a.id === actionId);
   if (action && !action.skill?.startsWith("winnowbox:")) return;
   if (seen()) return;
-  const library = await client.fetchQuery({ ...skillLibraryQuery, staleTime: 60_000 }).catch(() => null);
-  const service = library?.ai_service;
+  // If this can't be loaded, the run stops with that error: nothing is sent without the question.
+  const { ai_service: service } = await client.fetchQuery({ ...skillLibraryQuery, staleTime: 60_000 });
   if (!service) return;
   dropAiQuestion();
   const run = await new Promise<boolean>((resolve) => {
