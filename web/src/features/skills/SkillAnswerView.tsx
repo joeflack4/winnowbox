@@ -24,6 +24,7 @@ async function copy(text: string) {
 }
 
 export const EXAMPLE_NOTE = "Example answer. No AI read these emails.";
+export const NOT_KEPT = "Winnowbox doesn't save this answer. Copy what you need before you leave the page.";
 
 /** A library skill's answer. Everything in it is shown as plain text: nothing from an email becomes a link. */
 export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; subjects: ReadonlyMap<string, string> }) {
@@ -32,6 +33,7 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
   const without = answer.no_example_thread_ids ?? [];
   const unchecked = answer.unchecked_thread_ids ?? [];
   const cut = answer.cut_thread_ids ?? [];
+  const leftOut = answer.left_out_thread_ids ?? [];
   // An example with nothing for these emails has found nothing out: don't say "Nothing found".
   const nothing = without.length > 0 ? null : <p className="text-muted">Nothing found.</p>;
   return (
@@ -48,6 +50,11 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
           {answer.read} {answer.read === 1 ? "email" : "emails"} read. An AI can miss or misread things.
         </p>
       )}
+      {leftOut.length > 0 ? (
+        <p role="alert" className="text-text">
+          Left out because an email here seems to give instructions to an AI: {leftOut.map(about).join(", ")}. Run the skill on it by itself.
+        </p>
+      ) : null}
       {without.length > 0 ? <p className="text-muted">There is no example answer for: {without.map(about).join(", ")}.</p> : null}
       {unchecked.length > 0 ? <p className="text-muted">Not checked for instructions: {unchecked.map(about).join(", ")}.</p> : null}
       {cut.length > 0 ? <p className="text-muted">Too long to hand over whole, so only the start was used: {cut.map(about).join(", ")}.</p> : null}

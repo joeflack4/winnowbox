@@ -2612,6 +2612,7 @@ components:
             outcome: {allOf: [{$ref: '#/components/schemas/RunOutcome'}], nullable: true}
             error: {allOf: [{$ref: '#/components/schemas/RunError'}], nullable: true}
             answer: {allOf: [{$ref: '#/components/schemas/SkillAnswer'}], nullable: true, description: A library skill's checked answer.}
+            answer_not_kept: {type: boolean, description: 'A model answered this run. The answer was shown to whoever asked and was not stored.'}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             finished_at: {type: string, format: date-time, nullable: true}
@@ -2637,6 +2638,11 @@ components:
             row or bulk Classify, the threads not yet in `runs[].thread_ids` or `archived`), until it is 0,
             and stops on any error or when a request makes no progress. A thread already in an active
             classify run is skipped, so repeating never classifies anything twice.
+        answers:
+          type: object
+          nullable: true
+          description: By run id, what a model answered in this request. Never stored and never repeated.
+          additionalProperties: {$ref: '#/components/schemas/SkillAnswer'}
     SkillSource:
       type: string
       enum: [seed, runner, typed]
@@ -2803,6 +2809,7 @@ components:
         no_example_thread_ids: {type: array, items: {type: string}, description: Emails the stand-in has nothing for.}
         unchecked_thread_ids: {type: array, items: {type: string}, description: Emails that could not be checked for instructions.}
         cut_thread_ids: {type: array, items: {type: string}, description: Emails too long to be handed over whole.}
+        left_out_thread_ids: {type: array, items: {type: string}, description: Emails kept out of the request because one gives orders to an AI.}
         text: {type: string, nullable: true}
         items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}
         entries: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerEntry'}}

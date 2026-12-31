@@ -2,7 +2,8 @@
 
 The answer is untrusted: it may have been steered by an email. So it must have exactly the fields of its type (an
 extra one, such as a label to add or an address to send to, refuses the whole answer), may only name emails of its
-own run, and keeps no links and no invisible characters.
+own run, and keeps no links and no invisible characters. Email addresses, file names and ordinary text stay as
+they were written.
 """
 
 from __future__ import annotations
@@ -18,19 +19,36 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 __all__ = ["AnswerInvalid", "check_answer"]
 
 _DOT = r"(?:\.|\u3002(?=[a-z]))"
-#: Anything a person or a calendar app could open: a scheme with or without ``//``, ``//host``, ``www.``, a bare
-#: domain or an address by number with a path. Wide on purpose; file names of common kinds are left alone.
+_LABELS = rf"(?:[^\W_](?:[\w-]*[^\W_])?{_DOT})+"
+#: Endings that make a bare ``name.ending`` a link. File endings (``.md``, ``.pdf``) are left out, and two-letter
+#: ones count only all lower or all upper case, so that "Paid.It" is two words.
+_ENDINGS = (
+    "com|org|net|edu|gov|mil|int|info|biz|app|dev|xyz|top|site|online|shop|store|club|link|click|live|example|test"
+    "|invalid|localhost|page|cloud|tech|space|website|fun|icu|buzz|work|support|email|life|world|today|news|blog|pro"
+    "|name|mobi|asia"
+)
+_SHORT = "io|co|ai|me|tv|cc|ly|to|gg|so|us|uk|de|fr|es|it|nl|be|ch|at|se|no|dk|fi|pl|pt|ie|cz|ru|ua|cn|jp|kr|in|au"
+_SHORT += "|nz|ca|br|mx|ar|za|ng|ke|il|tr|gr|hu|ro|bg"
+#: Anything a person or a calendar app could open: a scheme with or without ``//``, ``//host``, ``www.``, a domain
+#: with a path or a common ending, or an address by number. An email address is matched first and kept.
 _LINK = re.compile(
-    r"(?i)(?:(?<![a-z0-9])(?:(?:https?|ftps?|wss?|file|mailto|tel|sms|data|javascript|vbscript|intent):(?=\S)"
+    r"(?i)(?P<mail>(?<![\w.+-])[\w.+%'-]+@(?:[\w-]+\.)+[\w-]+(?![\w@-])(?!/|:\S))"
+    r"|(?<![a-z0-9])(?:(?:https?|ftps?|wss?|file|mailto|tel|sms|data|javascript|vbscript|intent):(?=\S)"
     r"|[a-z][a-z0-9+.-]*://|www\.)\S*"
     r"|(?<![:\w])//(?=\w|\[)\S+"
-    rf"|(?<![\w@.-])(?:[^\W_](?:[\w-]*[^\W_])?{_DOT})+(?!(?:pdf|docx?|xlsx?|txt|csv|png|jpe?g|ics)\b)"
-    rf"(?:xn--[a-z0-9-]+|[^\W\d_]{{2,24}})(?![\w@-])(?:[:/?#]\S*)?"
-    r"|(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:[:/]\S*)?)"
+    rf"|(?<![^\W_])(?<![@.-]){_LABELS}(?:xn--[a-z0-9-]+|[^\W\d_]{{2,24}})(?=[/\\?#]|:[0-9])\S*"
+    rf"|(?<![^\W_])(?<![@.-]){_LABELS}(?:(?:{_ENDINGS})|xn--[a-z0-9-]+|(?-i:{_SHORT}|{_SHORT.upper()}))(?![\w@-])"
+    r"|(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:[:/]\S*)?"
 )
 LINK_REMOVED = "[link removed]"
-#: The longest field of any answer type.
-MAX_CHARS = 8000
+#: Each field's own longest length, applied again after cleaning.
+_MAX: dict[str, dict[str, int]] = {
+    "text": {"text": 8000},
+    "list": {"text": 300, "due": 200},
+    "calendar": {"title": 200, "date": 10, "time": 5, "location": 200, "quote": 300},
+    "table": {"columns": 200, "cells": 300},
+    "reply_draft": {"body": 5000},
+}
 
 
 class AnswerInvalid(ValueError):
@@ -98,21 +116,46 @@ _TYPES: dict[str, type[_Strict]] = {
 }
 
 
-def _clean(value: Any, key: str = "") -> Any:
+def _remove_links(text: str, limit: int) -> str:
+    """Links are looked for in the text as it would be read (full-width letters made plain), and cut out of the
+    text as written, so nothing else changes (``10²`` stays)."""
+    view = text
+    origin: Sequence[int] = range(len(text))
+    if not unicodedata.is_normalized("NFKC", text):
+        chars: list[str] = []
+        at: list[int] = []
+        for i, c in enumerate(text):
+            if len(chars) > 2 * limit:  # one character can become many: what isn't looked at isn't kept
+                text = text[:i]
+                break
+            plain = unicodedata.normalize("NFKC", c)
+            chars.extend(plain)
+            at.extend([i] * len(plain))
+        view, origin = "".join(chars), at
+    out: list[str] = []
+    done = 0
+    for found in _LINK.finditer(view):
+        if found.group("mail") or origin[found.start()] < done:
+            continue
+        out += [text[done : origin[found.start()]], LINK_REMOVED]
+        done = origin[found.end() - 1] + 1
+    return "".join([*out, text[done:]])
+
+
+def _clean(value: Any, limits: dict[str, int], key: str = "") -> Any:
     if isinstance(value, dict):
-        return {k: _clean(v, k) for k, v in value.items()}
+        return {k: _clean(v, limits, k) for k, v in value.items()}
     if isinstance(value, list):
-        return [_clean(v, key) for v in value]
+        return [_clean(v, limits, key) for v in value]
     if not isinstance(value, str) or key == "thread_id":
         return value
     keep = "\n\t" if key in ("text", "body") else ""
-    # First as it would be read (full-width letters made plain, invisible characters gone), then the links.
     plain = "".join(
         c if c in keep or unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp") else " "
-        for c in unicodedata.normalize("NFKC", value)[:MAX_CHARS]  # normalising can make one character into many
-        if unicodedata.category(c) != "Cf"
+        for c in value
+        if unicodedata.category(c) != "Cf"  # invisible characters
     )
-    return _LINK.sub(LINK_REMOVED, plain).strip()
+    return _remove_links(plain, limits[key]).strip()[: limits[key]]
 
 
 def check_answer(kind: str, raw: Any, thread_ids: Sequence[str]) -> dict[str, Any]:
@@ -134,5 +177,5 @@ def check_answer(kind: str, raw: Any, thread_ids: Sequence[str]) -> dict[str, An
                 date.fromisoformat(entry["date"])
         except ValueError:
             raise AnswerInvalid("not a date") from None
-    cleaned: dict[str, Any] = _clean(data)
+    cleaned: dict[str, Any] = _clean(data, _MAX[kind])
     return cleaned

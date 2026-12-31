@@ -44,6 +44,10 @@ Name                   Meaning
 ``RUNNER_MAX_CONCURRENT_RUNS``  integer, 1 to 100, default 5: runs in flight at once. Also only the fallback.
 ``LLM_MODE``           The model behind Fresh Start: ``off``, ``fake`` (made-up answers, never with real
                        Gmail) or ``huggingface``. Default: ``fake`` with ``GMAIL_MODE=demo``, else ``off``.
+``SKILLS_AI``          ``1``: the owner's library skills are answered by the model of ``LLM_MODE``, which gets the
+                       listed emails' text and has no tools (``app/runner/model.py``). Off by default.
+``SKILLS_DAILY_LIMIT`` Library skill runs that may ask the model per day. Default 10. They also count against
+                       ``FRESH_START_DAILY_LIMIT``.
 ``LLM_MODEL``          The Hugging Face model, ``owner/name`` with an optional ``:provider``.
 ``WINNOWBOX_HF``       JSON of secret ``winnowbox-hf``: ``token``. Unset or ``{}`` means Fresh Start says it is
                        not available. ``WINNOWBOX_HF_FILE`` works as for the others.
@@ -229,6 +233,8 @@ class Config(BaseSettings):
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=200, pattern=r"^[\w.-]+/[\w.-]+(:[\w.-]+)?$")
     fresh_start_demo_limit: int = Field(default=100, ge=0, le=1_000_000)
     fresh_start_daily_limit: int = Field(default=1000, ge=0, le=10_000_000)
+    skills_ai: bool = False
+    skills_daily_limit: int = Field(default=10, ge=0, le=100_000)
     test_hooks: bool = False
     signups_open: bool = False
     signup_alert_per_hour: int = Field(default=10, ge=1, le=100_000)
@@ -490,6 +496,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "claude_secrets": claude,
         "payments_mode": payments_mode,
         "stripe_secrets": stripe,
+        "skills_ai": _parse_bool("SKILLS_AI", env.get("SKILLS_AI", "")),
         "llm_mode": env.get("LLM_MODE") or ("fake" if gmail_mode == "demo" else "off"),
         "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
         "google_secrets": google,
@@ -509,6 +516,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ("llm_model", "LLM_MODEL"),
         ("fresh_start_demo_limit", "FRESH_START_DEMO_LIMIT"),
         ("fresh_start_daily_limit", "FRESH_START_DAILY_LIMIT"),
+        ("skills_daily_limit", "SKILLS_DAILY_LIMIT"),
         ("signup_alert_per_hour", "SIGNUP_ALERT_PER_HOUR"),
     ):
         if env.get(name):
@@ -562,6 +570,7 @@ def config_for(config: Config, *, is_owner: bool, connected: bool = False) -> Co
             "help_url": "",
             "help_app_key": None,
             "gmail_connect_secrets": None,
+            "skills_ai": False,  # the model reads the owner's mail only
             **({"llm_mode": "off"} if connected else {}),
         }
     )

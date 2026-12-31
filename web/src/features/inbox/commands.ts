@@ -3,7 +3,7 @@ import type { Action, RunsStarted, Section, ThreadSummary } from "@/api/models";
 import { useStatus } from "@/api/hooks";
 import { resultToast, useArchive, useConfirmClassification, useMoveThreads, useRunAction, useTrash } from "@/api/mutations";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
-import { EXAMPLE_NOTE } from "@/features/skills/SkillAnswerView";
+import { EXAMPLE_NOTE, NOT_KEPT } from "@/features/skills/SkillAnswerView";
 import type { ThreadFocus } from "./slots";
 
 /** The row an action was clicked on. */
@@ -35,6 +35,9 @@ export function runStartedToast(label: string, data: RunsStarted, standIn = fals
     };
   }
   const emails = new Set(data.runs.flatMap((run) => run.thread_ids)).size;
+  const failed = data.runs.find((run) => run.status === "failed");
+  if (failed) return { title: `${label} failed`, description: failed.error?.message, tone: "danger" };
+  if (data.runs.every((run) => run.answer_not_kept)) return { title: `${label} finished`, description: NOT_KEPT, tone: "ok" };
   return {
     title: `${label} started`,
     description: [

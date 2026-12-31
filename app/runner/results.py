@@ -18,7 +18,9 @@ The claim is atomic: the first call moves the run from ``firing``/``running`` to
 result change Gmail once. A crash after the claim leaves ``applying``, which becomes ``unknown`` when
 read later (``service.get_run``); a send is never repeated automatically.
 
-Stored results hold counts and codes only, never message text.
+Stored results hold counts and codes only, never message text. The one exception is a library skill's answer
+from the stand-in about made-up mail; anything else is refused here, and a model's answer never comes this way
+(``app/api/skill_runs.py``).
 """
 
 from __future__ import annotations
@@ -304,9 +306,11 @@ async def _finish_library(
         answer = check_answer(skill.answer, payload.result.answer, run.thread_ids)
     except AnswerInvalid:
         raise _Invalid from None
-    example = getattr(runner, "name", None) == "fake"  # the stand-in: no AI reads anything
-    answer |= {"type": skill.answer, "read": len(run.thread_ids), "example": example}
-    answer["no_example_thread_ids"] = [t for t in run.thread_ids if example and not has_example(skill.slug, t)]
+    # An answer is stored from here, and it can quote the email: only the stand-in's, about made-up mail.
+    if getattr(runner, "name", None) != "fake" or config.gmail_mode != "demo":
+        raise _Invalid
+    answer |= {"type": skill.answer, "read": len(run.thread_ids), "example": True}
+    answer["no_example_thread_ids"] = [t for t in run.thread_ids if not has_example(skill.slug, t)]
     answer |= await _check_mail(run, skill, gmail)
     return _Done("completed", outcome=RunOutcome(), answer=answer)
 

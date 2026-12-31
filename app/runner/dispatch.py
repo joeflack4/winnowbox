@@ -38,7 +38,7 @@ from app.core.stores import (
 )
 from app.domain.classify import render_rules_text
 from app.domain.models import ClassificationRules, JobArgs, Run
-from app.gmail.base import INBOX, GmailClient, GmailError
+from app.gmail.base import INBOX, GmailClient, GmailError, GmailNotFound
 from app.gmail.headerstore import store_for
 from app.gmail.sync import refresh_threads
 from app.runner.base import (
@@ -253,9 +253,15 @@ async def drain(
         spec = await _spec_for(conn, run_id, nonce, context, config)
         await conn.commit()
         if skill_library.is_library(spec.skill):
-            checked = await _library_spec(spec, runner, config, gmail)
+            try:
+                checked = await _library_spec(spec, runner, config, gmail)
+            except GmailError:  # Gmail's trouble, not the email's: back in the queue, a few times
+                await _refused(conn, run_id, now, "mail_not_read")
+                return
             if isinstance(checked, str):
                 await _fail(conn, run_id, now, checked)
+                if monotonic() >= deadline:
+                    return
                 continue
             spec = checked
         if not await _fire(conn, runner, spec, context, now) or monotonic() >= deadline:
@@ -264,7 +270,8 @@ async def drain(
 
 async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmail: GmailClient | None) -> JobSpec | str:
     """The last look before a library run is sent: the runner and the listing still allow it, and a run that
-    waited (its spec has no text) has its emails read again. A string is the reason it fails."""
+    waited (its spec has no text) has its emails read again. A string is the reason it fails for good; another
+    ``GmailError`` is raised, to try again later."""
     skill = skill_library.find(spec.skill)
     if skill is None or not may_run_library(runner, config, spec.skill, len(spec.threads)):
         return "skill_not_allowed"
@@ -275,7 +282,7 @@ async def _library_spec(spec: JobSpec, runner: SkillRunner, config: Config, gmai
                 return "mail_not_read"
             try:
                 found = await gmail.get_thread(thread.id, full=True)
-            except GmailError:
+            except GmailNotFound:
                 return "mail_not_read"
             if INBOX not in found.label_ids:
                 return "mail_not_read"
@@ -309,12 +316,7 @@ async def _fire(
         if exc.code == "job_too_large":
             await _fail(conn, spec.run_id, now, exc.code)
             return True
-        cur = await conn.execute("select attempts from runs where id = %s", (spec.run_id,))
-        row: Any = await cur.fetchone()
-        if row is not None and row["attempts"] + 1 < MAX_REFUSALS:
-            await _requeue(conn, spec.run_id, now, now + REFUSAL_BACKOFF, refusal=True)
-        else:
-            await _fail(conn, spec.run_id, now, exc.code)
+        await _refused(conn, spec.run_id, now, exc.code)
         return False
     except BaseException:
         # Unexpected: whether a session started is unknown.
@@ -340,6 +342,16 @@ async def _fire(
     return started.status != "queued"  # a runner that leaves jobs queued would be handed the same one again
 
 
+async def _refused(conn: AsyncConnection[Any], run_id: str, now: datetime, code: str) -> None:
+    """A firing run that couldn't be sent this time: tried again later, up to ``MAX_REFUSALS``."""
+    cur = await conn.execute("select attempts from runs where id = %s", (run_id,))
+    row: Any = await cur.fetchone()
+    if row is not None and row["attempts"] + 1 < MAX_REFUSALS:
+        await _requeue(conn, run_id, now, now + REFUSAL_BACKOFF, refusal=True)
+    else:
+        await _fail(conn, run_id, now, code)
+
+
 async def _fail(
     conn: AsyncConnection[Any], run_id: str, now: datetime, code: str, *, from_statuses: tuple[str, ...] = ("firing",)
 ) -> None:
@@ -361,4 +373,4 @@ async def _requeue(
         (not_before, int(refusal), now, run_id),
     )
     await conn.commit()
-    logger.warning("run put back in the queue: the runner refused it for now")
+    logger.warning("run put back in the queue: it could not be sent for now")

@@ -75,12 +75,15 @@ def test_an_answer_is_held_to_its_type_and_to_the_runs_emails() -> None:
         "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fevil.example",
         "evil.example",
     ]
-    links += ["ev\u200bil.com/pay", "10.0.0.1/x", "evil\u3002com"]
+    links += ["ev\u200bil.com/pay", "10.0.0.1/x", "evil\u3002com", "_evil.example/login", "EVIL.COM", "evil.com.Thanks"]
     for link in links:
         text = check_answer("text", {"text": f"Go to {link} today"}, [])["text"]
         assert "evil" not in text and "10.0" not in text and "[link removed]" in text, (link, text)
     plain = "Due: 312.40 USD, e.g. by 5 p.m. Send invoice.pdf to pat@example.com // thanks"
+    plain += " first.middle.last@example.com, README.md, Paid.Thanks, 10\u00b2 done"
     assert check_answer("text", {"text": plain}, [])["text"] == plain
+    grown = check_answer("list", {"items": [{"thread_id": "a", "text": "a.io " * 60}]}, ["a"])["items"][0]["text"]
+    assert len(grown) <= 300 and "a.io" not in grown
     bad: list[tuple[str, dict[str, Any]]] = [
         ("list", {"items": [item], "labels": ["spam"]}),
         ("list", {"items": [item | {"thread_id": "other"}]}),

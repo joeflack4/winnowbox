@@ -1,3 +1,4 @@
+import { holdAnswers } from "@/features/skills/held";
 import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast, type ToastOptions } from "@/components/ui/toast";
@@ -190,6 +191,7 @@ export function useMoveThreads() {
 }
 
 function applyRunsStarted(client: QueryClient, data: RunsStarted, seq: number) {
+  holdAnswers(data);
   applyInboxPatch(client, data.inbox_patch, seq);
   addActiveRuns(client, data.runs);
 }
