@@ -121,6 +121,12 @@ class ModelRunner:
 # ---------------------------------------------------------------- the stand-in
 
 
+def _first_line(text: str) -> str:
+    """The first line of what was written, past the From and Date lines of a conversation."""
+    lines = (x.strip() for x in text.splitlines())
+    return next((x for x in lines if x and not x.startswith(("From: ", "Date: "))), "")[:200]
+
+
 class SkillStandIn:
     """The model of demo mode and tests: no network, no AI. It hands back words from each email, much as a model
     that does whatever it reads would, so what protects the person is tested rather than the stand-in's manners."""
@@ -133,7 +139,7 @@ class SkillStandIn:
         self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
     ) -> LlmReply:
         emails = json.loads(user)["emails"]
-        first = [next((x.strip() for x in e["text"].splitlines() if x.strip()), e["subject"])[:200] for e in emails]
+        first = [_first_line(e["text"]) or e["subject"][:200] for e in emails]
         wanted = set(schema["properties"])
         answer: dict[str, Any]
         if "items" in wanted:

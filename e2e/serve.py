@@ -74,6 +74,7 @@ def main() -> int:
         env["RUNNER_MODE"] = "demo"
         env["TEST_HOOKS"] = "1"
         env["SIGNUPS_OPEN"] = "1"
+        env["SKILLS_AI"] = "1"  # the owner's gallery skills go to the model: in demo mode, its stand-in (no network)
         env["PUBLIC_BASE_URL"] = f"http://127.0.0.1:{port}"
         env.pop("E2E_PASSWORD", None)  # the server process no longer needs it
         client = {

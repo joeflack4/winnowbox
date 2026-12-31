@@ -30,7 +30,7 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | Settings, labels, actions, classification rules and what you wrote in them | Until you delete your account |
 | The addresses of senders whose pictures you chose to always show | Until you take one back or delete your account |
 | Sample mailbox: the labels and moves you made, and for replies you wrote there who they were to and their subject. The text of replies is not kept | Until you delete your account |
-| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft) | 90 days after a run finishes |
+| History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
@@ -50,7 +50,7 @@ What the next paragraphs say about the owner's Gmail then goes for yours as well
 
 In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
 
-Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored. One exception: a skill's answer from the skill gallery is kept with the run history, and it can repeat or quote a sentence of an email. Today that happens only with made-up sample mail.
+Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored. A skill from the skill gallery can quote your email in its answer. When an AI wrote it, the answer is shown to you and not saved anywhere on the server, in the run history, the export or the logs. Only the made-up example answers about made-up sample mail are kept.
 
 **To stop abuse**
 
@@ -89,7 +89,7 @@ Nothing is sold, used for advertising, or used by Winnowbox to train AI models.
 | Cloudflare (bot check) | What its script reads from your browser, and your internet address | Only on the sign-up page, if the owner turns it on |
 | Google (sign-in) | That you are signing in to Winnowbox. It tells us your email address and its number for you | Only if you choose "Continue with Google" |
 | Google (Gmail) | The changes you make to your own mailbox | Only for a connected Gmail |
-| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, when AI is switched on |
+| Hugging Face, and the company that runs the AI model | See below | Only during a Fresh Start run, or when the owner runs a gallery skill, when AI is switched on |
 | The help service, and the AI model companies it uses | Your question to the help assistant and a made-up id for you. See below | Only if the owner turns the help assistant on, and you use it |
 | Anthropic (Claude) | The emails chosen for a task, and the classification rules | The owner's account only, when the owner presses a button that uses Claude |
 | Stripe (payments) | Your email address and an account number of ours. You type card details on Stripe's own page | Only if paid plans are on and you choose one |
@@ -109,6 +109,15 @@ Not sent: your name, address or account, or anything that links the emails to yo
 When AI is not switched on, sample mailboxes use a simple built-in sorter, and nothing is sent anywhere.
 
 Winnowbox also marks an email that seems to give the sorting model orders, to warn you. When you ask to see what was read, it is read from the mailbox again: the text is not kept.
+
+### Gallery skills: what goes to an AI model
+
+Off unless the owner switches it on, and then **for the owner's mailbox only**. When the owner runs a skill from the gallery on some emails, Winnowbox sends the same AI service as above:
+
+- the skill's instructions, and any extra text the owner gave that button;
+- the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). An email that seems to give orders to an AI is left out when others are sent with it. Never attachments.
+
+The model has no tools: it can't open, change or send anything. Its answer is shown on the page and is not saved. Reload or sign out and it is gone; run the skill again to get one.
 
 ### The help assistant
 
@@ -134,7 +143,7 @@ In your browser, the robot keeps your conversation until you close the tab or si
 
 ## Your choices
 
-**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored; a skill's answer about made-up sample mail, which can quote a sentence of it, is included). For the owner it doesn't read anything from Gmail.
+**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored, and nor is anything an AI wrote about it; the made-up example answers about sample mail are included). For the owner it doesn't read anything from Gmail.
 
 **Delete your account.** Settings, "Delete my account". This removes the account and its data from the database at once and signs you out. It can't be undone. It does not remove:
 
