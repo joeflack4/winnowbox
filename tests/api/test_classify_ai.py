@@ -377,7 +377,8 @@ async def test_the_model_gets_less_than_the_whole_request_and_changed_mail_is_re
             busy, most = busy + 1, max(most, busy + 1)
             await asyncio.sleep(0.05)
             busy -= 1
-        return await read(thread_id, **kw)
+        thread: GmailThread = await read(thread_id, **kw)
+        return thread
 
     patch(mailbox, "get_thread", get_thread)
     assert (await classify_all(bea)).json()["runs"][0]["outcome"]["applied"] == 5
