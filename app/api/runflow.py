@@ -19,7 +19,7 @@ from app.api import schemas as s
 from app.api.common import gmail_guard, release, runner_of, stored
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
 from app.api.inboxdata import InboxView, build_patch, load_view
-from app.api.views import run_view, thread_text
+from app.api.views import run_view
 from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -29,7 +29,7 @@ from app.domain.actions import is_action_allowed, resolve_actions
 from app.domain.classify import SKIP_CLASSIFY_LABELS, classify_label_names, partition_for_classify
 from app.domain.jobs import clean_job_names, newest_known_postings, validate_job_request
 from app.domain.models import ActionDef, JobArgs, Section, ThreadHeader
-from app.domain.text import last_message_text
+from app.domain.text import last_message_text, thread_text
 from app.gmail.base import (
     INBOX,
     GmailAuthError,
@@ -40,6 +40,7 @@ from app.gmail.base import (
     GmailThread,
 )
 from app.runner.base import JobThread, SkillRunner
+from app.runner.jobspec import library_text, may_run_library
 from app.runner.service import start_runs
 from app.runner.store import fetch_run
 
@@ -315,7 +316,7 @@ def can_run_library(request: Request, config: Config) -> bool:
         runner = runner_of(request)
     except ApiError:
         return False
-    return getattr(runner, "runs_library_skills", False) and config.runner_delivery == "callback"
+    return any(may_run_library(runner, config, k.action_skill, 1) for k in skill_library.LIBRARY.values())
 
 
 async def _run_library(
@@ -333,22 +334,14 @@ async def _run_library(
     skill = skill_library.find(action.skill)
     if skill is None:
         raise _refuse("Winnowbox has no such skill")
-    if not can_run_library(request, config):
+    if not may_run_library(runner, config, action.skill, 1):
         raise _refuse("Library skills can't run with your current AI yet")
     if len(ids) > skill.max_emails:
         many = f"at most {skill.max_emails} emails" if skill.max_emails > 1 else "one email"
         raise _refuse(f"{skill.button} works on {many} at a time")
     await release(conn)
     threads = await read_inbox_threads(request, gmail, ids, strict=True)
-    share = skill_library.MAX_TEXT_CHARS // len(ids)
-    inputs = [
-        _input(
-            view,
-            t,
-            (thread_text(threads[t]) if skill.whole_conversation else last_message_text(threads[t]))[-share:],
-        )
-        for t in ids
-    ]
+    inputs = [_input(view, t, library_text(skill, threads[t], len(ids))[0]) for t in ids]
     runs = await start_runs(
         conn,
         runner,

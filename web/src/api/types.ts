@@ -2020,6 +2020,14 @@ export type components = {
             read: number;
             /** @description Emails that seem to give orders to an AI. */
             flagged_thread_ids: string[];
+            /** @description A stand-in written in advance: no AI read the emails. */
+            example?: boolean;
+            /** @description Emails the stand-in has nothing for. */
+            no_example_thread_ids?: string[];
+            /** @description Emails that could not be checked for instructions. */
+            unchecked_thread_ids?: string[];
+            /** @description Emails too long to be handed over whole. */
+            cut_thread_ids?: string[];
             text?: string | null;
             items?: components["schemas"]["AnswerItem"][] | null;
             entries?: components["schemas"]["AnswerEntry"][] | null;

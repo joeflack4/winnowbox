@@ -2704,6 +2704,10 @@ components:
         type: {$ref: '#/components/schemas/SkillAnswerType'}
         read: {type: integer, minimum: 0, description: How many emails were handed over.}
         flagged_thread_ids: {type: array, items: {type: string}, description: Emails that seem to give orders to an AI.}
+        example: {type: boolean, description: 'A stand-in written in advance: no AI read the emails.'}
+        no_example_thread_ids: {type: array, items: {type: string}, description: Emails the stand-in has nothing for.}
+        unchecked_thread_ids: {type: array, items: {type: string}, description: Emails that could not be checked for instructions.}
+        cut_thread_ids: {type: array, items: {type: string}, description: Emails too long to be handed over whole.}
         text: {type: string, nullable: true}
         items: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerItem'}}
         entries: {type: array, nullable: true, items: {$ref: '#/components/schemas/AnswerEntry'}}

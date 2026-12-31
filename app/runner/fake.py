@@ -139,7 +139,7 @@ class FakeRunner:
             return RunResultPayload("completed", result=ProposalResult(emailed=True))
         skill = run.skill or ""
         if (found := skill_library.find(skill)) is not None:
-            answer = stand_in(found.slug, run.thread_ids, run.thread_subjects)
+            answer = stand_in(found.slug, run.thread_ids)
             return RunResultPayload("completed", result=SkillAnswerResult(answer))
         if skill.startswith("classify"):
             items = tuple(ClassifyItem(t, *_CLASSIFY[t]) for t in run.thread_ids if t in _CLASSIFY)

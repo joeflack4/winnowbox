@@ -371,3 +371,13 @@ def last_message_text(thread: GmailThread) -> str:
     if not thread.messages:
         return ""
     return message_text(thread.last_message, strip_signature=True).text.strip()
+
+
+def thread_text(thread: GmailThread) -> str:
+    """The whole thread as plain text for a run (oldest first). Quoted history is left out; it repeats."""
+    parts: list[str] = []
+    for message in thread.messages:
+        body = message_text(message).text.strip()
+        who = "me" if message.sent_by_owner else message.from_
+        parts.append(f"From: {who}\nDate: {message.date.isoformat()}\n\n{body}")
+    return "\n\n---\n\n".join(parts)

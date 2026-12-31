@@ -16,7 +16,10 @@ from typing import Any
 from ulid import ULID
 
 from app import skill_library
+from app.core.config import Config
 from app.domain.models import ActionDef, JobArgs
+from app.domain.text import last_message_text, thread_text
+from app.gmail.base import GmailThread
 from app.runner.base import (
     MAX_JOB_SPEC_CHARS,
     Delivery,
@@ -73,6 +76,37 @@ def skill_text(skill: str | None) -> str | None:
     """The instructions of a library skill, ``None`` for any other."""
     found = skill_library.find(skill)
     return None if found is None else found.instructions
+
+
+CUT_NOTE = "\n\n[The rest of this text was cut off here.]"
+
+
+def may_run_library(runner: object, config: Config, skill: str | None, emails: int) -> bool:
+    """Checked when a library run is started, again before it is sent anywhere, and when its answer comes back:
+    the skill exists, the listing allows that many emails, and the runner hands the model the job and nothing else."""
+    found = skill_library.find(skill)
+    return (
+        found is not None
+        and 0 < emails <= found.max_emails
+        and getattr(runner, "runs_library_skills", False)
+        and config.runner_delivery == "callback"
+    )
+
+
+def library_text(skill: skill_library.Skill, thread: GmailThread, emails: int) -> tuple[str, bool]:
+    """What of one email a library run is handed, and whether anything was cut. The start of each message is
+    kept, and every message of a conversation gets a share, so the newest is never dropped."""
+    if skill.whole_conversation:
+        parts = [thread_text(GmailThread(thread.id, thread.history_id, (m,))) for m in thread.messages]
+    else:
+        parts = [last_message_text(thread)]
+    share = skill_library.MAX_TEXT_CHARS // emails
+    whole = "\n\n---\n\n".join(parts)
+    if len(whole) <= share:
+        return whole, False
+    each = max(share // len(parts) - len(CUT_NOTE) - 8, 0)
+    short = [p if len(p) <= each else p[:each] + CUT_NOTE for p in parts]
+    return "\n\n---\n\n".join(short)[:share], True
 
 
 def callback_url(public_base_url: str, run_id: str) -> str:

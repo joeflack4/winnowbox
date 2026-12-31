@@ -17,7 +17,17 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 __all__ = ["AnswerInvalid", "check_answer"]
 
-_LINK = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:mailto|tel|data|javascript):(?=\S))\S*")
+_DOT = r"(?:\.|\u3002(?=[a-z]))"
+#: Anything a person or a calendar app could open: a scheme with or without ``//``, ``//host``, ``www.``, a bare
+#: domain or an address by number with a path. Wide on purpose; file names of common kinds are left alone.
+_LINK = re.compile(
+    r"(?i)(?:(?<![a-z0-9])(?:(?:https?|ftps?|wss?|file|mailto|tel|sms|data|javascript|vbscript|intent):(?=\S)"
+    r"|[a-z][a-z0-9+.-]*://|www\.)\S*"
+    r"|(?<![:\w])//(?=\w|\[)\S+"
+    rf"|(?<![\w@.-])(?:[^\W_](?:[\w-]*[^\W_])?{_DOT})+(?!(?:pdf|docx?|xlsx?|txt|csv|png|jpe?g|ics)\b)"
+    rf"(?:xn--[a-z0-9-]+|[^\W\d_]{{2,24}})(?![\w@-])(?:[:/?#]\S*)?"
+    r"|(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:[:/]\S*)?)"
+)
 LINK_REMOVED = "[link removed]"
 
 
@@ -52,8 +62,8 @@ class _List(_Strict):
 class _Entry(_Strict):
     thread_id: Id
     title: Short
-    date: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]
-    time: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+    date: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    time: Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")] | None = None
     location: Short | None = None
     quote: Line
 
@@ -94,8 +104,11 @@ def _clean(value: Any, key: str = "") -> Any:
     if not isinstance(value, str) or key == "thread_id":
         return value
     keep = "\n\t" if key in ("text", "body") else ""
+    # First as it would be read (full-width letters made plain, invisible characters gone), then the links.
     plain = "".join(
-        c if c in keep or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp") else " " for c in value
+        c if c in keep or unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp") else " "
+        for c in unicodedata.normalize("NFKC", value)
+        if unicodedata.category(c) != "Cf"
     )
     return _LINK.sub(LINK_REMOVED, plain).strip()
 

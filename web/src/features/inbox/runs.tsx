@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { SkillAnswerView, subjectsOf } from "@/features/skills/SkillAnswerView";
+import { EXAMPLE_NOTE, SkillAnswerView, subjectsOf } from "@/features/skills/SkillAnswerView";
 
 const STATUS_TEXT: Record<RunStatus, string> = {
   queued: "Queued",
@@ -68,10 +68,10 @@ export function isClassifyRun(run: Pick<Run, "action_id" | "skill">, actions: re
 }
 
 /** What a finished run did, in plain words instead of counters. Counts only: no message text is involved. */
-export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome">, actions: readonly Action[] | undefined): OutcomeWords | null {
+export function outcomeWords(run: Pick<Run, "action_id" | "skill" | "outcome" | "answer">, actions: readonly Action[] | undefined): OutcomeWords | null {
   const outcome = run.outcome;
   if (!outcome) return null;
-  if (run.skill?.startsWith("winnowbox:")) return { text: "Your answer is ready.", linkToRules: false };
+  if (run.skill?.startsWith("winnowbox:")) return { text: run.answer?.example ? EXAMPLE_NOTE : "Your answer is ready.", linkToRules: false };
   const { applied, failed, skipped } = outcome;
   if (isClassifyRun(run, actions)) {
     const parts: string[] = [];

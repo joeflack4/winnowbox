@@ -23,11 +23,17 @@ async function copy(text: string) {
   }
 }
 
+export const EXAMPLE_NOTE = "Example answer. No AI read these emails.";
+
 /** A library skill's answer. Everything in it is shown as plain text: nothing from an email becomes a link. */
 export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; subjects: ReadonlyMap<string, string> }) {
   const about = (id: string) => subjects.get(id) ?? "An email";
   const flagged = answer.flagged_thread_ids;
-  const nothing = <p className="text-muted">Nothing found.</p>;
+  const without = answer.no_example_thread_ids ?? [];
+  const unchecked = answer.unchecked_thread_ids ?? [];
+  const cut = answer.cut_thread_ids ?? [];
+  // An example with nothing for these emails has found nothing out: don't say "Nothing found".
+  const nothing = without.length > 0 ? null : <p className="text-muted">Nothing found.</p>;
   return (
     <div className="space-y-2 text-sm" data-testid="skill-answer">
       {flagged.length > 0 ? (
@@ -35,9 +41,16 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
           {flagged.map(about).join(", ")}: seems to give instructions to an AI. Check this answer against the email.
         </p>
       ) : null}
-      <p className="text-xs text-muted">
-        {answer.read} {answer.read === 1 ? "email" : "emails"} read. An AI can miss or misread things.
-      </p>
+      {answer.example ? (
+        <p className="font-medium text-text">{EXAMPLE_NOTE}</p>
+      ) : (
+        <p className="text-xs text-muted">
+          {answer.read} {answer.read === 1 ? "email" : "emails"} read. An AI can miss or misread things.
+        </p>
+      )}
+      {without.length > 0 ? <p className="text-muted">There is no example answer for: {without.map(about).join(", ")}.</p> : null}
+      {unchecked.length > 0 ? <p className="text-muted">Not checked for instructions: {unchecked.map(about).join(", ")}.</p> : null}
+      {cut.length > 0 ? <p className="text-muted">Too long to hand over whole, so only the start was used: {cut.map(about).join(", ")}.</p> : null}
       {answer.type === "text" ? <p className="whitespace-pre-wrap text-text">{answer.text}</p> : null}
       {answer.type === "list" ? (
         answer.items?.length ? (
@@ -80,7 +93,7 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
           nothing
         )
       ) : null}
-      {answer.type === "table" ? (
+      {answer.type === "table" && answer.rows?.length ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
@@ -106,7 +119,7 @@ export function SkillAnswerView({ answer, subjects }: { answer: SkillAnswer; sub
           </table>
         </div>
       ) : null}
-      {answer.type === "reply_draft" ? (
+      {answer.type === "reply_draft" && !without.includes(answer.thread_id ?? "") ? (
         <div className="space-y-2">
           <p className="rounded-lg border border-border p-2 whitespace-pre-wrap text-text">{answer.body}</p>
           <p className="text-xs text-muted">A draft for you to check. Nothing has been sent.</p>

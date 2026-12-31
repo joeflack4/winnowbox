@@ -49,7 +49,7 @@ What the next paragraphs say about the owner's Gmail then goes for yours as well
 
 In Settings the owner can choose "Also keep subjects and labels in Winnowbox's database", which is off at first. Then that data is stored in the database too, until the choice is turned off again. An email's entry is removed at the next sync after it leaves the inbox.
 
-Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored.
+Two other places in the database do hold subjects, as the tables above say: the history of actions and runs, and Fresh Start runs. The key that gives access to the owner's mailbox is kept in the hosting company's secret store. The text of emails is read from Gmail when it's needed and isn't stored. One exception: a skill's answer from the skill gallery is kept with the run history, and it can repeat or quote a sentence of an email. Today that happens only with made-up sample mail.
 
 **To stop abuse**
 
@@ -131,7 +131,7 @@ In your browser, the robot keeps your conversation until you close the tab or si
 
 ## Your choices
 
-**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored). For the owner it doesn't read anything from Gmail.
+**See your data.** Settings, "Export my data", gives you a file with what the database holds about your account. It leaves out passwords, keys and their hashes, and the text of emails (which isn't stored; a skill's answer about made-up sample mail, which can quote a sentence of it, is included). For the owner it doesn't read anything from Gmail.
 
 **Delete your account.** Settings, "Delete my account". This removes the account and its data from the database at once and signs you out. It can't be undone. It does not remove:
 

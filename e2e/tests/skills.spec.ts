@@ -1,5 +1,5 @@
 import { expect, test } from "../helpers/app";
-import { openInbox, openPage, openRowMenu, row } from "../helpers/ui";
+import { openInbox, openPage, openRowMenu, row, toasts } from "../helpers/ui";
 
 const LUNCH = "Lunch on Thursday?";
 const MEETUP = "Event invitation and hiring news";
@@ -19,6 +19,7 @@ test("two skills are added from the gallery and run the same way, and their answ
   for (const [subject, name] of [[LUNCH, "What needs me"], [MEETUP, "Find dates"]] as const) {
     const menu = await openRowMenu(page, row(page, subject).first());
     await menu.getByRole("menuitem", { name }).click();
+    await expect(toasts(page).filter({ hasText: `${name} started` })).toContainText("Example answer. No AI read these emails.");
   }
   await openPage(page, "Runs");
   const runs = page.getByRole("list", { name: "Runs" }).locator(":scope > li");
@@ -26,6 +27,7 @@ test("two skills are added from the gallery and run the same way, and their answ
 
   await runs.filter({ hasText: "What needs me" }).getByRole("button", { expanded: false }).click();
   await expect(page.getByTestId("skill-answer")).toContainText("Reply to Ben about lunch.");
+  await expect(page.getByTestId("skill-answer")).toContainText("Example answer. No AI read these emails.");
   await runs.filter({ hasText: "Find dates" }).getByRole("button", { expanded: false }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Calendar file" }).click();

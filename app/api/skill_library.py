@@ -18,6 +18,9 @@ from app.skill_library.demo import SAMPLES, stand_in
 
 router = session_router()
 
+#: First key of the per-person advisory lock (the second is a hash of the person's id).
+_ADD_LOCK = 745_204
+
 _ICONS = {
     "text": "file-text",
     "list": "list-checks",
@@ -36,7 +39,7 @@ def _skill(slug: str) -> skill_library.Skill:
 
 @router.get("/skill-library", operation_id="getSkillLibrary", tags=["skills"], response_model=s.SkillLibrary)
 async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
-    mine = {a.skill: a.id for a in await list_actions(conn)}
+    mine = {a.skill: a.id for a in await list_actions(conn) if not a.draft}
     skills = [
         s.LibrarySkill.model_validate(
             {
@@ -69,7 +72,7 @@ async def example(slug: str) -> Response:
     ids = [t.id for t in threads]
     emails = [s.SampleEmail(thread_id=t.id, sender=t.messages[0].from_, subject=t.subject) for t in threads]
     checked = check_answer(skill.answer, stand_in(skill.slug, ids), ids)
-    checked |= {"type": skill.answer, "read": len(ids), "flagged_thread_ids": []}
+    checked |= {"type": skill.answer, "read": len(ids), "example": True, "flagged_thread_ids": []}
     return answer(s.SkillTrial(emails=emails, answer=s.SkillAnswer.model_validate(checked)))
 
 
@@ -81,7 +84,12 @@ async def add(slug: str, request: Request, conn: Conn, config: Cfg, key: IdemKey
         skill = _skill(slug)
         if not can_run_library(request, config):
             raise ApiError(422, "action_not_allowed_here", "Library skills can't run with your current AI yet")
-        existing = next((a for a in await list_actions(conn) if a.skill == skill.action_skill), None)
+        # One at a time per person, so two clicks at once can't make two buttons.
+        await conn.execute(
+            "select pg_advisory_xact_lock(%s, hashtext(coalesce(current_setting('app.user_id', true), '')))",
+            (_ADD_LOCK,),
+        )
+        existing = next((a for a in await list_actions(conn) if a.skill == skill.action_skill and not a.draft), None)
         if existing is not None:
             return stored(action_view(existing))
         data = s.ActionInput(

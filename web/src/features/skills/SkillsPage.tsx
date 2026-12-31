@@ -95,7 +95,7 @@ function SkillCard({ skill, canRun }: { skill: Skill; canRun: boolean }) {
       </div>
       {shown && trial.data ? (
         <section aria-label={`Example for ${skill.button}`} className="space-y-2 rounded-xl border border-border p-3">
-          <p className="text-xs font-medium text-muted">A made-up answer about made-up mail. No AI was used and your mail was not read.</p>
+          <p className="text-xs font-medium text-muted">Tried on made-up mail. Your own mail was not read.</p>
           <ul className="list-disc pl-5 text-xs text-muted">
             {trial.data.emails.map((email) => (
               <li key={email.thread_id}>{email.subject}</li>

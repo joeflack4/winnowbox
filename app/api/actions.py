@@ -40,6 +40,8 @@ async def list_all(conn: Conn) -> Response:
 @router.post("/actions", operation_id="createAction", tags=["actions"], status_code=201, response_model=s.Action)
 async def create(request: Request, body: s.ActionInput, conn: Conn, key: IdemKey = None) -> Response:
     async def handler() -> StoredResponse:
+        if skill_library.is_library(body.skill):
+            raise ApiError(422, "validation_error", "Add library skills from the skill gallery")
         errors = validate_action_input(body, None)
         if errors:
             raise _invalid(errors)
@@ -64,10 +66,12 @@ async def update(id: UUID, request: Request, body: s.ActionPatch, conn: Conn, ke
             raise ApiError(404, "not_found", "No such action")
         if current.locked:
             raise ApiError(403, "action_locked", "This action is built in and cannot be edited")
-        if skill_library.is_library(current.skill) and any(
-            name in body.model_fields_set and getattr(body, name) != getattr(current, name)
-            for name in ("skill", "input_mode")
-        ):
+        changed = {
+            n for n in ("skill", "input_mode") if n in body.model_fields_set and getattr(body, n) != getattr(current, n)
+        }
+        mine = skill_library.is_library(current.skill)
+        # No action becomes a library skill or stops being one: a run already waiting would change with it.
+        if (mine and changed) or ("skill" in changed and skill_library.is_library(body.skill)):
             raise ApiError(403, "action_locked", "What a library skill reads is set by its listing")
         errors = validate_action_input(body, current)
         if errors:
