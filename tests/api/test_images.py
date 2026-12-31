@@ -10,6 +10,7 @@ from uuid import UUID
 from app.core.image_proxy import Fetcher
 from tests.api.test_isolation import sign_up
 from tests.conftest import Wb, WbFactory
+from tests.pgfixtures import system_connect
 
 SENDER = "shop@example.com"
 
@@ -49,7 +50,7 @@ async def test_senders_allowed_at_the_same_moment_are_all_kept(wb: Wb) -> None:
         *(wb.send("POST", "/api/image-senders", {"sender": name, "allowed": True}) for name in names)
     )
     assert [a.status_code for a in answers] == [200] * len(names)
-    async with wb.app.state.pool.system() as conn:
+    async with await system_connect(wb.dsn) as conn:  # the app's own pool has no owner login when split
         cur = await conn.execute("select value from settings where key = 'image_senders'")
         [row] = await cur.fetchall()
     assert sorted(row["value"]) == names

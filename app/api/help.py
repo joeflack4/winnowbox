@@ -225,7 +225,7 @@ async def ask(
     _limit(request, session, "ask")
     asker = user_id(request.app.state.config, session)
     today = clock.now().date()
-    async with request.app.state.pool.system() as conn:
+    async with request.app.state.pool.admin() as conn:
         # One's own share first, so that someone who has used it up takes nothing from the others. The owner is never
         # refused because others have asked a lot.
         allowed = await take_daily(conn, today, asker, DAILY_PER_ACCOUNT) and (

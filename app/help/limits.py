@@ -54,8 +54,8 @@ class Limiter:
 
 
 async def take_daily(conn: Any, day: date, who: str, most: int) -> bool:
-    """Count one question of ``day`` for ``who``; ``False`` when ``who`` has had ``most``. ``conn`` is a system
-    connection."""
+    """Count one question of ``day`` for ``who``; ``False`` when ``who`` has had ``most``. ``conn`` is the database's
+    ``admin()`` connection."""
     await conn.execute("delete from help_daily where day < %s", (day - timedelta(days=1),))
     cur = await conn.execute(
         "insert into help_daily as h (day, who, questions) values (%s, %s, 1) on conflict (day, who) do update "

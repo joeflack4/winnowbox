@@ -50,6 +50,36 @@ async def system_connect(dsn: str) -> psycopg.AsyncConnection[Any]:
     return await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
 
 
+#: Test passwords for the separate logins (scripts/db_logins.sql). The logins belong to the whole test server.
+_LOGIN_PASSWORDS = {"request": "Wb1-test-request-login", "auth": "Wb1-test-auth-login"}
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_sql_file(dsn: str, name: str, *args: str, env: dict[str, str] | None = None) -> None:
+    """Run ``scripts/<name>`` with psql, as the runbook says."""
+    done = subprocess.run(
+        [_find_bin("psql"), dsn, "--no-psqlrc", "--quiet", "--single-transaction", "-v", "ON_ERROR_STOP=1", *args,
+         "-f", str(ROOT / "scripts" / name)],
+        env={**os.environ, **(env or {})},
+        capture_output=True,
+        text=True,
+    )  # fmt: skip
+    if done.returncode != 0:
+        raise RuntimeError(f"{name} failed: {done.stderr}")
+
+
+def add_db_logins(dsn: str, *, billing: bool = True) -> tuple[str, str]:
+    """Make the separate logins on a migrated database. Returns the request and auth addresses."""
+    run_sql_file(
+        dsn,
+        "db_logins.sql",
+        *(["-v", "billing=1"] if billing else []),
+        env={f"WINNOWBOX_{k.upper()}_PASSWORD": v for k, v in _LOGIN_PASSWORDS.items()},
+    )
+    request, auth = (make_conninfo(dsn, user=f"winnowbox_{k}", password=v) for k, v in _LOGIN_PASSWORDS.items())
+    return request, auth
+
+
 async def prepare_database(dsn: str) -> None:
     """Apply the migrations and the owner's seeds."""
     from app.core.migrate import migrate

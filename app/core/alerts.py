@@ -43,7 +43,7 @@ async def daily_limit(db: Database, *, cap: int, now: datetime, refused: bool) -
     """Once a day, when everyone's AI limit for the day is used up, or too little is left for a request (``refused``)."""
     try:
         day = now.date()
-        async with db.system() as conn:
+        async with db.admin() as conn:
             cur = await conn.execute(
                 "insert into owner_alerts (kind, period, sent_at) select 'daily_ai_limit', %s, %s "
                 "where %s or exists (select 1 from fresh_start_daily where day = %s and units >= %s) "
@@ -63,7 +63,7 @@ async def signup_jump(db: Database, *, threshold: int, now: datetime) -> None:
     try:
         since = now - SIGNUP_WINDOW
         claimed = False
-        async with db.system() as conn:
+        async with db.admin() as conn:
             await conn.execute("select pg_advisory_xact_lock(hashtextextended('signup-alert', 0))")
             cur = await conn.execute(
                 "select (select count(*) from users where created_at > %(s)s and not is_owner) + "

@@ -2,6 +2,7 @@
 --
 -- WARNING: the record of what each approval changed is deleted, so it can't be undone from Winnowbox afterwards.
 -- Mail is not touched. Take a backup first.
+-- Undo later migrations (0016 and up) first. With separate database logins, run scripts/db_logins_undo.sql before.
 --   psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f scripts/rollback_0015.sql
 update fresh_start_emails set status = 'applied' where status = 'undoing';
 alter table fresh_start_emails drop constraint fresh_start_emails_status_check;

@@ -270,3 +270,21 @@ def test_hashes_use_the_apps_own_functions(mod: ModuleType, fakes: Fakes) -> Non
     assert verify_password("pw", hash_password("pw"))
     assert mod._auth().hash_password.__module__ == "app.core.auth"
     assert "app.core.auth" in sys.modules
+
+
+def test_separate_database_logins_take_the_owners_address_out_and_back(
+    mod: ModuleType, ready: Fakes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(mod) == 0
+    before = ready.live("winnowbox-core")
+    urls = iter(["postgresql://req:pw@db.example.com/w", "postgresql://auth:pw@db.example.com/w"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(urls))
+    assert run(mod, "--db-logins") == 0
+    split = ready.live("winnowbox-core")
+    assert "database_url" not in split and split["auth_database_url"].startswith("postgresql://auth:")
+    assert split["session_key"] == before["session_key"]
+    assert run(mod) == 0  # a later run doesn't put the owner's address back
+    assert "database_url" not in ready.live("winnowbox-core")
+    assert run(mod, "--one-login") == 0
+    assert ready.live("winnowbox-core") == before
+    assert "pw@" not in capsys.readouterr().out

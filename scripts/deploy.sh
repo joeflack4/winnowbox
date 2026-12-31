@@ -13,6 +13,8 @@
 # secret, so that people can still disconnect, but uses no connected mailbox; default 0),
 # TURNSTILE (1 turns on the bot check on sign-up and needs the secret winnowbox-turnstile, default 0),
 # SIGNUP_ALERT_PER_HOUR (alert the owner above this many new accounts in an hour; the app's default is 10),
+# DB_LOGINS (single|split, default single; split means the database has separate logins: the migrations run here,
+# first, as the owner, and DATABASE_OWNER_URL is needed: docs/runbooks/separate-db-logins.md),
 # HELP_URL (the help assistant's service; turns it on and needs the secret winnowbox-agents-app-key), SKIP_CHECK=1,
 # CHECK_DELAY (seconds between check tries, default 3).
 #
@@ -28,6 +30,7 @@ SIGNUPS_OPEN="${SIGNUPS_OPEN:-0}"
 LLM_MODE="${LLM_MODE:-off}"
 LLM_MODEL="${LLM_MODEL:-}"
 GOOGLE_SIGN_IN="${GOOGLE_SIGN_IN:-0}"
+DB_LOGINS="${DB_LOGINS:-single}"
 TURNSTILE="${TURNSTILE:-0}"
 GMAIL_CONNECT="${GMAIL_CONNECT:-0}"
 SIGNUP_ALERT_PER_HOUR="${SIGNUP_ALERT_PER_HOUR:-}"
@@ -41,6 +44,7 @@ case "$RUNNER_MODE" in demo | disabled | routine | local) ;; *) echo "RUNNER_MOD
 case "$RUNNER_DELIVERY" in callback | connector) ;; *) echo "RUNNER_DELIVERY must be callback or connector." >&2; exit 2 ;; esac
 case "$SIGNUPS_OPEN" in 0 | 1) ;; *) echo "SIGNUPS_OPEN must be 0 or 1." >&2; exit 2 ;; esac
 case "$GOOGLE_SIGN_IN" in 0 | 1) ;; *) echo "GOOGLE_SIGN_IN must be 0 or 1." >&2; exit 2 ;; esac
+case "$DB_LOGINS" in single) ;; split) : "${DATABASE_OWNER_URL:?DB_LOGINS=split needs DATABASE_OWNER_URL}" ;; *) echo "DB_LOGINS must be single or split." >&2; exit 2 ;; esac
 case "$TURNSTILE" in 0 | 1) ;; *) echo "TURNSTILE must be 0 or 1." >&2; exit 2 ;; esac
 case "$GMAIL_CONNECT" in 0 | 1 | paused) ;; *) echo "GMAIL_CONNECT must be 0, 1 or paused." >&2; exit 2 ;; esac
 [[ "$SIGNUP_ALERT_PER_HOUR" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "SIGNUP_ALERT_PER_HOUR must be a whole number above 0." >&2; exit 2; }
@@ -79,6 +83,16 @@ fi
 if [ "$GMAIL_CONNECT" != 0 ]; then
   SECRETS="$SECRETS,WINNOWBOX_GMAIL_CONNECT=winnowbox-gmail-connect:latest"
   [ "$GMAIL_CONNECT" = 1 ] && ENV_VARS="$ENV_VARS,GMAIL_CONNECT=1"
+fi
+
+# With separate logins the app can't migrate, so it happens here, before the new version starts. The owner's address
+# stays in this step: it is never passed to Cloud Run.
+if [ "$DB_LOGINS" = split ]; then
+  venv="$(mktemp -d)"
+  python3 -m venv "$venv"
+  "$venv/bin/pip" install --quiet --disable-pip-version-check -r requirements.txt
+  "$venv/bin/python" -m app.core.migrate
+  rm -rf "$venv"
 fi
 
 gcloud run deploy "$SERVICE" --source . --quiet \

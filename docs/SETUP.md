@@ -369,6 +369,10 @@ Off by default. With it on, the subject and text of the emails you run a skill o
 
 Each run is one request, at most two are answered at once, and each has about 50 seconds in all. It also counts against `FRESH_START_DAILY_LIMIT`, everyone's daily AI limit. With the default model a run costs about 0.03 of a cent, and at most about 0.2 of a cent (very long emails).
 
+### Separate database logins (optional)
+
+To give requests and sign-in database logins of their own, so that the running app never holds the database owner's, follow [runbooks/separate-db-logins.md](runbooks/separate-db-logins.md). It is off until you do.
+
 ## 12. Error alerts and the error log
 
 The app logs every unhandled error with its stack frames and exception type only (no message text, request, or variables, so no email content). Google Error Reporting groups them, and Terraform sets up an email alert.
