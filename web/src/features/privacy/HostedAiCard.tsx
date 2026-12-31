@@ -14,7 +14,8 @@ import { about, dollars, readerWords } from "./words";
 
 /** Which AI reads this person's email, and the switch for Winnowbox's hosted AI with its daily limit. */
 export function HostedAiCard() {
-  const hosted = useQuery({ queryKey: queryKeys.hostedAi, queryFn: () => api.get<AiHosted>("/api/ai/hosted") });
+  // What is used today changes with every run: asked again each time the page is opened.
+  const hosted = useQuery({ queryKey: queryKeys.hostedAi, queryFn: () => api.get<AiHosted>("/api/ai/hosted"), refetchOnMount: "always" });
   return (
     <Card id="ai-reader-heading" title="AI and your email" intro="Which AI reads your email, and who receives the text.">
       <Gate query={hosted} what="the AI setting" rows={3}>
