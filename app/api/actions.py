@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from uuid import UUID
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 
 from app import skill_library
 from app.api import schemas as s
-from app.api.common import Cfg, Conn, IdemKey, LoadedGm, answer, idempotent, release, session_router, stored
+from app.api.common import Cfg, Conn, IdemKey, LoadedGm, answer, dump, idempotent, release, session_router, stored
 from app.api.runflow import classify_all as _classify_all
 from app.api.runflow import run_action
 from app.api.views import action_view
@@ -114,7 +116,21 @@ async def run(
         await release(conn)
         return await run_action(request, conn, config, gmail, action, body)
 
-    return await idempotent(request, conn, key, handler)
+    return _with_answers(request, await idempotent(request, conn, key, handler))
+
+
+def _with_answers(request: Request, response: Response) -> Response:
+    """Add what a tool-less model just answered (``app/api/skill_runs.py``). It goes to this response only: the
+    stored answer to this Idempotency-Key never had it."""
+    answers = getattr(request.state, "skill_answers", None)
+    if not answers:
+        return response
+    body = json.loads(bytes(response.body))
+    for run in body["runs"]:
+        if run["id"] in answers:
+            run["thread_subjects"] = answers[run["id"]][1]
+    body["answers"] = {run_id: dump(s.SkillAnswer.model_validate(a)) for run_id, (a, _) in answers.items()}
+    return JSONResponse(body, status_code=response.status_code, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

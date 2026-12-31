@@ -21,6 +21,7 @@ from app.api.common import gmail_guard, release, runner_of, stored
 from app.api.gmailops import Changes, failure_text, run_limited, safe_modify
 from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
+from app.api.skill_runs import model_runner, run_now
 from app.api.views import run_view
 from app.core import clock
 from app.core.config import Config
@@ -316,7 +317,7 @@ async def run_action(
 def can_run_library(request: Request, config: Config) -> bool:
     """Only a runner that hands the model the job and nothing else can be held to a skill's listing."""
     try:
-        runner = runner_of(request)
+        runner = model_runner(request, config) or runner_of(request)
     except ApiError:
         return False
     return any(may_run_library(runner, config, k.action_skill, 1) for k in skill_library.LIBRARY.values())
@@ -337,6 +338,8 @@ async def _run_library(
     skill = skill_library.find(action.skill)
     if skill is None:
         raise _refuse("Winnowbox has no such skill")
+    model = model_runner(request, config)
+    runner = model or runner
     if not may_run_library(runner, config, action.skill, 1):
         raise _refuse("Library skills can't run with your current AI yet")
     if len(ids) > skill.max_emails:
@@ -344,6 +347,10 @@ async def _run_library(
         raise _refuse(f"{skill.button} works on {many} at a time")
     await release(conn)
     threads = await read_inbox_threads(request, gmail, ids, strict=True)
+    if model is not None:  # answered now, and not stored
+        pairs = [(_input(view, t, None), threads[t]) for t in ids]
+        run = await run_now(request, conn, config, model, skill, action, pairs)
+        return await _answer(request, conn, config, [run])
     inputs = [_input(view, t, library_text(skill, threads[t], len(ids))[0]) for t in ids]
     runs = await start_runs(
         conn,

@@ -418,7 +418,8 @@ class Run:
     started_at: datetime | None = None
     """When the run left the queue. ``None`` while it waits."""
     answer: dict[str, Any] | None = None
-    """A library skill's checked answer."""
+    """A library skill's checked answer. Stored only for made-up mail, from the stand-in."""
+    answer_not_kept: bool = False
 
     @property
     def active(self) -> bool:

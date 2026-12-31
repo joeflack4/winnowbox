@@ -618,6 +618,7 @@ class SkillAnswer(Model):
     no_example_thread_ids: list[str] = []
     unchecked_thread_ids: list[str] = []
     cut_thread_ids: list[str] = []
+    left_out_thread_ids: list[str] = []
     text: str | None = None
     items: list[AnswerItem] | None = None
     entries: list[AnswerEntry] | None = None
@@ -665,6 +666,7 @@ class Run(RunSummary):
     outcome: RunOutcome | None
     error: RunError | None
     answer: SkillAnswer | None = None
+    answer_not_kept: bool = False
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
@@ -675,6 +677,7 @@ class RunsStarted(Model):
     archived: list[ThreadResult]
     inbox_patch: InboxPatch
     remaining: Annotated[int, Field(ge=0)]
+    answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
 
 
 class SkillInfo(Model):

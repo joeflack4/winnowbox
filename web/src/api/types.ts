@@ -1951,6 +1951,8 @@ export type components = {
             error: components["schemas"]["RunError"] | null;
             /** @description A library skill's checked answer. */
             answer?: components["schemas"]["SkillAnswer"] | null;
+            /** @description A model answered this run. The answer was shown to whoever asked and was not stored. */
+            answer_not_kept?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -1975,6 +1977,10 @@ export type components = {
              *     classify run is skipped, so repeating never classifies anything twice.
              */
             remaining: number;
+            /** @description By run id, what a model answered in this request. Never stored and never repeated. */
+            answers?: {
+                [key: string]: components["schemas"]["SkillAnswer"];
+            } | null;
         };
         /** @enum {string} */
         SkillSource: "seed" | "runner" | "typed";
@@ -2109,6 +2115,8 @@ export type components = {
             unchecked_thread_ids?: string[];
             /** @description Emails too long to be handed over whole. */
             cut_thread_ids?: string[];
+            /** @description Emails kept out of the request because one gives orders to an AI. */
+            left_out_thread_ids?: string[];
             text?: string | null;
             items?: components["schemas"]["AnswerItem"][] | null;
             entries?: components["schemas"]["AnswerEntry"][] | null;

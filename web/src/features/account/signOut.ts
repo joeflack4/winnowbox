@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { request, setCsrfToken } from "@/api/client";
 import { eraseSavedMail } from "@/cache/device-cache";
 import { forgetHelpChat } from "@/features/help/chat";
+import { forgetAnswers } from "@/features/skills/held";
 import { resetDrafts } from "@/features/thread/drafts";
 
 /** End the session and forget everything this person's pages had loaded. */
@@ -19,6 +20,7 @@ export function forgetSession(client: QueryClient): void {
   setCsrfToken(null);
   resetDrafts();
   forgetHelpChat();
+  forgetAnswers();
   client.clear();
   void eraseSavedMail();
 }

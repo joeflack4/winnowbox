@@ -18,6 +18,17 @@ from app.runner.base import Posting
 
 ORGANIZED = "organized"
 
+#: Run error codes that store no sentence of their own.
+_SENTENCES = {
+    "skill_not_allowed": "This skill can't run with the current AI.",
+    "mail_not_read": "The email couldn't be read. It may have left your inbox.",
+    "ai_not_configured": "The AI account isn't set up.",
+    "ai_out_of_credit": "The AI account is out of credit.",
+    "ai_busy": "The AI is busy. Try again in a minute.",
+    "ai_down": "The AI didn't answer. Run it again.",
+    "result_invalid": "The AI's answer didn't fit the skill, so none of it was used.",
+}
+
 
 def label_view(label: GmailLabel, settings: GroupingSettings) -> s.Label:
     is_ai, base, groupable = to_label_view(label, settings)
@@ -82,7 +93,10 @@ def run_summary(run: Run) -> s.RunSummary:
 
 def run_view(run: Run) -> s.Run:
     error = (
-        s.RunError(code=run.error_code, message=run.error_message or run.error_code.replace("_", " "))
+        s.RunError(
+            code=run.error_code,
+            message=run.error_message or _SENTENCES.get(run.error_code) or run.error_code.replace("_", " "),
+        )
         if run.error_code
         else None
     )
@@ -100,6 +114,7 @@ def run_view(run: Run) -> s.Run:
         question=run.question,
         postings=None if run.postings is None else [posting_view(p) for p in run.postings],
         answer=None if run.answer is None else s.SkillAnswer.model_validate(run.answer),
+        answer_not_kept=run.answer_not_kept,
         outcome=None
         if run.outcome is None
         else s.RunOutcome(applied=run.outcome.applied, failed=run.outcome.failed, skipped=run.outcome.skipped),
