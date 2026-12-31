@@ -65,6 +65,13 @@ function saveGuard(): () => boolean {
   return () => epoch === mailEpoch() && keep === getCacheSettings().keep;
 }
 
+/** Drop every opened email: from memory (open ones are asked for again) and from this device. */
+export async function forgetSavedThreads(client: QueryClient): Promise<void> {
+  const user = verifiedUser(client) ?? lastSession()?.user.email;
+  client.removeQueries({ queryKey: [queryKeys.thread("")[0]], type: "inactive" });
+  if (user) await dropThreadsExcept(user, new Set());
+}
+
 // ---- who was signed in -----------------------------------------------------------------------
 
 /** The person the server last confirmed here, without the CSRF token: enough to draw the page while asking again. */

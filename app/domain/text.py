@@ -55,10 +55,19 @@ _HIDDEN_STYLE = re.compile(
     r"|(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)",
     re.IGNORECASE,
 )
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _WS = re.compile(r"[ \t\r\n\f]+")
 _SPACES = re.compile(r" {2,}")
 _BLANK_CHARS = " \u200c\u200d\u2007\u2008\u2009\u200a\u034f"
+
+
+def _without_comments(style: str) -> str:
+    """CSS comments removed, in one pass: a regular expression takes quadratic time on many unclosed ones."""
+    kept, at = [], 0
+    while (start := style.find("/*", at)) >= 0 and (end := style.find("*/", start + 2)) >= 0:
+        kept.append(style[at:start])
+        at = end + 2
+    kept.append(style[at:])
+    return "".join(kept)
 
 
 def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
@@ -66,7 +75,7 @@ def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
         if name == "hidden":
             return True
         if name == "style" and value:
-            style = _CSS_COMMENT.sub("", value).replace("\\", "")
+            style = _without_comments(value).replace("\\", "")
             if _HIDDEN_STYLE.search(style):
                 return True
     return False
@@ -89,6 +98,7 @@ class _TextBuilder(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.parts: list[str] = []
         self.stack: list[_Frame] = []
+        self.open: dict[str, int] = {}  # so an end tag that closes nothing costs nothing
         self.hidden = 0
         self.pre = 0
         self.quote = 0
@@ -113,6 +123,7 @@ class _TextBuilder(HTMLParser):
     def _pop(self, index: int) -> None:
         while len(self.stack) > index:
             frame = self.stack.pop()
+            self.open[frame.tag] -= 1
             self.hidden -= frame.hidden
             self.pre -= frame.is_pre
             self.quote -= frame.is_quote
@@ -132,6 +143,7 @@ class _TextBuilder(HTMLParser):
             return
         frame = _Frame(tag, tag in _ALWAYS_DROPPED or _is_hidden(attrs))
         self.stack.append(frame)
+        self.open[tag] = self.open.get(tag, 0) + 1
         self.hidden += frame.hidden
         self.pre += frame.is_pre
         self.quote += frame.is_quote
@@ -152,6 +164,8 @@ class _TextBuilder(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "br":
             self._newline()
+            return
+        if not self.open.get(tag):
             return
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index].tag == tag:

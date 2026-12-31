@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+import time
 
-from app.domain.formatted import authenticated_sender, sanitize, sender_address
+import pytest
+
+from app.domain.formatted import TooComplex, authenticated_sender, safe_style, sanitize, sender_address
+from app.domain.text import html_to_text
 from tests.unit.domain.factories import message
 
 HOSTILE = """<!DOCTYPE html><html><head>
@@ -76,3 +81,44 @@ def test_only_gmails_own_dmarc_pass_for_the_from_domain_counts() -> None:
     # a display name that looks like an address does not become the sender
     assert sender_address("boss@bank.example.com <someone@evil.example.com>") == "someone@evil.example.com"
     assert sender_address("a@example.com, b@example.com") is None
+    # injected through an address when the domain publishes no DMARC record, or after the real result
+    injected = "; dmarc=pass header.from=shop.example.com"
+    assert not check(f"mx.google.com; spf=pass smtp.mailfrom=a{injected};x@evil.test")
+    assert not check(f"mx.google.com; spf=pass (domain of a){injected};(b@evil.test) smtp.mailfrom=x")
+    assert not check(f'mx.google.com; spf=pass smtp.mailfrom="a\\"{injected}')
+    assert not check(good + "; spf=pass smtp.mailfrom=x")
+    assert check(good + "; dara=pass header.i=@example.com")
+    # a display name's encoded words are not decoded before the address is read
+    spoofed = message(
+        from_="x <boss@shop.example.com>",
+        from_raw="=?utf-8?q?x?= =?utf-8?q?=3Cboss=40shop=2Eexample=2Ecom=3E?=",
+        authentication_results=good,
+    )
+    assert not authenticated_sender(spoofed)
+
+
+def test_nothing_that_grows_with_the_window_is_kept() -> None:
+    for value in ("100vh", "calc(100% + 1dvh)", "5.5SVMIN", "10vw", "3lvb", "1cqh"):
+        assert safe_style(f"height: {value}") == "", value
+    assert safe_style("height: 100px; width: calc(100% - 4px)") == "height: 100px; width: calc(100% - 4px)"
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("one long word", '<p style="color: ' + "a" * 40_000 + '">x</p>'),
+        ("a megabyte of divs", "<div>" * 200_000),
+        ("nested divs", "<div>" * 40_000),
+        ("nested lists", "<ul><li>" * 25_000),
+        ("b and a stray p", "<b></p>" * 28_000),
+        ("formatting before many blocks", "<b>" * 32 + "<p>x</p>" * 9_000),
+        ("unclosed css comments", '<p style="' + "/* " * 66_000 + '">x</p>'),
+        ("thousands of attributes", "<p " + " ".join(f"a{i}=1" for i in range(20_000)) + ">"),
+    ],
+)
+def test_one_email_cannot_keep_the_server_busy(name: str, source: str) -> None:
+    started = time.perf_counter()
+    with contextlib.suppress(TooComplex):
+        sanitize(source, inline=lambda cid: None, remote=None)
+    html_to_text(source)
+    assert time.perf_counter() - started < 3, name  # each took from seconds to minutes before

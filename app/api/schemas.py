@@ -406,6 +406,7 @@ class ThreadMessage(Model):
     quoted_text: str
     attachments: list[Attachment]
     formatted: FormattedBody | None = None
+    formatted_skipped: bool = False
 
 
 class ReplyDefaults(Model):

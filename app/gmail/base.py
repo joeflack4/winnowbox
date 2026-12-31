@@ -149,6 +149,8 @@ class GmailMessage:
     never kept or opened."""
     attachments: tuple[GmailAttachment, ...] = ()
     """The attached files' names, types and sizes. Filled only for full reads."""
+    from_raw: str = field(default="", repr=False)
+    """The ``From`` header before encoded words are decoded (``""``: ``from_`` is as it arrived)."""
     authentication_results: str = field(default="", repr=False)
     """The first ``Authentication-Results`` header (Gmail's own goes on top). Filled only for full reads."""
 
