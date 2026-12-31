@@ -140,7 +140,7 @@ def _find_json(text: str) -> Any:
     # Cut off before the end: keep the complete answers.
     items = []
     for match in re.finditer(r"\{[^{}]*\}", text):
-        with contextlib.suppress(ValueError):
+        with contextlib.suppress(ValueError, RecursionError):  # nested too deeply to read: not an answer
             items.append(json.loads(match[0]))
     return {"answers": items}
 

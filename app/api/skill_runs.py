@@ -26,10 +26,13 @@ from psycopg.errors import UniqueViolation
 from app import skill_library
 from app.ai.base import LlmRefused
 from app.ai.hosted import HostedProvider
+from app.ai.local import LocalProvider
 from app.ai.places import Places
 from app.ai.who import who_answers
+from app.api import local_jobs
 from app.api.common import own_connection
 from app.api.images import off_loop
+from app.api.local_skill import drop_earlier, make_job
 from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -312,6 +315,12 @@ async def run_now(
     if current is None or who_label(current) != who_label(runner):
         raise ai_changed()
     runner = current
+    local = isinstance(runner.provider, LocalProvider)
+    if local:  # a job still waiting for these emails is dropped: the person asked again
+        await drop_earlier(request, action.id, ids)
+        async with own_connection(request) as conn:
+            if await local_jobs.full(conn, now=clock.now()):
+                raise ApiError(429, "rate_limited", local_jobs.FULL)
     run_id = new_run_id()
     job: JobSpec = build_job_spec(
         run_id=run_id,
@@ -331,6 +340,9 @@ async def run_now(
     answer: dict[str, Any] | None = None
     error: str | None = None
     try:
+        if local:  # the person's browser asks the model: the run waits for what it brings back
+            run = await make_job(request, skill, job, prepared.flagged, prepared.cut, left_out, threads)
+            return run, prepared.later
         answer = await runner.answer(job, seconds=deadline - time.monotonic())
     except LlmError as exc:
         error = next(code for kind, code in _FAILURES if isinstance(exc, kind))

@@ -28,6 +28,8 @@ _SENTENCES = {
     "ai_out_of_credit": "The AI account is out of credit.",
     "ai_busy": "The AI is busy. Try again in a minute.",
     "ai_down": "The AI didn't answer. Run it again.",
+    "local_ai_cancelled": "Stopped before the model on your computer had answered.",
+    "local_ai_failed": "The model on your computer didn't answer. Run it again.",
     "ai_refused": "The AI would not answer about this email.",
     "result_invalid": "The AI's answer didn't fit the skill, so none of it was used.",
     "unexpected": "Something went wrong. Run it again.",

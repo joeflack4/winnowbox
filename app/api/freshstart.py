@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from fastapi import Query, Request, Response
 from psycopg import AsyncConnection
 
+from app.ai.local import LocalProvider
 from app.ai.who import Answerer, who_answers
 from app.api import schemas as s
 from app.api.common import (
@@ -159,6 +160,7 @@ async def overview(request: Request, config: Cfg) -> Response:
             unlabelled_count=count,
             ai_available=provider.available,
             own_ai=who.own,
+            local_ai=isinstance(provider, LocalProvider),
             hosted_ai=who.hosted,
             limited=limits.counted,
             provider=s.FreshStartProvider(
@@ -261,6 +263,8 @@ async def step_run(id: UUID, request: Request, gmail: Gm, key: IdemKey = None) -
             same = now.label == run["ai"] if run["ai"] is not None else not (now.own or now.hosted)
             return None if same and now.label == who.label else "ai_changed"
 
+        if isinstance(who.provider, LocalProvider):  # the page reads this run itself (app/api/local_ai.py)
+            raise ApiError(409, "ai_unavailable", "This run is read by your computer. Reload the page and continue.")
         worker = Worker(db, gmail, who.provider, _limits(request, who), clock.now(), check)
         places = request.app.state.ai.places
         with gmail_guard(request), places.one(request.state.user.id) if who.own else nullcontext():

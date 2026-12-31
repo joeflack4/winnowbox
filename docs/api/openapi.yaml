@@ -1761,7 +1761,7 @@ paths:
     put:
       tags: [ai]
       operationId: chooseAi
-      summary: "Choose who answers: nobody, or a connected provider (the others can't be chosen yet)."
+      summary: "Choose who answers: nobody, a connected provider, or a model on the person's own computer (hosted can't be chosen yet)."
       security: [{sessionCookie: []}]
       parameters: [{$ref: '#/components/parameters/CsrfToken'}]
       requestBody:
@@ -1801,6 +1801,97 @@ paths:
               schema: {$ref: '#/components/schemas/AiSettings'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/local-ai/jobs/{id}/answer:
+    post:
+      tags: [ai]
+      operationId: answerLocalJob
+      summary: "What the model on the person's computer said. Untrusted; taken once. 409 result_invalid: ask once more."
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LocalAnswerRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/local-ai/jobs/{id}/alive:
+    post:
+      tags: [ai]
+      operationId: keepLocalJob
+      summary: The model is still at work, so the job waits a little longer.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '204':
+          description: OK.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/local-ai/jobs/{id}/cancel:
+    post:
+      tags: [ai]
+      operationId: cancelLocalJob
+      summary: Drop a job. A later answer is refused.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LocalCancelRequest'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /api/local-ai/fresh-start/runs/{id}/next:
+    post:
+      tags: [ai]
+      operationId: nextLocalFreshStart
+      summary: The next request for the model on the person's computer (email text, in this response only).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalStep'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
 
   /api/ai/openrouter/start:
@@ -2976,6 +3067,62 @@ components:
           nullable: true
           description: By run id, what a model answered in this request. Never stored and never repeated.
           additionalProperties: {$ref: '#/components/schemas/SkillAnswer'}
+        local_job:
+          allOf: [{$ref: '#/components/schemas/LocalJob'}]
+          nullable: true
+          description: |
+            The person's AI is a model on their own computer: what the page asks it. The run waits
+            (`applying`) for `POST /api/local-ai/jobs/{id}/answer`. Never stored and never repeated.
+    LocalRequest:
+      type: object
+      required: [system, user, answer_schema, max_tokens]
+      properties:
+        system: {type: string}
+        user: {type: string}
+        answer_schema: {type: object, additionalProperties: true}
+        max_tokens: {type: integer}
+    LocalEmail:
+      type: object
+      required: [thread_id, subject]
+      properties:
+        thread_id: {type: string}
+        subject: {type: string}
+    LocalJob:
+      type: object
+      required: [id, request, emails]
+      properties:
+        id: {type: string, format: uuid}
+        request: {$ref: '#/components/schemas/LocalRequest'}
+        emails: {type: array, items: {$ref: '#/components/schemas/LocalEmail'}}
+    LocalAnswerRequest:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string, maxLength: 200000}
+    LocalCancelRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: {type: string, enum: [cancelled, failed]}
+    LocalResult:
+      type: object
+      properties:
+        started:
+          allOf: [{$ref: '#/components/schemas/RunsStarted'}]
+          nullable: true
+        fresh_start:
+          allOf: [{$ref: '#/components/schemas/FreshStartRun'}]
+          nullable: true
+    LocalStep:
+      type: object
+      required: [run]
+      properties:
+        run: {$ref: '#/components/schemas/FreshStartRun'}
+        job:
+          allOf: [{$ref: '#/components/schemas/LocalJob'}]
+          nullable: true
     SkillSource:
       type: string
       enum: [seed, runner, typed]
@@ -3317,6 +3464,7 @@ components:
         unlabelled_count: {type: integer, minimum: 0, nullable: true}
         ai_available: {type: boolean}
         own_ai: {type: boolean, description: "The person's own AI account reads: no limits of Winnowbox's apply."}
+        local_ai: {type: boolean, description: The person's model is on their own computer. The page reads the run.}
         provider: {$ref: '#/components/schemas/FreshStartProvider'}
         hosted_ai: {type: boolean, description: "Winnowbox's hosted AI reads: its money limit applies."}
         limited: {type: boolean, description: "Whether `demo` applies."}

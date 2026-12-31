@@ -44,7 +44,14 @@ function Choice({ name, checked, onSelect, children }: { name: string; checked: 
 }
 
 /** Which company gets what is sent. */
-function WhatIsSent({ provider, depth }: { provider: FreshStartOverview["provider"]; depth: Depth }) {
+function WhatIsSent({ provider, depth, local }: { provider: FreshStartOverview["provider"]; depth: Depth; local?: boolean }) {
+  if (local)
+    return (
+      <p>
+        The sender and subject of each email{depth === "bodies" ? ", the start of the text of the unclear ones," : ""} and the names of your labels are read by the model on
+        your own computer. No AI company gets them, unless the program on your computer passes them on. The labels it suggests come back through Winnowbox. Keep this page open while it reads.
+      </p>
+    );
   if (provider.name === "Built-in demo") return <p>This demo sorts with simple built-in rules on Winnowbox itself. Nothing is sent to an outside company.</p>;
   return (
     <p>
@@ -195,8 +202,10 @@ export function SetUp({ overview, onStarted, onBack }: { overview: FreshStartOve
         </div>
 
         <div className="space-y-1.5 rounded-xl border border-border bg-surface-2 p-3 text-sm text-muted">
-          <WhatIsSent provider={overview.provider} depth={depth} />
-          {overview.own_ai ? (
+          <WhatIsSent provider={overview.provider} depth={depth} local={overview.local_ai} />
+          {overview.local_ai ? (
+            <p className="text-text">It runs on your computer, so there is no limit on emails and nothing is billed.</p>
+          ) : overview.own_ai ? (
             <p className="text-text">This runs on your own AI account, which bills you.</p>
           ) : null}
           {overview.limited ? (

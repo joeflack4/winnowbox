@@ -20,7 +20,7 @@ from app.fresh_start.llm import LlmProvider, LlmReply
 from app.runner.base import JobSpec, RunnerStatus, RunnerUnavailable, StartResult
 from app.skill_library.answers import AnswerInvalid, check_answer
 
-__all__ = ["ModelRunner", "SkillStandIn", "model_request"]
+__all__ = ["MAX_ANSWER_TOKENS", "ModelRunner", "SkillStandIn", "model_request", "read_reply"]
 
 #: One deadline for the whole request that asks: reading the emails, then the model, which gets what is left
 #: (Cloud Run ends ours at 60).
@@ -130,28 +130,32 @@ class ModelRunner:
         reply = await self.provider.complete(
             system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS, seconds=seconds
         )
-        ids = [t.id for t in job.threads]
-        try:
-            raw = json.loads(reply.text)
-        except (ValueError, RecursionError):
-            raise AnswerInvalid("not JSON") from None
-        if not isinstance(raw, dict):
-            raise AnswerInvalid("not an answer")
-        checked = raw.pop("checked", []) if len(ids) > 1 else None
-        for key in ("items", "entries", "rows"):
-            if isinstance(raw.get(key), list):
-                raw[key] = [_by_thread(part, ids) for part in raw[key]]
-        if skill.answer == "reply_draft":
-            raw = raw | {"thread_id": ids[0]} if "thread_id" not in raw else {}
-        answer = check_answer(skill.answer, raw, ids)
-        if checked is None:
-            return answer
-        parts = [p for key in ("items", "entries", "rows") for p in answer.get(key, [])]
-        unanswered = _unanswered(checked, parts, ids)
-        for key in ("items", "entries", "rows"):
-            if key in answer:
-                answer[key] = [p for p in answer[key] if p["thread_id"] not in unanswered]
-        return answer | {"unanswered_thread_ids": unanswered}
+        return read_reply(skill, reply.text, [t.id for t in job.threads])
+
+
+def read_reply(skill: skill_library.Skill, text: str, ids: list[str]) -> dict[str, Any]:
+    """What a model said about the emails ``ids`` of one call, checked. It is untrusted, whoever's model it was."""
+    try:
+        raw = json.loads(text)
+    except (ValueError, RecursionError):
+        raise AnswerInvalid("not JSON") from None
+    if not isinstance(raw, dict):
+        raise AnswerInvalid("not an answer")
+    checked = raw.pop("checked", []) if len(ids) > 1 else None
+    for key in ("items", "entries", "rows"):
+        if isinstance(raw.get(key), list):
+            raw[key] = [_by_thread(part, ids) for part in raw[key]]
+    if skill.answer == "reply_draft":
+        raw = raw | {"thread_id": ids[0]} if "thread_id" not in raw else {}
+    answer = check_answer(skill.answer, raw, ids)
+    if checked is None:
+        return answer
+    parts = [p for key in ("items", "entries", "rows") for p in answer.get(key, [])]
+    unanswered = _unanswered(checked, parts, ids)
+    for key in ("items", "entries", "rows"):
+        if key in answer:
+            answer[key] = [p for p in answer[key] if p["thread_id"] not in unanswered]
+    return answer | {"unanswered_thread_ids": unanswered}
 
 
 # ---------------------------------------------------------------- the stand-in

@@ -4,7 +4,6 @@ Rules it keeps: it never falls back from one to another; the deployment's token 
 not choose Winnowbox's hosted AI (the owner's own deployment is the owner's); and a mailbox somebody connected gets
 no AI unless ``CONNECTED_GMAIL_AI`` allows it.
 
-``local`` can be stored but not chosen yet: it gets its branch in ``who_answers``.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from psycopg import AsyncConnection
 from app.ai import hosted as hosting
 from app.ai.accounts import AiAccounts, AiMode
 from app.ai.base import LlmProvider, OffProvider
+from app.ai.local import LocalProvider
 from app.ai.providers import PROVIDERS
 from app.api.common import mailbox_of, own_connection
 from app.core.config import Config
@@ -117,13 +117,15 @@ async def who_answers(request: Request, use: Use, conn: AsyncConnection[Any] | N
         if provider is None:
             provider = OffProvider()
         return Answerer(mode, provider, own=True, passes_on=spec.passes_on)
+    if mode == "local":  # their own computer: their browser asks it, and nothing of ours is used up
+        return Answerer(mode, LocalProvider(), own=True)
     if mode == "hosted":
         model = hosted_model(request)
         agreed = await hosting.agreement(conn)
         if model is None or agreed is None or agreed[0] != hosting.terms_version(model[0].model, connected=connected):
             return Answerer(mode, OffProvider())
         return Answerer(mode, _counted(request, *model, agreed[0]), passes_on=True, hosted=True)
-    if mode != "none":  # local: not built yet, and nobody stands in for it
+    if mode != "none":  # a choice this version doesn't know: nobody stands in
         return Answerer(mode, OffProvider())
 
     if user.is_owner:  # the owner's own deployment, as before

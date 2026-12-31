@@ -33,6 +33,7 @@ We don't send email, so your address isn't confirmed. Each person's data is kept
 | History of actions and runs: which emails, their subjects, and the result (such as job postings found in them, or a skill's answer: a list, dates, a table or a draft). **What an AI writes about your mail is not kept**: for those runs, only which emails, how many, and whether it worked | 90 days after a run finishes |
 | Fresh Start: the sender, subject, date and suggested label of each email in a run | 90 days after the run ends, or sooner when ten newer runs exist. A run that never ends is kept until you delete your account |
 | How many emails AI has read for your account (a number) | Until you delete your account |
+| While a model on your own computer is being asked: which emails the request is for (their numbers, never their text) | Until it is answered or stopped, else about half an hour at most while the server runs |
 | If you switched on the hosted AI: when you agreed, and to which version of the text | Until you delete your account |
 | What your requests to the hosted AI cost, a figure per day. No email text | 90 days, or until you delete your account |
 | A record of each change you made, so that a double click doesn't do it twice: which emails (Gmail's numbers for them), and the names of your labels. For a skill run also the subjects, as in the history above | About 48 hours |
@@ -131,7 +132,7 @@ Off for everyone until they switch it on in Settings, Privacy. Turning it on sen
 
 ### Fresh Start: what goes to an AI model
 
-Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose, or the hosted AI if you switched it on. When the owner chose neither, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model (the hosted AI goes the same way); when anyone else chose neither, it is nobody:
+Only when you start a Fresh Start run, and only for the emails in that run, Winnowbox sends these to the AI that answers for you. That is the account you chose, a model on your own computer (see below), or the hosted AI if you switched it on. When the owner chose neither, it is [Hugging Face](https://huggingface.co/docs/inference-providers/security), which passes them to the company that runs the chosen AI model (the hosted AI goes the same way); when anyone else chose neither, it is nobody:
 
 - the sender and subject of each email;
 - if you chose "bodies", also the start of the newest message (at most 2,000 characters) of the emails that were still unclear. Never attachments;
@@ -145,7 +146,7 @@ Winnowbox also marks an email that seems to give the sorting model orders, to wa
 
 ### Gallery skills: what goes to an AI model
 
-For the owner: off unless switched on. For anyone else: only with an AI account of their own that they chose, or the hosted AI that they switched on. When a skill from the gallery runs on some emails, Winnowbox sends the AI that answers for you:
+For the owner: off unless switched on. For anyone else: only with an AI account of their own or a model on their own computer that they chose, or the hosted AI that they switched on. When a skill from the gallery runs on some emails, Winnowbox sends the AI that answers for you:
 
 - the skill's instructions, and any extra text given to that button;
 - the subject and text of those emails only (the newest message, or the whole conversation, as the skill's page says; very long ones are cut). Never attachments;
@@ -161,6 +162,14 @@ For the owner: off unless switched on. For anyone else: only with an AI account 
 A name, address or date written inside an email's own text or subject goes with it. An email that seems to give orders to an AI is left out when others are sent with it. Before the first run, the app says that the emails go to Hugging Face and the company running the model.
 
 The model has no tools: it can't open, change or send anything. Its answer is shown on the page and is not saved. Reload or sign out and it is gone; run the skill again to get one.
+
+### A model on your own computer
+
+If you choose a model on your own computer (Ollama, LM Studio or another program like them), your gallery skills and Fresh Start go to it, and to no AI company unless that program passes them on. Classify doesn't run on it yet: it says so, and sends nothing (for the owner it stays with Claude). Winnowbox's server never contacts your computer. It puts together what the model is to read (the same things as above, a few emails at a time) and sends it to the page you have open, and your browser hands it to the program on your computer. **What the model answers (labels, lists, tables, drafts) comes back through Winnowbox's server**, which checks it like any AI's answer. Answers of skills are not saved; the labels Fresh Start suggests are kept like any other suggestion.
+
+The server notes which emails a request was for (their numbers, never their text). That note is deleted when the request is answered or stopped, or when you disconnect Gmail; one that is left behind ends at most 20 minutes after it was made and is cleared away within a quarter of an hour after that while the server runs, or when it next starts. The record of the run itself keeps the emails' numbers as for any run (see the table above), for up to 90 days. Which program, which port and which model you chose stay in your browser. A key for your own program stays in your browser too, and is erased when you sign out.
+
+Winnowbox can't see what your program does with the text. A program that passes it on to another computer, or keeps it, does so under your settings, not ours. LM Studio's LM Link is one way it can: it answers at the same address with a model on another computer you have linked, so the text goes there. Turn it off to keep email on the computer you are using. Winnowbox leaves out models that a server says run in a cloud, but it can only go by what the server says.
 
 ### The help assistant
 

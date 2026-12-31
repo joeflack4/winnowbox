@@ -68,6 +68,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "ai_connections": ("provider", "last4", "model", "state", "confirmed_at", "created_at", "updated_at"),
     "ai_choice": ("mode", "provider", "classify", "updated_at"),
     "ai_oauth_states": ("expires_at",),
+    "local_ai_jobs": ("kind", "created_at", "expires_at"),
     "ai_agreements": ("version", "agreed_at"),
     "ai_spend": ("day", "micro_usd"),
     "ai_spend_holds": ("day", "micro_usd", "expires_at"),
@@ -92,6 +93,7 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "gmail_connect_states": ("state_hash", "verifier"),
     "ai_connections": ("sealed",),  # the person's API key
     "ai_oauth_states": ("state_hash", "verifier"),
+    "local_ai_jobs": ("id", "run_id", "data", "attempts"),
     "ai_spend_holds": ("id", "shared"),
 }
 

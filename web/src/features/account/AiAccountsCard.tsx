@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { browser } from "@/features/gmail-connection/browser";
+import { LocalAiSection } from "@/features/local-ai/LocalAiSection";
 import { Card, Gate } from "@/features/settings/parts";
 import { Switch } from "@/features/settings/Switch";
 import { aiNotice, SKILL_LIBRARY_KEY } from "@/features/skills/aiNotice";
@@ -62,7 +63,7 @@ export function AiAccountsCard() {
     <Card
       id="your-ai-heading"
       title="Your AI"
-      intro="Connect your own AI account and choose it, and it answers Classify, your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key."
+      intro="Connect your own AI account and choose it, and it answers Classify, your skills and Fresh Start. The provider bills you. A ChatGPT or Claude subscription is not an API key. Or use a model on your own computer (not for Classify yet)."
     >
       <Gate query={settings} what="your AI accounts" rows={3}>
         {(data) => <YourAi data={data} />}
@@ -95,6 +96,11 @@ function YourAi({ data }: { data: AiSettings }) {
                   ? " Your own skills still go to Claude."
                   : " Classify and your own skills still go to Claude."}
             </>
+          ) : data.mode === "local" ? (
+            <>
+              <strong className="font-medium">A model on your own computer</strong> answers. No AI company gets your emails, unless the program on your computer passes them on.
+              {data.mail === "owner" ? " Classify and your own skills still go to Claude." : ""}
+            </>
           ) : (
             nobody(data.mail)
           )}
@@ -105,7 +111,7 @@ function YourAi({ data }: { data: AiSettings }) {
           </Button>
         ) : null}
       </div>
-      {data.mode === "local" ? (
+      {data.mode === "local" && data.mail !== "owner" ? (
         <Banner tone="warn">Classify and Classify all don&rsquo;t work with a model on your computer yet.</Banner>
       ) : null}
       {data.mail === "owner" && chosen ? <ClassifyToo on={data.classify_with_chosen ?? false} name={chosen.name} /> : null}
@@ -120,6 +126,7 @@ function YourAi({ data }: { data: AiSettings }) {
         </ul>
       ) : null}
       {data.can_connect ? <Connect providers={data.providers} /> : <p className="text-muted">AI accounts can&rsquo;t be connected on this Winnowbox yet.</p>}
+      <LocalAiSection chosen={data.mode === "local"} />
     </div>
   );
 }

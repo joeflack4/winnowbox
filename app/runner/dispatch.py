@@ -27,6 +27,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app import skill_library
+from app.ai.local import LOCAL_LABEL
 from app.core import clock
 from app.core.config import Config
 from app.core.errors import ApiError
@@ -122,10 +123,11 @@ async def claim_next(
     await lock_queue(conn)
     await expire_stale(conn, config=config, now=now)
     cur = await conn.execute(
-        "select count(*) filter (where status = any(%s)) as busy,"
+        # A run waiting for a model on the person's own computer takes none of the runner's places.
+        "select count(*) filter (where status = any(%s) and ai is distinct from %s) as busy,"
         " count(*) filter (where status = 'queued' and not_before > %s) as held"
         " from runs where status = any(%s)",
-        (list(IN_FLIGHT), now, [*IN_FLIGHT, "queued"]),
+        (list(IN_FLIGHT), LOCAL_LABEL, now, [*IN_FLIGHT, "queued"]),
     )
     row: Any = await cur.fetchone()
     room = not row["held"] and row["busy"] < await get_concurrency_cap(conn, config)

@@ -707,6 +707,26 @@ class Run(RunSummary):
     finished_at: datetime | None
 
 
+class LocalRequest(Model):
+    system: str
+    user: str
+    answer_schema: dict[str, Any]
+    max_tokens: int
+
+
+class LocalEmail(Model):
+    thread_id: str
+    subject: str
+
+
+class LocalJob(Model):
+    """One job for a model on the person's computer. It holds email text: it is in one response and nowhere else."""
+
+    id: UUID
+    request: LocalRequest
+    emails: list[LocalEmail]
+
+
 class RunsStarted(Model):
     runs: list[Run]
     archived: list[ThreadResult]
@@ -715,6 +735,7 @@ class RunsStarted(Model):
     answers: dict[str, SkillAnswer] | None = None  # by run id: what a model answered just now. Never stored
     ai: str | None = None  # library skills and Classify: who answered
     held_thread_ids: list[str] = []  # seem to give orders to an AI, and too many such runs are active already
+    local_job: LocalJob | None = None  # what the page asks the model on the person's computer. Never stored
     unsorted_thread_ids: list[str] = []  # Classify on a chosen AI: asked about, and given no label
     retry_thread_ids: list[str] = []  # in a call that gave nothing usable: ask again, one at a time
 
@@ -944,6 +965,7 @@ class FreshStartOverview(Model):
     unlabelled_count: int | None
     ai_available: bool
     own_ai: bool
+    local_ai: bool = False
     hosted_ai: bool
     limited: bool
     """Whether ``demo`` applies."""
@@ -1231,3 +1253,24 @@ class CheckoutRequest(StrictModel):
 
 class PageAddress(Model):
     url: str
+
+
+# ---------------------------------------------------------------- a model on the person's own computer
+
+
+class LocalAnswerRequest(StrictModel):
+    text: Annotated[str, StringConstraints(max_length=200_000)]
+
+
+class LocalCancelRequest(StrictModel):
+    reason: Literal["cancelled", "failed"]
+
+
+class LocalResult(Model):
+    started: RunsStarted | None = None
+    fresh_start: FreshStartRun | None = None
+
+
+class LocalStep(Model):
+    run: FreshStartRun
+    job: LocalJob | None = None

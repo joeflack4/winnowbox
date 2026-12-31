@@ -27,7 +27,7 @@ export function readerWords(view: AiHosted): { who: string; receives: string } {
     case "own":
       return { who: "Your own AI account.", receives: `The emails your skills and Fresh Start use go through Winnowbox's server to ${list(view.recipients)}.${claude}` };
     case "local":
-      return { who: "An AI on your computer.", receives: `No outside AI company gets your email.${claude}` };
+      return { who: "An AI on your computer.", receives: `No outside AI company gets your email, unless the program on your computer passes it on.${claude}` };
     case "hosted":
       return { who: "Winnowbox's hosted AI.", receives: `The emails you use it on go through Winnowbox's server to ${list(view.recipients)}.${claude}` };
     case "deployment":

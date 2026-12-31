@@ -142,7 +142,8 @@ async def classify_by(request: Request, conn: AsyncConnection[Any], *, every: bo
     connected = not user.is_owner and mailbox_of(request) is not None
     who = await who_answers(request, "fresh_start" if every else "skill", conn)
     if user.is_owner:
-        if who.mode == "none" or not await request.app.state.ai.classify_choice(conn):
+        # A model on the owner's computer can't do Classify yet: it stays with Claude.
+        if who.mode in ("none", "local") or not await request.app.state.ai.classify_choice(conn):
             return ClassifyBy()
     elif who.mode == "none":
         if not connected:

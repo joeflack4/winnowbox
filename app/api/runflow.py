@@ -18,11 +18,13 @@ from typing import Any
 from fastapi import Request
 
 from app import skill_library
+from app.ai.local import LocalProvider
 from app.api import schemas as s
 from app.api.common import gmail_guard, own_connection, release, require_loaded, runner_of, stored
 from app.api.gmailops import Changes, Outcome, failure_text, run_limited, safe_modify
 from app.api.images import off_loop
 from app.api.inboxdata import InboxView, build_patch, load_view
+from app.api.local_skill import EMAILS_PER_JOB
 from app.api.skill_runs import model_runner, place_for, run_now, too_slow
 from app.api.views import run_view
 from app.core import clock
@@ -411,7 +413,10 @@ async def run_on_model(
     check_section(view, action, body.section_key, ids)
     skill = _library_skill(config, model, action)
     # One request, one call: ``remaining`` says how many are left, and the browser asks again for those.
-    now, later = ids[: emails_per_call(action)], ids[emails_per_call(action) :]
+    per_call = emails_per_call(action)
+    if isinstance(model.provider, LocalProvider):  # a model on a laptop gets fewer at once
+        per_call = min(per_call, EMAILS_PER_JOB)
+    now, later = ids[:per_call], ids[per_call:]
     with place_for(request, model):
         try:
             async with asyncio.timeout(deadline - time.monotonic() - MODEL_MIN_SECONDS):

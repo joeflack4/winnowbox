@@ -62,6 +62,7 @@ begin
   delete from public.ai_spend_everyone where day < (now() at time zone 'utc')::date - 90;
   delete from public.gmail_connect_states where expires_at < now();
   delete from public.ai_oauth_states where expires_at < now();
+  delete from public.local_ai_jobs where expires_at < now();
 end $$;
 revoke all on function winnowbox_purge() from public;
 grant execute on function winnowbox_purge() to winnowbox_request;

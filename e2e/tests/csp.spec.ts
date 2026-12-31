@@ -12,7 +12,9 @@ test("the page is served with a strict policy and the other security headers", a
   expect(directive(policy, "script-src")).toBe("script-src 'self'"); // no unsafe-inline, no unsafe-eval, no other host
   expect(directive(policy, "object-src")).toBe("object-src 'none'");
   expect(directive(policy, "frame-ancestors")).toBe("frame-ancestors 'none'");
-  expect(directive(policy, "connect-src")).toBe("connect-src 'self'");
+  // Besides the app itself, only the five paths of a model on this computer (features/local-ai).
+  const local = ["/api/tags", "/api/show", "/api/chat", "/v1/models", "/v1/chat/completions"].map((path) => `http://127.0.0.1:*${path}`);
+  expect(directive(policy, "connect-src")).toBe(["connect-src 'self'", ...local].join(" "));
   expect(directive(policy, "base-uri")).toBe("base-uri 'none'");
   expect(policy).not.toContain("unsafe-eval");
   expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);

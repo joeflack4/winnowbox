@@ -49,7 +49,12 @@ export function forgetAnswers(): void {
   fresh = [];
   changed();
   dropAiQuestion();
+  onForget.forEach((forget) => forget());
 }
+
+/** What else is this person's alone, and goes when their answers do. */
+const onForget = new Set<() => void>();
+export const whenForgotten = (forget: () => void) => void onForget.add(forget);
 
 /** The one being shown was closed: the next one, if any, takes its place. */
 export function seenAnswer(): void {

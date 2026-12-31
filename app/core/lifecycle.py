@@ -8,6 +8,8 @@ missing module leaves that adapter ``None``.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib
 import importlib.util
 import logging
@@ -70,6 +72,7 @@ async def purge_expired(conn: AsyncConnection[Any], *, now: datetime) -> None:
     await conn.execute("delete from ai_spend_everyone where day < %s", (kept_since,))
     await conn.execute("delete from gmail_connect_states where expires_at < %s", (now,))
     await conn.execute("delete from ai_oauth_states where expires_at < %s", (now,))
+    await conn.execute("delete from local_ai_jobs where expires_at < %s", (now,))
     await conn.execute("delete from owner_alerts where sent_at < %s", (now - RUN_RETENTION,))
     await purge_sign_in(conn, now=now)
 
@@ -139,6 +142,32 @@ async def _check_split(db: Database, config: Config) -> None:
         await purge_sign_in(conn, now=clock.now())
 
 
+#: A job for a model on somebody's computer lives 20 minutes at most. Start-up alone would leave a dead one in the
+#: database for as long as the server stays up.
+PURGE_EVERY = 15 * 60.0
+
+
+async def purge_now(db: Database) -> None:
+    """Start-up's clearing of old rows, again, with whichever login the running app has."""
+    if db.split:
+        async with db.request_login() as conn:
+            await conn.execute("select winnowbox_purge()")
+        async with db.auth() as conn:
+            await purge_sign_in(conn, now=clock.now())
+    else:
+        async with db.system() as conn:
+            await purge_expired(conn, now=clock.now())
+
+
+async def _purge_regularly(db: Database) -> None:
+    while True:
+        await asyncio.sleep(PURGE_EVERY)
+        try:
+            await purge_now(db)
+        except Exception as exc:  # the next turn tries again
+            logger.warning("clearing old rows failed: %s", type(exc).__name__)
+
+
 async def startup(app: FastAPI) -> None:
     """Load config, migrate, seed, build the adapters and put them on ``app.state``."""
     config: Config = load_config()
@@ -169,11 +198,17 @@ async def startup(app: FastAPI) -> None:
     app.state.help = _make_help(config)
     app.state.help_limiter = Limiter()
     app.state.clock = clock.now
+    app.state.purge_task = asyncio.create_task(_purge_regularly(db))
     logger.info("started: gmail=%s runner=%s", config.gmail_mode, config.runner_mode)
 
 
 async def shutdown(app: FastAPI) -> None:
     """Close the database (nothing is held open) and drop the adapters."""
+    purge_task: asyncio.Task[None] | None = getattr(app.state, "purge_task", None)
+    if purge_task is not None:
+        purge_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await purge_task
     help_service: HelpService | None = getattr(app.state, "help", None)
     if help_service is not None:
         await help_service.close()

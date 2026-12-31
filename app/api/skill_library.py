@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import Request, Response
 
 from app import skill_library
+from app.ai.local import LocalProvider
 from app.api import schemas as s
 from app.api.common import Cfg, Conn, IdemKey, answer, idempotent, session_router, stored
 from app.api.runflow import can_run_library
@@ -61,7 +62,9 @@ async def browse(request: Request, conn: Conn, config: Cfg) -> Response:
     ]
     can_run = await can_run_library(request, config, conn)
     model = await model_runner(request, conn) if can_run else None
+    # On the person's own computer no company is sent anything, so there is no company to name or to ask about.
     real = model is not None and not model.stand_in and model.provider.available
+    real = real and model is not None and not isinstance(model.provider, LocalProvider)
     return answer(
         s.SkillLibrary(
             skills=skills,

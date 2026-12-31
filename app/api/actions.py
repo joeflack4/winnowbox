@@ -198,9 +198,14 @@ def _with_answers(request: Request, response: Response) -> Response:
     """Add what a tool-less model just answered (``app/api/skill_runs.py``). It goes to this response only: the
     stored answer to this Idempotency-Key never had it."""
     answers = getattr(request.state, "skill_answers", None)
-    if not answers:
+    job = getattr(request.state, "local_job", None)  # a model on the person's own computer: the prompt, this once
+    if not answers and not job:
         return response
     body = json.loads(bytes(response.body))
+    if job:
+        body["local_job"] = dump(job)
+        return JSONResponse(body, status_code=response.status_code, headers={"Cache-Control": "no-store"})
+    assert answers
     for run in body["runs"]:
         if run["id"] in answers:
             run["thread_subjects"] = answers[run["id"]][1]

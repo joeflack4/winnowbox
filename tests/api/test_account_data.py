@@ -117,6 +117,11 @@ async def use_everything(person: Wb, user_id: UUID, mark: str) -> None:
             (user_id, f"{mark}-ai-state"),
         )
         await conn.execute(
+            "insert into local_ai_jobs (user_id, kind, run_id, data, created_at, expires_at) "
+            "values (%s, 'skill', %s, '{}', now(), now())",
+            (user_id, f"{mark}-job-run"),
+        )
+        await conn.execute(
             "insert into ai_agreements (user_id, version, agreed_at) values (%s, %s, now())", (user_id, mark)
         )
         await conn.execute("insert into ai_spend (user_id, day) values (%s, current_date)", (user_id,))

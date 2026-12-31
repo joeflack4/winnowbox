@@ -212,7 +212,7 @@ async def remove_key(provider: str, request: Request) -> Response:
 async def choose(request: Request, body: s.AiChoiceRequest) -> Response:
     """Who answers. Nothing else ever changes this, except removing the chosen connection (back to nobody)."""
     accounts = _accounts(request)
-    if body.mode not in ("none", "own"):
+    if body.mode not in ("none", "own", "local"):
         raise ApiError(422, "validation_error", "That can't be chosen yet")
     if (body.mode == "own") != (body.provider is not None):
         raise ApiError(422, "validation_error", "Name a provider with your own account, and only then")

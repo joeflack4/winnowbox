@@ -41,6 +41,7 @@ from app.api import (
     images,
     inbox,
     labels,
+    local_ai,
     owner,
     runs,
     session,
@@ -78,15 +79,22 @@ ROUTERS: tuple[APIRouter, ...] = (
     billing.router,
     freshstart.router,
     ai.router,
+    local_ai.router,
     owner.router,
     help_routes.router,
 )
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
+#: A model on the person's own computer (web/src/features/local-ai): the page asks it itself. Only this computer, by
+#: number, any port (people change it), and only the five paths Ollama and LM Studio are asked. http: it is this
+#: computer. Keep in step with LOCAL_AI_PATHS in web/src/features/local-ai/client.ts.
+LOCAL_AI_PATHS = ("/api/tags", "/api/show", "/api/chat", "/v1/models", "/v1/chat/completions")
+LOCAL_AI_SOURCES = " ".join(f"http://127.0.0.1:*{path}" for path in LOCAL_AI_PATHS)
+
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+    f"font-src 'self'; connect-src 'self' {LOCAL_AI_SOURCES}; object-src 'none'; base-uri 'none'; form-action 'self'; "
     "frame-ancestors 'none'"
 )
 # 'unsafe-inline' is allowed for styles only: Radix and React set style attributes. Scripts stay strict.

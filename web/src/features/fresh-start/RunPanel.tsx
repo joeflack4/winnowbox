@@ -94,7 +94,9 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
           >
             {changed
               ? `Who answers changed after this run started, so nothing more was sent. ${
-                  overview.ai_available
+                  overview.local_ai
+                    ? "The rest would be read by the model on your computer."
+                    : overview.ai_available
                     ? `The rest would go to ${overview.provider.name}${overview.own_ai ? ", on your own account" : ""}${overview.provider.passes_on ? ", which passes it to the company that runs the model" : ""}.`
                     : "No AI can be used for it now. See Your AI in Settings."
                 }`
@@ -106,7 +108,7 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
         <div className="flex flex-wrap gap-2">
           {changed && unfinished && overview.ai_available && !driver.driving ? (
             <Button variant="primary" loading={confirm.isPending} onClick={() => void confirm.mutateAsync().catch(() => void client.invalidateQueries({ queryKey: queryKeys.freshStart }))}>
-              Send the rest to {overview.provider.name}
+              {overview.local_ai ? "Read the rest on this computer" : `Send the rest to ${overview.provider.name}`}
             </Button>
           ) : null}
           {canContinue ? (
