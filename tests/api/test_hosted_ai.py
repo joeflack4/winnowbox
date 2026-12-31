@@ -590,6 +590,8 @@ async def test_what_is_left_for_everyone_shows_without_others_figures_and_old_ta
         await switch(p)
     bea_id = await user_id(wb)
     await provider(wb, bea_id, spy).complete(**ASK, seconds=5)
+    seen = (await cal.get("/api/ai/hosted")).json()  # one tiny request of somebody else changes nothing
+    assert seen["actions_left"] == seen["actions_per_day"]
     for total, shown in ((9_877_123, 100_000), (9_990_123, 0)):  # what is left, in steps of a two hundredth
         await sql(wb, "update ai_spend_everyone set micro_usd = %s", total)
         seen = (await cal.get("/api/ai/hosted")).json()

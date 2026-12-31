@@ -70,9 +70,10 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
         <AlertDialog.Overlay className={overlay} />
         <AlertDialog.Content
           {...focus}
-          className="animate-rise fixed top-1/2 left-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-strong bg-surface p-5 shadow-pop">
+          className="animate-rise fixed top-1/2 left-1/2 z-50 w-[calc(100vw-1.5rem)] flex max-h-[calc(100dvh-1.5rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-2xl border border-border-strong bg-surface p-5 shadow-pop">
           <AlertDialog.Title className="font-serif text-lg font-semibold text-text">{title}</AlertDialog.Title>
-          <AlertDialog.Description className="mt-1 text-sm text-muted">{description}</AlertDialog.Description>
+          {/* A long text scrolls by itself, so the title and the buttons stay on a small screen. */}
+          <AlertDialog.Description className="mt-1 min-h-16 overflow-y-auto text-sm text-muted">{description}</AlertDialog.Description>
           <div className="mt-5 flex justify-end gap-2">
             <AlertDialog.Cancel asChild>
               <Button variant="ghost">Cancel</Button>
