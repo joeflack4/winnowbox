@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, PASSWORD, test } from "../helpers/app";
+import { expect, httpError, PASSWORD, test } from "../helpers/app";
 
 test.use({ signedIn: false });
 
@@ -45,3 +45,46 @@ test("the hosted AI is off until switched on under Privacy, with its limit said 
   await expect(hosted).not.toBeChecked();
   await expect(now).toContainText("No outside AI.");
 });
+
+for (const [width, height] of [
+  [320, 568],
+  [667, 375],
+] as const) {
+  test(`what is agreed to can be read and agreed on a ${width}x${height} screen, after it changed too`, async ({ page, baseURL, hooks, allowConsole }) => {
+    allowConsole(httpError(409, "/api/ai/hosted")); // the refused old version
+    const origin = new URL(baseURL ?? "").origin;
+    const signUp = await page.request.post("/api/signup", {
+      data: { email: "small@example.com", password: PASSWORD, features: ["inbox"] },
+      headers: { Origin: origin },
+    });
+    expect(signUp.status()).toBe(204);
+    await hooks.hostedAi();
+    await page.setViewportSize({ width, height });
+
+    // The first answer carries an old version, as after the text changed while the page was open.
+    let old = true;
+    await page.route("**/api/ai/hosted", async (route) => {
+      if (route.request().method() !== "GET" || !old) return route.continue();
+      old = false;
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), version: "old", statement: "An old text." } });
+    });
+    await page.goto("/settings#privacy");
+    const hosted = page.getByRole("switch", { name: "Use Winnowbox’s hosted AI" });
+    const ask = page.getByRole("alertdialog", { name: "Send your email to the hosted AI?" });
+    const agree = ask.getByRole("button", { name: "Agree and switch on" });
+    await hosted.click();
+    await expect(ask).toContainText("An old text.");
+    await agree.click();
+    await expect(page.getByText("Read it again, then switch on.")).toBeVisible();
+
+    await hosted.click();
+    await expect(ask).toContainText("Hugging Face"); // loaded again
+    await expect(ask.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    await expect(agree).toBeInViewport({ ratio: 1 });
+    await expect(ask.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+    await ask.getByText("Turning this on").evaluate((e) => (e.scrollTop = e.scrollHeight));
+    await agree.click();
+    await expect(hosted).toBeChecked();
+  });
+}
