@@ -29,6 +29,8 @@ _LINK = re.compile(
     r"|(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:[:/]\S*)?)"
 )
 LINK_REMOVED = "[link removed]"
+#: The longest field of any answer type.
+MAX_CHARS = 8000
 
 
 class AnswerInvalid(ValueError):
@@ -107,7 +109,7 @@ def _clean(value: Any, key: str = "") -> Any:
     # First as it would be read (full-width letters made plain, invisible characters gone), then the links.
     plain = "".join(
         c if c in keep or unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp") else " "
-        for c in unicodedata.normalize("NFKC", value)
+        for c in unicodedata.normalize("NFKC", value)[:MAX_CHARS]  # normalising can make one character into many
         if unicodedata.category(c) != "Cf"
     )
     return _LINK.sub(LINK_REMOVED, plain).strip()
