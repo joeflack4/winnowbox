@@ -88,5 +88,11 @@ network):
 WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py
 ```
 
+People's own AI accounts (`app/ai`) change who the model is and nothing about what holds it: each gets text and returns
+text, with no tools, at an address written in `app/ai/providers.py`, and its answer passes the same checks. A model a
+person chose may be weaker than the tested one, so the list above must never rely on the model refusing. A provider's
+error text is never read beyond its kind. A mailbox somebody connected reaches no model unless `CONNECTED_GMAIL_AI`
+allows it (`app/ai/who.py`).
+
 What is left: a model can be steered by an email into a wrong or misleading answer about that email, or about the
 others in the same request when the word check misses it. The person reads it; nothing acts on it.

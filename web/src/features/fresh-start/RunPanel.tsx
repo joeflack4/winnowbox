@@ -81,7 +81,7 @@ export function RunPanel({ run, overview, driver, onAgain }: RunPanelProps) {
               ) : undefined
             }
           >
-            {pauseWords(run.pause_reason, overview.demo.limit)}
+            {pauseWords(run.pause_reason, overview.demo.limit, overview.own_ai)}
           </Banner>
         ) : null}
         {run.status === "ready" && run.total === 0 ? <p className="text-sm text-muted">No unlabelled emails were found.</p> : null}

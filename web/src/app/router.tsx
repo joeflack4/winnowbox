@@ -1,5 +1,5 @@
 import { createBrowserRouter, type RouteObject } from "react-router-dom";
-import { NewPasswordPage, SignupPage } from "@/features/account";
+import { NewPasswordPage, OpenRouterCallbackPage, SignupPage } from "@/features/account";
 import { ActionsPage } from "@/features/actions";
 import { PlansPage } from "@/features/billing";
 import { ClassificationPage } from "@/features/classification";
@@ -24,6 +24,7 @@ export const routes: RouteObject[] = [
   { path: "/signup", element: <SignupPage /> },
   { path: "/password", element: <NewPasswordPage /> },
   { path: "/gmail/callback", element: <GmailCallbackPage /> },
+  { path: "/ai/openrouter/callback", element: <OpenRouterCallbackPage /> },
   {
     element: <Layout />,
     children: [

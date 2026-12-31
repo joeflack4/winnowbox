@@ -119,7 +119,8 @@ export const handlers: RequestHandler[] = [
     return HttpResponse.json(label, { status: 201 });
   }),
 
-  http.get("/api/skill-library", () => HttpResponse.json({ skills: [], can_run: false, ai_service: null })),
+  http.get("/api/skill-library", () => HttpResponse.json({ skills: [], can_run: false, ai_service: null, ai_passes_on: false })),
+  http.get("/api/ai", () => HttpResponse.json({ can_connect: false, mode: "none", provider: null, mail: "owner", providers: [], connections: [] })),
   http.get("/api/actions", () => HttpResponse.json(mockDb.actions)),
   http.post("/api/actions/:id/run", async ({ params, request }) => {
     const body = (await request.json()) as ThreadIdsBody;

@@ -20,7 +20,11 @@ export const leftOut = (n: number) => `${plural(n)} that ${n === 1 ? "seems" : "
 
 const UNAVAILABLE = "Unavailable right now. Please check back later. Everything so far is saved.";
 
-export function pauseWords(reason: PauseReason, demoLimit: number): string {
+export function pauseWords(reason: PauseReason, demoLimit: number, ownAi = false): string {
+  if (ownAi && (reason === "out_of_credit" || reason === "not_configured")) {
+    const what = reason === "out_of_credit" ? "Your AI account is out of credit, or at its spending limit" : "Your AI account refused the key or can't be used";
+    return `${what}. Check it in Settings. Everything so far is saved.`;
+  }
   switch (reason) {
     case "demo_limit":
       return `This is a demo version, and you've used its ${demoLimit} emails. Everything so far is saved.`;

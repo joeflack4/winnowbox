@@ -1215,17 +1215,110 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/ai-providers": {
+    "/api/ai": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** AI accounts that could be connected later. None can be yet, and no route accepts a key. */
-        get: operations["listAiProviders"];
+        /** The providers, what this person connected (never a key) and who answers for them. */
+        get: operations["getAiSettings"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/connections/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Check an API key with its provider and keep it encrypted.
+         * @description No idempotency key, so nothing made from the key is kept. 400 `ai_key_refused`; 409 `ai_unavailable` (the provider can't be asked, or keys can't be stored here). The check sends no email.
+         */
+        put: operations["addAiKey"];
+        post?: never;
+        /** Delete the stored key. If it was the chosen one, nobody answers any more. */
+        delete: operations["removeAiKey"];
+        options?: never;
+        head?: never;
+        /** Choose the model of a connected provider. */
+        patch: operations["changeAiModel"];
+        trace?: never;
+    };
+    "/api/ai/connections/{provider}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the key and ask the chosen model one tiny made-up question. */
+        post: operations["testAiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose who answers: nobody, or a connected provider (the others can't be chosen yet). */
+        put: operations["chooseAi"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/openrouter/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where to send the browser to sign in with OpenRouter (OAuth with PKCE). */
+        post: operations["startOpenRouter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/openrouter/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand over what OpenRouter sent the browser back with.
+         * @description A state works once, for ten minutes, and only for the person who started. 400 `ai_sign_in_expired`.
+         */
+        post: operations["finishOpenRouter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1438,7 +1531,7 @@ export type components = {
          * @description The closed list of error codes. Adding one needs the lead's sign-off.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "runner_unavailable" | "internal_error";
+        ErrorCode: "unauthorized" | "invalid_credentials" | "password_change_required" | "signups_closed" | "account_disabled" | "bot_check_failed" | "email_taken" | "account_protected" | "plan_active" | "payments_closed" | "payments_unavailable" | "csrf_failed" | "origin_not_allowed" | "not_found" | "validation_error" | "idempotency_key_missing" | "idempotency_key_reused" | "idempotency_in_flight" | "rate_limited" | "fire_limit" | "label_exists" | "label_reserved" | "action_locked" | "action_not_allowed_here" | "job_request_invalid" | "duplicate_send" | "run_not_active" | "run_active" | "result_invalid" | "mail_not_loaded" | "gmail_connect_refused" | "gmail_connect_expired" | "gmail_permission_missing" | "gmail_in_use" | "gmail_unavailable" | "ai_key_refused" | "ai_unavailable" | "ai_sign_in_expired" | "runner_unavailable" | "internal_error";
         ErrorResponse: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -2149,6 +2242,8 @@ export type components = {
             can_run: boolean;
             /** @description The service a run sends the emails to, when skills are answered by a real AI model (the page says so before a first run). Null: none, or demo mode's built-in stand-in, which sends nothing anywhere. */
             ai_service: string | null;
+            /** @description The service hands the text on to the company that runs the model. */
+            ai_passes_on: boolean;
         };
         SampleEmail: {
             thread_id: string;
@@ -2239,6 +2334,8 @@ export type components = {
         FreshStartProvider: {
             name: string;
             model: string;
+            /** @description It hands the text on to the company that runs the model. */
+            passes_on: boolean;
         };
         FreshStartDemo: {
             limit: number;
@@ -2250,6 +2347,8 @@ export type components = {
             mailbox: "gmail" | "sample" | "not_connected";
             unlabelled_count: number | null;
             ai_available: boolean;
+            /** @description The person's own AI account reads: no limits of Winnowbox's apply. */
+            own_ai: boolean;
             provider: components["schemas"]["FreshStartProvider"];
             demo: components["schemas"]["FreshStartDemo"];
             max_per_run: number;
@@ -2399,17 +2498,70 @@ export type components = {
             results: components["schemas"]["DecideItemResult"][];
             remaining: number;
         };
+        /**
+         * @description Who answers a person's skills and Fresh Start. local and hosted can't be chosen yet.
+         * @enum {string}
+         */
+        AiMode: "none" | "own" | "local" | "hosted";
+        /** @enum {string} */
+        AiProblem: "bad_key" | "out_of_credit" | "busy" | "down" | "model_refused" | "bad_answer";
+        /**
+         * @description Whose mail the person has here, and whether an AI may read it.
+         * @enum {string}
+         */
+        AiMail: "owner" | "sample" | "connected_off" | "connected_clicks" | "connected_all";
         AiProvider: {
             key: string;
+            /** @description The company that gets the emails. */
             name: string;
-            /** @description How a person would connect it. */
-            how: string;
-            /** @enum {boolean} */
-            enabled: false;
-            note: string;
+            models: string[];
+            data_note: string;
+            key_url: string;
+            key_help: string;
+            passes_on: boolean;
+            confirm: string | null;
+            sign_in: boolean;
         };
-        AiProviderList: {
-            items: components["schemas"]["AiProvider"][];
+        AiConnection: {
+            provider: string;
+            last4: string;
+            model: string;
+            /** @enum {string} */
+            state: "ok" | "refused";
+            /** Format: date-time */
+            created_at: string;
+        };
+        AiSettings: {
+            can_connect: boolean;
+            mode: components["schemas"]["AiMode"];
+            provider: string | null;
+            mail: components["schemas"]["AiMail"];
+            providers: components["schemas"]["AiProvider"][];
+            connections: components["schemas"]["AiConnection"][];
+        };
+        AiKeyRequest: {
+            key: string;
+            model?: string | null;
+            /** @default false */
+            confirmed: boolean;
+        };
+        AiModelRequest: {
+            model: string;
+        };
+        AiChoiceRequest: {
+            mode: components["schemas"]["AiMode"];
+            provider?: string | null;
+        };
+        AiTestResult: {
+            ok: boolean;
+            problem: components["schemas"]["AiProblem"] | null;
+        };
+        AiSignInStart: {
+            url: string;
+        };
+        AiSignInFinish: {
+            state: string;
+            code: string;
         };
         /** @enum {string} */
         GmailOp: "profile" | "list_labels" | "create_label" | "rename_label" | "delete_label" | "list_inbox_thread_ids" | "list_unlabelled_thread_ids" | "get_thread" | "get_message" | "inline_image" | "modify_thread" | "trash_thread" | "send" | "history_since";
@@ -2579,6 +2731,7 @@ export type components = {
         };
     };
     parameters: {
+        AiProviderPath: string;
         /** @description The `csrf_token` from `GET /api/session`. */
         CsrfToken: string;
         /** @description A UUID the browser makes once per click. */
@@ -4576,7 +4729,7 @@ export interface operations {
             502: components["responses"]["BadGateway"];
         };
     };
-    listAiProviders: {
+    getAiSettings: {
         parameters: {
             query?: never;
             header?: never;
@@ -4585,17 +4738,252 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The list. */
+            /** @description OK. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AiProviderList"];
+                    "application/json": components["schemas"]["AiSettings"];
                 };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    addAiKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: components["parameters"]["AiProviderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            /** @description Refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeAiKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: components["parameters"]["AiProviderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    changeAiModel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: components["parameters"]["AiProviderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiModelRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    testAiKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: components["parameters"]["AiProviderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTestResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    chooseAi: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiChoiceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    startOpenRouter: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSignInStart"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    finishOpenRouter: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `csrf_token` from `GET /api/session`. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSignInFinish"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            /** @description Refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     postRunResult: {

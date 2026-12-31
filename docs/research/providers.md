@@ -2,6 +2,17 @@
 
 Marks: **[2nd]** = secondary source or search summary only. **[unverified]** = background knowledge, not checked today.
 
+## Corrections since (2026-12-31)
+
+The plan that was built is [ai-accounts.md](../plans/ai-accounts.md). Where it differs from what follows, the plan is right:
+
+- **Ollama and other local servers** can be used from the hosted app: the person's browser calls the program on their computer (plan, section 4). Self-hosting is not needed.
+- **Keys** are sealed with a key derived from an existing secret, not Cloud KMS.
+- **Checking a key** sends no text at all. The "Test" button sends a made-up question to the chosen model.
+- **Also offered:** Together, DeepInfra (without its Google and Anthropic models) and Fireworks. **Not offered:** DeepSeek (allows training), SambaNova (no clear policy), Nebius for now.
+- **Anthropic:** API version `2026-10-21` takes no `temperature`; the default model is `claude-haiku-5-5`, with structured output in `output_config.format`. A spending cap can answer 429 with `enforced_spend_limit_reached`, and a workspace's own limit answers 400, which looks like any refused request.
+- **Sample accounts** never use the deployment's Hugging Face token.
+
 ## 0. Read first: Gmail data rule
 Google's [Workspace API user data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) allows sending Gmail data to an AI service only for a visible, user-consented feature, and bars using it to train generalized models. So avoid any route where the provider may train on inputs: Gemini unpaid tier, Google AI Ultra pilot, Mistral free tier, opt-in logging on routers. Disclose the chosen provider in-app before consent.
 

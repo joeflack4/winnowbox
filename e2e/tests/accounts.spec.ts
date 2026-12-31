@@ -30,8 +30,7 @@ test.describe("accounts", () => {
     await page.goto("/"); // there is no inbox to go to
     await expect(page).toHaveURL(/\/fresh-start$/);
     await nav.getByRole("link", { name: "Settings" }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "AI accounts" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Connect Hugging Face" })).toBeDisabled();
+    await expect(page.getByRole("heading", { level: 2, name: "Your AI" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Pipeline steps" })).toHaveCount(0); // the owner's alone
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);

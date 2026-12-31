@@ -103,6 +103,16 @@ def test_connecting_gmail_has_a_switch_that_keeps_the_key(fakes: Fakes, value: s
     assert ("GMAIL_CONNECT=1" in value_of(args, "--set-env-vars")) is on
 
 
+@pytest.mark.parametrize("value", ["", "off", "clicks", "all"])
+def test_ai_on_connected_mail_is_off_unless_said(fakes: Fakes, value: str) -> None:
+    assert deploy(fakes, CONNECTED_GMAIL_AI=value).returncode == 0
+    env = value_of(deploy_args(fakes), "--set-env-vars").split(",")
+    assert [v for v in env if v.startswith("CONNECTED_GMAIL_AI=")] == (
+        [f"CONNECTED_GMAIL_AI={value}"] if value in ("clicks", "all") else []
+    )
+    assert deploy(fakes, CONNECTED_GMAIL_AI="yes,TEST_HOOKS=1").returncode == 2
+
+
 def test_the_turnstile_secret_is_named_only_when_it_is_used(fakes: Fakes) -> None:
     assert deploy(fakes, TURNSTILE="1", SIGNUP_ALERT_PER_HOUR="25").returncode == 0
     args = deploy_args(fakes)
@@ -382,6 +392,7 @@ def test_deploy_job_passes_the_six_secrets_and_the_known_variables_only() -> Non
         "HELP_URL",
         "SKILLS_AI",
         "SKILLS_DAILY_LIMIT",
+        "CONNECTED_GMAIL_AI",
     }
 
 

@@ -45,7 +45,7 @@ export function GmailConnectionCard() {
             <ul className="list-disc space-y-1 pl-5">
               <li>reads, labels, archives and sends mail when you click</li>
               <li>can never delete mail for good</li>
-              <li>keeps AI features off for connected Gmail</li>
+              <li>lets no AI read it unless you choose one under Your AI and this Winnowbox allows that</li>
             </ul>
             <p className="text-muted">
               While Google hasn&rsquo;t verified Winnowbox, only people on its test list can connect, and Google shows a warning first.

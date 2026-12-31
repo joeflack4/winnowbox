@@ -35,10 +35,10 @@ export function SkillsPage() {
         }
       />
       <Gate query={library} what="the skills" rows={4}>
-        {({ skills, can_run, ai_service }) => (
+        {({ skills, can_run, ai_service, ai_passes_on }) => (
           <>
-            {ai_service ? <p className="mb-3 text-sm text-text">When you run a skill on your mail, {aiNotice(ai_service)}.</p> : null}
-            {can_run ? null : <p className="mb-3 text-sm text-muted">These skills can&apos;t run with your current AI yet. You can still try them on made-up mail.</p>}
+            {ai_service ? <p className="mb-3 text-sm text-text">When you run a skill on your mail, {aiNotice(ai_service, ai_passes_on)}.</p> : null}
+            {can_run ? null : <p className="mb-3 text-sm text-muted">These skills can&apos;t run with your current AI. Choose your own in Settings, under Your AI. You can still try them on made-up mail.</p>}
             <ul aria-label="Skills" className="grid gap-3 md:grid-cols-2">
               {skills.map((skill) => (
                 <SkillCard key={skill.slug} skill={skill} canRun={can_run} />

@@ -21,7 +21,7 @@ export const queryKeys = {
   classification: ["classification"] as const,
   publicConfig: ["public-config"] as const,
   ownerAccounts: ["owner-accounts"] as const,
-  aiProviders: ["ai-providers"] as const,
+  aiSettings: ["ai-settings"] as const,
   freshStart: ["fresh-start", "overview"] as const,
   /** Every list of suggestions of one run; add a status and a label for one list. */
   proposals: (runId: string) => ["fresh-start", "proposals", runId] as const,

@@ -10,6 +10,7 @@ Started by Playwright (see ``playwright.config.ts``), never by hand. It:
 - runs uvicorn on ``E2E_PORT`` with the demo mailbox, the demo runner and the test hooks on;
 - runs a stand-in for Google (``fake_google.py``) on ``E2E_GOOGLE_PORT`` and switches "connect your own Gmail" on
   against it, with a client ID, secret and key made up at start;
+- the same stand-in answers for the AI providers people connect (``fake_ai.py``);
 - stops the server and deletes the database when it gets SIGTERM or SIGINT, or when its parent (Playwright) is gone.
 
 Needs ``E2E_PASSWORD``, ``E2E_PORT`` and ``E2E_GOOGLE_PORT``. Run from the repository root.
@@ -84,12 +85,14 @@ def main() -> int:
         }
         env["GMAIL_CONNECT"] = "1"
         env["GOOGLE_STANDIN_URL"] = f"http://127.0.0.1:{google_port}"
-        env["IMAGE_STANDIN_URL"] = env["GOOGLE_STANDIN_URL"]  # one stand-in serves both
+        env["IMAGE_STANDIN_URL"] = env["GOOGLE_STANDIN_URL"]  # one stand-in serves all three
+        env["AI_STANDIN_URL"] = env["GOOGLE_STANDIN_URL"]
         env["WINNOWBOX_GMAIL_CONNECT"] = json.dumps(client)
 
         import uvicorn
 
         from app.main import create_app
+        from e2e.fake_ai import add_fake_ai
         from e2e.fake_google import create_fake_google
 
         google = create_fake_google(
@@ -97,6 +100,7 @@ def main() -> int:
             client_secret=client["client_secret"],
             redirect_uri=f"http://127.0.0.1:{port}/gmail/callback",
         )
+        add_fake_ai(google, app_origin=f"http://127.0.0.1:{port}")
         google_server = uvicorn.Server(
             uvicorn.Config(google, host="127.0.0.1", port=google_port, access_log=False, log_level="warning")
         )
