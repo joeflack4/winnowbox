@@ -24,10 +24,14 @@ router = session_router()
 _NOT_YET = "Not available yet: this Winnowbox has no AI model set up for its hosted AI."
 
 
+def _connected(request: Request) -> bool:
+    return not request.state.user.is_owner and mailbox_of(request) is not None
+
+
 def _reader(request: Request, mode: str, chosen: str | None, hosted_on: bool, company: str) -> tuple[str, list[str]]:
     """Who the server would send this person's email to, as ``who_answers`` decides it."""
     config, user = request.app.state.config, request.state.user
-    connected = not user.is_owner and mailbox_of(request) is not None
+    connected = _connected(request)
     if connected and not gate_allows(config, "skill"):
         return "nobody", []
     if mode == "own" and chosen in PROVIDERS:
@@ -41,7 +45,8 @@ def _reader(request: Request, mode: str, chosen: str | None, hosted_on: bool, co
         if config.llm_mode == "huggingface" and config.hf_token:
             price = hosting.PRICES.get(config.llm_model)
             return "deployment", ["Hugging Face", price.company if price else "the company that runs the model"]
-        return "built_in", []
+        # The built-in sorter is for demo mode only: otherwise Fresh Start has no AI here.
+        return ("built_in", []) if config.llm_mode == "fake" else ("nobody", [])
     return ("nobody", []) if connected else ("built_in", [])
 
 
@@ -51,7 +56,7 @@ async def _view(request: Request) -> Response:
     model = hosted_model(request)
     name = model[0].model if model else DEFAULT_LLM_MODEL
     price = model[1] if model else hosting.PRICES[DEFAULT_LLM_MODEL]
-    version = hosting.terms_version(name)
+    version = hosting.terms_version(name, connected=_connected(request))
     cap, cap_everyone = hosting.micro(config.hosted_ai_daily_usd), hosting.micro(config.hosted_ai_daily_usd_all)
     async with own_connection(request) as conn:
         mode, chosen = await accounts.choice(conn)
@@ -61,13 +66,16 @@ async def _view(request: Request) -> Response:
         )
         row = await cur.fetchone()
         used = int(row["micro_usd"]) if row else 0
-        cur = await conn.execute("select hosted_everyone_full(%s, %s) as full", (now.date(), cap_everyone))
-        full_row = await cur.fetchone()
+        cur = await conn.execute("select hosted_everyone_room(%s, %s) as room", (now.date(), cap_everyone))
+        room_row = await cur.fetchone()
+        room = int(room_row["room"]) if room_row else 0
     on = mode == "hosted"
     current = agreed is not None and agreed[0] == version
     reader, recipients = _reader(request, mode, chosen, on and current and model is not None, price.company)
     typical = hosting.typical_action_cost(price)
     left = max(0, cap - used)
+    if not user.is_owner:  # whichever runs out first
+        left = min(left, room)
     view = s.AiHosted(
         available=model is not None,
         unavailable_reason=None if model else _NOT_YET,
@@ -84,7 +92,7 @@ async def _view(request: Request) -> Response:
         unlimited=user.is_owner,
         daily_limit_micro_usd=cap,
         used_micro_usd=used,
-        everyone_used_up=not user.is_owner and bool(full_row and full_row["full"]),
+        everyone_used_up=not user.is_owner and room < typical and room < cap - used,
         typical_action_micro_usd=typical,
         typical_action_emails=hosting.TYPICAL_EMAILS,
         typical_action_email_chars=hosting.TYPICAL_EMAIL_CHARS,
@@ -114,7 +122,7 @@ async def switch(request: Request, body: s.AiHostedRequest) -> Response:
         else:
             if model is None:
                 raise ApiError(409, "ai_unavailable", _NOT_YET)
-            version = hosting.terms_version(model[0].model)
+            version = hosting.terms_version(model[0].model, connected=_connected(request))
             if body.version != version:
                 raise ApiError(409, "ai_unavailable", "What you agree to has changed. Read it again, then switch on.")
             await conn.execute(

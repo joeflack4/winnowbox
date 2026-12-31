@@ -48,6 +48,8 @@ Name                   Meaning
                        Gmail) or ``huggingface``. Default: ``fake`` with ``GMAIL_MODE=demo``, else ``off``.
 ``SKILLS_AI``          ``1``: the owner's library skills are answered by the model of ``LLM_MODE``, which gets the
                        listed emails' text and has no tools (``app/runner/model.py``). Off by default.
+``HOSTED_AI``          ``1``: other people can switch on the hosted AI (``app/ai/hosted.py``), paid with
+                       ``WINNOWBOX_HF``. Off by default. Also needs ``LLM_MODE=huggingface``.
 ``HOSTED_AI_DAILY_USD``  US dollars of hosted AI for each person a day (UTC). Default 10. Not for the owner.
 ``HOSTED_AI_DAILY_USD_ALL``  The same for everyone together (the owner not included). Default 10.
 ``LLM_MODEL``          The Hugging Face model, ``owner/name`` with an optional ``:provider``.
@@ -246,6 +248,7 @@ class Config(BaseSettings):
     fresh_start_demo_limit: int = Field(default=100, ge=0, le=1_000_000)
     fresh_start_daily_limit: int = Field(default=1000, ge=0, le=10_000_000)
     skills_ai: bool = False
+    hosted_ai: bool = False
     hosted_ai_daily_usd: Decimal = Field(default=Decimal(10), ge=0, le=99_999, decimal_places=6)
     hosted_ai_daily_usd_all: Decimal = Field(default=Decimal(10), ge=0, le=99_999, decimal_places=6)
     test_hooks: bool = False
@@ -524,6 +527,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         "payments_mode": payments_mode,
         "stripe_secrets": stripe,
         "skills_ai": _parse_bool("SKILLS_AI", env.get("SKILLS_AI", "")),
+        "hosted_ai": _parse_bool("HOSTED_AI", env.get("HOSTED_AI", "")),
         "llm_mode": env.get("LLM_MODE") or ("fake" if gmail_mode == "demo" else "off"),
         "hf_token": _text(hf_raw, SECRET_ENV_NAMES["hf"], "token"),
         "google_secrets": google,

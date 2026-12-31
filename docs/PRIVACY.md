@@ -118,7 +118,7 @@ While you have chosen none, nothing goes to an account of yours. For anyone but 
 
 ### The hosted AI
 
-Off for everyone until they switch it on in Settings, Privacy. Turning it on sends the emails you use it on through Winnowbox's servers to Hugging Face, and on to the company that runs the AI model (DeepInfra for the model used today). Winnowbox pays, within a daily limit per person and for everyone together, which the switch shows. What is sent is what the next two sections list, for your emails. Switch it off and nothing more is sent; a request already on its way can't be called back. If the text you agreed to changes, or another company runs the model, nothing is sent until you agree again. An answer a model writes about your emails is not saved.
+Off for everyone until they switch it on in Settings, Privacy. Turning it on sends the emails you use it on through Winnowbox's servers to Hugging Face, and on to the company that runs the AI model (DeepInfra for the model used today). Winnowbox pays, within a daily limit per person and for everyone together, which the switch shows. What is sent is what the next two sections list, for your emails. Switch it off and nothing more is sent; a request already on its way can't be called back. If the text you agreed to changes, another company runs the model, or you connect your own Gmail after agreeing on a sample mailbox, nothing is sent until you agree again. A skill's answer is not saved. The labels Fresh Start suggests are saved with its run, as in the table above.
 
 ### Fresh Start: what goes to an AI model
 

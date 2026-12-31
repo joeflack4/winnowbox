@@ -12,7 +12,7 @@ do $$ begin
 end $$;
 
 delete from ai_choice where mode = 'hosted';
-drop function hosted_everyone_full(date, bigint);
+drop function hosted_everyone_room(date, bigint);
 drop function hosted_settle(uuid, bigint);
 drop function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer);
 drop table ai_spend_everyone, ai_spend_holds, ai_spend, ai_agreements;

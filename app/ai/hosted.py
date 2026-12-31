@@ -10,6 +10,7 @@ never offered: it would look free.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -52,8 +53,8 @@ class Price:
 #: The only models the hosted AI may use. The host is part of the name, so the price and who reads are known.
 PRICES: dict[str, Price] = {"openai/gpt-oss-20b:deepinfra": Price(30_000, 140_000, "DeepInfra")}
 
-#: Change this with ``statement``'s meaning: everybody is then asked again. The model is part of the version, so
-#: another company running it asks again too.
+#: Change this with the meaning of anything a person agrees to. The text is derived from what the skills send, so a
+#: listing that starts sending something new changes the text, and with it the version: everybody is asked again.
 TEXT_VERSION = "2026-12-31"
 
 #: Bounds of one request, whatever asks. Skills send at most 20 emails and 40,000 characters of text
@@ -73,17 +74,45 @@ _CHARS_PER_TOKEN = 4
 _TYPICAL_ANSWER_TOKENS = 80 * TYPICAL_EMAILS
 
 
+def _buttons(names: list[str]) -> str:
+    quoted = [f'"{n}"' for n in sorted(names)]
+    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+
+
 def statement(company: str) -> str:
-    return (
+    """What a person agrees to. What a skill is handed comes from the listings themselves (``reads`` and ``with``);
+    what Fresh Start sends is ``app.fresh_start.prompt.build_prompt``. ``tests/api/test_hosted_ai.py`` holds both
+    to it."""
+    skills = list(skill_library.LIBRARY.values())
+    parts = [
         "Turning this on sends the emails you use it on through Winnowbox's servers to our model provider, "
-        f"Hugging Face, and on to {company}, the company that runs the AI model. That is the subject and text of the "
-        "emails a skill runs on, and for Fresh Start the sender, subject and, if you ask for it, the start of the "
-        "text of the emails in the run. Winnowbox pays for it, within a daily limit."
+        f"Hugging Face, and on to {company}, the company that runs the AI model.",
+        "A skill sends the subject and text of the emails you run it on, its instructions and any extra text you "
+        "gave the button.",
+    ]
+    whole = [k.button for k in skills if k.whole_conversation]
+    if whole:
+        parts.append(
+            f"{_buttons(whole)} send the whole conversation, including older messages that other people wrote."
+        )
+    for detail, words in skill_library.WITH.items():
+        sending = [k.button for k in skills if detail in k.details]
+        if sending:
+            parts.append(f"{_buttons(sending)} also send, for each message, {words}.")
+    parts.append(
+        "Fresh Start sends the sender and subject of each email in the run, the start of its text if you ask for it, "
+        "the names of your labels and what you wrote about them, and which labels you turned down or picked for a "
+        "sender. Attachments are never sent. Winnowbox pays for it, within a daily limit."
     )
+    return " ".join(parts)
 
 
-def terms_version(model: str) -> str:
-    return f"{TEXT_VERSION} {model}"
+def terms_version(model: str, *, connected: bool = False) -> str:
+    """The model (another company may run it), the text itself, and whose mail: agreeing on the sample mailbox
+    says nothing about one's own Gmail."""
+    company = PRICES[model].company if model in PRICES else ""
+    text = hashlib.sha256(statement(company).encode()).hexdigest()[:8]
+    return f"{TEXT_VERSION} {model} {text}{' gmail' if connected else ''}"
 
 
 def cost(price: Price, input_tokens: int, output_tokens: int) -> int:
@@ -118,9 +147,18 @@ async def agreement(conn: AsyncConnection[Any]) -> tuple[str, datetime] | None:
 
 
 @dataclass(frozen=True)
+class _Most:
+    """The most a request can use, and cost."""
+
+    tokens_in: int
+    tokens_out: int
+    amount: int
+
+
+@dataclass(frozen=True)
 class _Hold:
     id: UUID
-    amount: int
+    most: _Most
     day: date
 
 
@@ -142,35 +180,34 @@ class HostedProvider:
         self._cap_everyone = micro(config.hosted_ai_daily_usd_all)
         self.version = version
         """The text the person agreed to (the hosted AI), or ``None`` (the owner's own deployment)."""
-        self._ready: tuple[_Hold, int] | None = None
+        self._ready: _Hold | None = None
 
     @property
     def available(self) -> bool:
         return self.inner.available
 
-    def _most(self, system: str, user: str, schema: dict[str, Any], max_tokens: int) -> int:
+    def _most(self, system: str, user: str, schema: dict[str, Any], max_tokens: int) -> _Most:
         tokens = most_tokens_in(system, user, schema)
         if tokens > MAX_INPUT_BYTES + _AROUND_TOKENS or not 0 < max_tokens <= MAX_OUTPUT_TOKENS:
             raise LlmRefused
-        return cost(self.price, tokens, max_tokens)
+        return _Most(tokens, max_tokens, cost(self.price, tokens, max_tokens))
 
     async def reserve(
         self, conn: AsyncConnection[Any], *, system: str, user: str, schema: dict[str, Any], max_tokens: int
     ) -> str | None:
         """Count the next ``complete`` in the caller's transaction, so that a run is only recorded with its money.
-        ``None`` when done, else why not: ``off``, ``person``, ``everyone`` or ``busy``."""
-        most = self._most(system, user, schema, max_tokens)
-        found = await self._take(conn, most)
+        ``None`` when done, else why not: ``off``, ``person``, ``everyone`` or ``busy``. ``LlmRefused``: too big."""
+        found = await self._take(conn, self._most(system, user, schema, max_tokens))
         if isinstance(found, str):
             return found
-        self._ready = (found, most)
+        self._ready = found
         return None
 
-    async def _take(self, conn: AsyncConnection[Any], most: int) -> _Hold | str:
+    async def _take(self, conn: AsyncConnection[Any], most: _Most) -> _Hold | str:
         now = clock.now()
         cur = await conn.execute(
             "select hold, refused from hosted_reserve(%s, %s, %s, %s, %s, %s, %s)",
-            (now.date(), now, most, self._cap, self._cap_everyone, self.version, AT_ONCE),
+            (now.date(), now, most.amount, self._cap, self._cap_everyone, self.version, AT_ONCE),
         )
         row = await cur.fetchone()
         assert row is not None
@@ -181,7 +218,8 @@ class HostedProvider:
     async def refused(self, why: str) -> LlmError:
         """The error for a refusal, after telling the owner when it is everyone's limit."""
         if why == "everyone":
-            await alerts.hosted_limit(self._db, cap=self._cap_everyone, total=0, now=clock.now(), refused=True)
+            now = clock.now()
+            await alerts.hosted_limit(self._db, cap=self._cap_everyone, total=0, day=now.date(), now=now, refused=True)
         if why in ("person", "everyone"):
             return LlmDailyLimit()
         return LlmBusy() if why == "busy" else LlmNotConfigured()
@@ -189,11 +227,9 @@ class HostedProvider:
     async def complete(
         self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int, seconds: float
     ) -> LlmReply:
-        ready, self._ready = self._ready, None
+        hold, self._ready = self._ready, None
         most = self._most(system, user, schema, max_tokens)
-        if ready is not None and ready[1] >= most:
-            hold = ready[0]
-        else:
+        if hold is None or hold.most.amount < most.amount:
             async with self._db.connection(self._user_id) as conn:
                 found = await self._take(conn, most)
             if isinstance(found, str):
@@ -204,21 +240,23 @@ class HostedProvider:
                 system=system, user=user, schema=schema, max_tokens=max_tokens, seconds=seconds
             )
         except LlmError as exc:
-            await self._settle(hold, hold.amount if exc.maybe_spent else 0)
+            await self._settle(hold, hold.most.amount if exc.maybe_spent else 0)
             raise
         except BaseException:  # cancelled or broken: nobody knows what was done
-            await asyncio.shield(self._settle(hold, hold.amount))
+            await asyncio.shield(self._settle(hold, hold.most.amount))
             raise
-        counted = reply.input_tokens or reply.output_tokens  # none reported: the most stays
-        actual = cost(self.price, reply.input_tokens, reply.output_tokens) if counted else hold.amount
+        # A count that is missing (or 0) is charged at the most that part could be.
+        actual = cost(
+            self.price, reply.input_tokens or hold.most.tokens_in, reply.output_tokens or hold.most.tokens_out
+        )
         await self._settle(hold, actual)
         return reply
 
     async def release(self) -> None:
         """Give back a reservation that no request was made for."""
-        ready, self._ready = self._ready, None
-        if ready is not None:
-            await self._settle(ready[0], 0)
+        hold, self._ready = self._ready, None
+        if hold is not None:
+            await self._settle(hold, 0)
 
     async def _settle(self, hold: _Hold, actual: int) -> None:
         """A failure here leaves the reservation counted at the most, which is safe: the answer still counts."""
@@ -231,4 +269,6 @@ class HostedProvider:
             return
         total = None if row is None else row["total"]
         if total is not None:
-            await alerts.hosted_limit(self._db, cap=self._cap_everyone, total=total, now=clock.now(), refused=False)
+            await alerts.hosted_limit(  # for the day it was reserved on, which may be over
+                self._db, cap=self._cap_everyone, total=total, day=hold.day, now=clock.now(), refused=False
+            )

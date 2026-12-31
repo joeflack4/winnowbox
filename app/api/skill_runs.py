@@ -24,6 +24,7 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 
 from app import skill_library
+from app.ai.base import LlmRefused
 from app.ai.hosted import HostedProvider
 from app.ai.places import Places
 from app.ai.who import who_answers
@@ -58,6 +59,8 @@ logger = logging.getLogger("winnowbox.skills")
 
 #: Skills being answered at once in the whole app.
 MAX_AT_ONCE = 2
+#: Of a subject, as much as is sent (a stranger writes it).
+MAX_SUBJECT_CHARS = 500
 #: How much of one message's source (plain or HTML) is read, and of all the messages of one run together.
 MAX_SOURCE_CHARS = 200_000
 MAX_RUN_SOURCE_CHARS = 2_000_000
@@ -105,11 +108,15 @@ def who_label(model: ModelRunner | None) -> str:
 
 
 def place_for(request: Request, model: ModelRunner) -> AbstractContextManager[None]:
-    """One of the places for a skill being answered: a person's own account has its own (``app/ai/places.py``)."""
-    if not model.own:
+    """One of the places for a skill being answered (``app/ai/places.py``). Own accounts and the hosted AI give each
+    person one place at a time, out of a few for all of them; the owner's places on the deployment's model are apart,
+    so nobody can fill them."""
+    accounts = request.app.state.ai
+    user = request.state.user
+    if not model.own and user.is_owner:
         return one_of_few(request)
-    places: Places = request.app.state.ai.places
-    return places.one(request.state.user.id)
+    places: Places = accounts.places if model.own else accounts.hosted_places
+    return places.one(user.id)
 
 
 @contextmanager
@@ -180,12 +187,13 @@ def _prepare(skill: skill_library.Skill, threads: list[tuple[JobThread, GmailThr
     for job, thread, parsed in group:
         # Whole, or for the next call: only an email too big for a call of its own is cut.
         text, too_long = library_text(skill, thread, 1, parsed)
-        if inputs and size + len(text) > skill_library.MAX_TEXT_CHARS:
+        subject = job.subject[:MAX_SUBJECT_CHARS]
+        if inputs and size + len(text) + len(subject) > skill_library.MAX_TEXT_CHARS:
             later.append(job.id)
             continue
-        size += len(text)
+        size += len(text) + len(subject)
         inputs.append(
-            JobThread(id=job.id, subject=job.subject, last_message_from_owner=job.last_message_from_owner, text=text)
+            JobThread(id=job.id, subject=subject, last_message_from_owner=job.last_message_from_owner, text=text)
         )
         if too_long or job.id in shortened:
             cut.append(job.id)
@@ -227,9 +235,12 @@ async def _start(
                 )
             if hosted is not None:
                 system, user, schema = model_request(job)
-                refused = await hosted.reserve(
-                    conn, system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS
-                )
+                try:
+                    refused = await hosted.reserve(
+                        conn, system=system, user=user, schema=schema, max_tokens=MAX_ANSWER_TOKENS
+                    )
+                except LlmRefused:
+                    refused = "too_big"
             if refused:
                 await conn.rollback()
             else:
@@ -246,6 +257,9 @@ async def _start(
                 raise ApiError(409, "run_active", "That skill is already running on this email") from None
             return found
     if refused and hosted is not None:
+        if refused == "too_big":
+            message = "These emails are too long to send to the AI in one go. Run it on fewer of them."
+            raise ApiError(422, "validation_error", message)
         await hosted.refused(refused)  # tells the owner when it is everyone's limit
         raise ApiError(429, "rate_limited", _HOSTED_REFUSALS[refused])
     return None

@@ -41,6 +41,7 @@ function Hosted({ view }: { view: AiHosted }) {
   });
   const now = readerWords(view);
   const on = view.on && !view.needs_agreement;
+  const offered = view.available;
   const limit = `${dollars(view.daily_limit_micro_usd)} a day, about ${about(view.actions_per_day)} actions (estimate)`;
   const turnOff = () => void change.mutateAsync({ on: false }).catch(() => undefined);
 
@@ -84,36 +85,40 @@ function Hosted({ view }: { view: AiHosted }) {
             </span>
           }
         >
-          What you agreed to has changed. Nothing is sent to the hosted AI until you agree again.
+          What you agreed to has changed, or your mail has (a Gmail connected or taken away). Nothing is sent to the hosted AI until you agree again.
         </Banner>
       ) : null}
 
-      <dl className="space-y-1 text-muted">
-        {view.unlimited ? (
-          <>
-            <Row term="Daily limit">None for you, as the owner. Your use is counted.</Row>
-            <Row term="Used today">{dollars(view.used_micro_usd)}</Row>
-          </>
-        ) : (
-          <>
-            <Row term="Daily limit">{limit}</Row>
-            <Row term="Used today">
-              {dollars(view.used_micro_usd)}, about {about(view.actions_left)} actions left
+      {offered ? (
+        <>
+          <dl className="space-y-1 text-muted">
+            {view.unlimited ? (
+              <>
+                <Row term="Daily limit">None for you, as the owner. Your use is counted.</Row>
+                <Row term="Used today">{dollars(view.used_micro_usd)}</Row>
+              </>
+            ) : (
+              <>
+                <Row term="Daily limit">{limit}</Row>
+                <Row term="Used today">
+                  {dollars(view.used_micro_usd)}, about {about(view.actions_left)} actions left
+                </Row>
+              </>
+            )}
+            <Row term="Resets">
+              {new Date(view.resets_at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })} (midnight UTC)
             </Row>
-          </>
-        )}
-        <Row term="Resets">
-          {new Date(view.resets_at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })} (midnight UTC)
-        </Row>
-      </dl>
-      <p className="text-xs text-muted">
-        An action is one request to the AI. The estimate is for one on {view.typical_action_emails} emails of about{" "}
-        {view.typical_action_email_chars.toLocaleString("en-US")} characters each, about {dollars(view.typical_action_micro_usd)}. Longer emails
-        cost more. There is also one limit for everyone together.
-      </p>
-      {view.everyone_used_up ? <Banner tone="warn">Today&rsquo;s limit for everyone is used up. Use your own AI, or try again tomorrow.</Banner> : null}
-      {!view.unlimited && view.on && view.actions_left === 0 ? (
-        <Banner tone="warn">Your limit for today is used up. Use your own AI, or try again tomorrow.</Banner>
+          </dl>
+          <p className="text-xs text-muted">
+            An action is one request to the AI. The estimate is for one on {view.typical_action_emails} emails of about{" "}
+            {view.typical_action_email_chars.toLocaleString("en-US")} characters each, about {dollars(view.typical_action_micro_usd)}. Longer emails
+            cost more. There is also one limit for everyone together.
+          </p>
+          {view.everyone_used_up ? <Banner tone="warn">Today&rsquo;s limit for everyone is used up, or nearly. Use your own AI, or try again tomorrow.</Banner> : null}
+          {!view.unlimited && view.on && !view.everyone_used_up && view.actions_left === 0 ? (
+            <Banner tone="warn">Your limit for today is used up. Use your own AI, or try again tomorrow.</Banner>
+          ) : null}
+        </>
       ) : null}
       <p className="text-muted">
         <a href="#your-ai-heading" className="font-medium text-accent underline underline-offset-2 hover:text-accent-strong">

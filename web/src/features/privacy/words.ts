@@ -40,7 +40,12 @@ export function readerWords(view: AiHosted): { who: string; receives: string } {
     default:
       return {
         who: "No AI reads your email.",
-        receives: view.mail === "connected_off" ? "AI is switched off for connected Gmail on this Winnowbox." : "Nothing is sent to any AI.",
+        receives:
+          view.mail === "connected_off"
+            ? "AI is switched off for connected Gmail on this Winnowbox."
+            : owner
+              ? `Gallery skills and Fresh Start have no AI here.${claude}`
+              : "Nothing is sent to any AI.",
       };
   }
 }

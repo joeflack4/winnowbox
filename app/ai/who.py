@@ -77,8 +77,15 @@ def _built_in(request: Request) -> LlmProvider:
 
 
 def hosted_model(request: Request) -> tuple[LlmProvider, hosting.Price] | None:
-    """The deployment's model as it may be offered to people, or ``None``: no key, or a model with no price."""
+    """The deployment's model as it may be offered to this person, or ``None``: ``HOSTED_AI`` is off, no key, a model
+    with no price, or a daily limit of nothing (which the owner doesn't have)."""
+    config = request.app.state.config
     stand_in: LlmProvider | None = getattr(request.app.state, "hosted_llm", None)  # test hooks only
+    if stand_in is None and not config.hosted_ai:
+        return None
+    nothing = not (config.hosted_ai_daily_usd and config.hosted_ai_daily_usd_all)
+    if nothing and not request.state.user.is_owner:
+        return None
     provider = stand_in or _deployment(request)
     price = hosting.PRICES.get(provider.model)
     return (provider, price) if provider.available and price is not None else None
@@ -113,7 +120,7 @@ async def who_answers(request: Request, use: Use, conn: AsyncConnection[Any] | N
     if mode == "hosted":
         model = hosted_model(request)
         agreed = await hosting.agreement(conn)
-        if model is None or agreed is None or agreed[0] != hosting.terms_version(model[0].model):
+        if model is None or agreed is None or agreed[0] != hosting.terms_version(model[0].model, connected=connected):
             return Answerer(mode, OffProvider())
         return Answerer(mode, _counted(request, *model, agreed[0]), passes_on=True, hosted=True)
     if mode != "none":  # local: not built yet, and nobody stands in for it

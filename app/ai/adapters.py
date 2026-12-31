@@ -93,7 +93,8 @@ def _error_of(status: int, body: Any) -> LlmError:
         return LlmBusy()
     if status in (400, 404, 422):
         return LlmRefused()
-    return LlmDown(maybe_spent=status >= 500)
+    # Only these say for certain that no work was done. After a 408, or anything unlisted, it may have been.
+    return LlmDown(maybe_spent=status not in (405, 413, 415))
 
 
 def _count(value: Any) -> int:

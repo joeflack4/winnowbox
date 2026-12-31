@@ -121,6 +121,7 @@ gh variable set RUNNER_DELIVERY --body callback
 | `GOOGLE_SIGN_IN` | `0`, `1` | `1` turns on "Continue with Google" on the sign-in page. Needs the secret `winnowbox-google` first (step 11). Unset means off |
 | `LLM_MODE`, `LLM_MODEL` | `off`, `huggingface`; a model name | Who suggests labels in Fresh Start. `huggingface` needs the secret `winnowbox-hf` |
 | `SKILLS_AI` | `0`, `1` | `1` lets the model of `LLM_MODE` answer the owner's gallery skills. Needs `LLM_MODE=huggingface`. Unset means off (see below) |
+| `HOSTED_AI` | `0`, `1` | `1` lets every account switch on the hosted AI, on your Hugging Face token. Unset means off. Needs `LLM_MODE=huggingface` (see below) |
 | `HOSTED_AI_DAILY_USD`, `HOSTED_AI_DAILY_USD_ALL` | dollars, such as `10` or `0.50` | The hosted AI's limit per UTC day for one person, and for everyone together. Default 10 each. `0` lets nobody but you use it |
 | `RUNNER_DELIVERY` | `callback`, `connector` | `callback` (the default) has Claude report back and the app make the Gmail change itself |
 
@@ -364,6 +365,8 @@ The app's limits (`FRESH_START_DEMO_LIMIT`, `FRESH_START_DAILY_LIMIT`) are its o
 Off by default. With it on, the subject and text of the emails you run a skill on (and, for some skills, the sender or date) go to Hugging Face and the company running the model ([privacy](PRIVACY.md)); the answer is not saved. Sample accounts and connected mailboxes are not affected.
 
 1. Set up the model as for Fresh Start: a Hugging Face account with a limit (above), the secret `winnowbox-hf`, and the repository variable `LLM_MODE=huggingface`. `LLM_MODEL` chooses another model. This also gives Fresh Start a real model.
+
+   What starts costing you: `LLM_MODE=huggingface` makes your own Fresh Start runs use your token, and `SKILLS_AI=1` your own skill runs. Neither lets anyone else spend it: that takes `HOSTED_AI=1` (below).
 2. Before switching on, test the model with made-up attacks: `WINNOWBOX_HF_FILE=path/to/hf.json python scripts/try_skills.py`, and read what it prints.
 3. Set the repository variable `SKILLS_AI=1`, then deploy. To turn it off, set `SKILLS_AI=0` and deploy. A run is one call to the model: a skill on several emails can share one, but one set to **One email at a time**, or Draft a reply, takes a run for each email.
 
@@ -371,9 +374,11 @@ Each run is one request, at most two are answered at once, and each has about 50
 
 ### Offer the hosted AI to other people
 
-Other people can switch on **Use Winnowbox's hosted AI** under Settings, Privacy: your Hugging Face token answers for them, within a daily limit in dollars. It is off for each of them until they agree to the text shown there. Until the deployment has a token, the switch shows as not available.
+Other people can switch on **Use Winnowbox's hosted AI** under Settings, Privacy: your Hugging Face token answers for them, within a daily limit in dollars. It is off for each of them until they agree to the text shown there. It is off for the whole deployment until you set `HOSTED_AI=1`; until then, or without a token, the switch shows as not available.
 
-1. Set up the model as for Fresh Start: the secret `winnowbox-hf` and the repository variable `LLM_MODE=huggingface` (this also gives Fresh Start on your own mailbox the real model).
+What starts costing you: from `HOSTED_AI=1` on, other accounts that switch it on spend your Hugging Face credit, up to `HOSTED_AI_DAILY_USD_ALL` (10 dollars) a day for all of them together. `LLM_MODE=huggingface` alone costs only for your own use.
+
+1. Set up the model as for Fresh Start: the secret `winnowbox-hf` and the repository variable `LLM_MODE=huggingface` (this also gives Fresh Start on your own mailbox the real model). Then set the repository variable `HOSTED_AI=1`.
 2. `LLM_MODEL` must be a model with a price in `app/ai/hosted.py` (`PRICES`): today only the default, `openai/gpt-oss-20b:deepinfra`. Another one is not offered, because it would look free. Check the price there against the provider's before switching on.
 3. Set `HOSTED_AI_DAILY_USD` (each person) and `HOSTED_AI_DAILY_USD_ALL` (everyone) if 10 dollars a day is not right, then deploy.
 4. Cap the spending at Hugging Face as well (above).

@@ -5,23 +5,36 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
+from app import skill_library
 from app.ai import hosted as hosting
 from app.ai import who
 from app.ai.base import LlmBusy, LlmDailyLimit, LlmDown, LlmError, LlmNotConfigured, LlmReply
+from app.api import ai as ai_routes
+from app.api import hosted as hosted_routes
+from app.api import runflow, skill_runs
 from app.api.testhooks import _HostedStandIn
-from app.core import clock
+from app.core import alerts, clock
 from app.core.config import DEFAULT_LLM_MODEL
 from app.core.db import OWNER_ID
+from app.domain.models import ActionDef
+from app.fresh_start.labels import RunLabel
+from app.fresh_start.prompt import EmailInput, build_prompt
+from app.gmail.base import GmailMessage, GmailThread
+from app.runner.base import JobThread
+from app.runner.jobspec import build_job_spec, library_text
+from app.runner.model import model_request
 from tests.api.test_isolation import sign_up
 from tests.api.test_skill_library import add, start
-from tests.conftest import Wb, WbFactory, patch
+from tests.conftest import ORIGIN, Wb, WbFactory, patch
 from tests.pgfixtures import system_connect
 
 PRICE = hosting.PRICES[DEFAULT_LLM_MODEL]
@@ -203,12 +216,14 @@ async def test_requests_at_the_same_moment_cannot_pass_either_limit(make_wb: WbF
 
 
 async def test_two_clicks_past_the_limit_record_one_run_and_say_why(make_wb: WbFactory) -> None:
-    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD="0.001")  # one action's reservation, not two
-    bea = await person(wb)
-    await switch(bea)
-    action = await add(bea, "draft-reply")
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD_ALL="0.001")  # one action's reservation, not two
+    bea, cal = await person(wb), await person(wb, "cal@example.com")
+    clicks = []
     spy.wait = asyncio.Event()
-    clicks = [asyncio.create_task(start(bea, action, [t])) for t in await inbox_ids(bea)]
+    for p in (bea, cal):
+        await switch(p)
+        action = await add(p, "draft-reply")
+        clicks.append(asyncio.create_task(start(p, action, (await inbox_ids(p))[:1])))
     async with asyncio.timeout(20):
         while not any(c.done() for c in clicks):  # noqa: ASYNC110
             await asyncio.sleep(0.05)
@@ -217,9 +232,9 @@ async def test_two_clicks_past_the_limit_record_one_run_and_say_why(make_wb: WbF
     assert sorted(r.status_code for r in answers) == [202, 429] and len(spy.asked) == 1
     refused = next(r for r in answers if r.status_code == 429).json()["error"]["message"]
     assert "Use your own AI" in refused and "tomorrow" in refused
-    assert len((await bea.get("/api/runs")).json()) == 1
+    assert len((await bea.get("/api/runs")).json()) + len((await cal.get("/api/runs")).json()) == 1
     # Fresh Start pauses with the same limit, and asks nothing.
-    await sql(wb, "update ai_spend set micro_usd = 1000")  # the rest of the day, used
+    await sql(wb, "update ai_spend_everyone set micro_usd = 1000")  # the rest of the day, used
     run = (await bea.post("/api/fresh-start/runs", FRESH)).json()
     stepped = (await bea.post(f"/api/fresh-start/runs/{run['id']}/step")).json()
     assert (stepped["status"], stepped["pause_reason"]) == ("paused", "daily_limit")
@@ -379,3 +394,190 @@ async def test_the_owner_is_told_at_half_and_at_all_of_everyones_limit_once_a_da
             await ask()  # no longer fits
     assert len(told()) == 2 and "all of" in told()[1] and "bea" not in "".join(told())
     assert (await bea.get("/api/ai/hosted")).json()["daily_limit_micro_usd"] == 10_000_000
+
+
+def _mail_from(sender: str, words: str, n: int) -> GmailMessage:
+    return GmailMessage(
+        id=f"m{n}", thread_id="t", label_ids=(), from_=sender, to=("me@example.com",), cc=(), reply_to=None,
+        subject="S", date=NOON, rfc_message_id=f"<{n}@example.com>", references="", plain=words,
+    )  # fmt: skip
+
+
+def test_the_text_to_agree_to_names_all_that_is_sent() -> None:
+    """Holds ``statement`` to what a skill is really handed, listing by listing, and to Fresh Start's request."""
+    text = hosting.statement("DeepInfra")
+    older = _mail_from("Old Writer <old@example.com>", "older words", 1)
+    newest = _mail_from("New Writer <new@example.com>", "newest words", 2)
+    thread = GmailThread(id="t", history_id="1", messages=(older, newest))
+    said = {"From: ": "who sent it", "Date: ": "when it was sent"}
+    for skill in skill_library.LIBRARY.values():
+        sent, _ = library_text(skill, thread, 1)
+        name = f'"{skill.button}"'
+        heads = {line.split(": ")[0] + ": " for line in sent.splitlines() if re.match(r"[A-Z][a-z]+: ", line)}
+        assert heads <= set(said), f"{skill.slug} sends a kind of line the text doesn't name: {heads}"
+        sentences = [x for x in text.split(". ") if name in x]
+        for head in heads:
+            assert any(said[head] in x for x in sentences), (skill.slug, head)
+        if "older words" in sent:
+            assert any("whole conversation" in x and "other people wrote" in x for x in sentences), skill.slug
+        action = ActionDef(
+            id=uuid4(), key=None, label="A", icon="star", kind="skill", handler=None, skill=skill.action_skill,
+            extra_prompt="be brief", input_mode="selected", visibility="selection", locked=False, draft=False,
+            forced=False, position=1,
+        )  # fmt: skip
+        job = build_job_spec(
+            run_id="r", nonce="", kind="skill", action=action, args=None,
+            threads=[JobThread(id="t", subject="S", last_message_from_owner=False, text=sent)], rules=None,
+            delivery="callback", public_base_url=ORIGIN,
+        )  # fmt: skip
+        system, user, _ = model_request(job)
+        assert "be brief" in system and "extra text" in text
+        emails = json.loads(user)["emails"]
+        assert set(json.loads(user)) == {"emails"} and set(emails[0]) == {"email", "subject", "text"}
+
+    _, user = build_prompt([RunLabel("Work", "my job")], [EmailInput("a@b.c", "S", "body", no=(1,), picked=1)])
+    data = json.loads(user)
+    assert set(data) == {"labels", "emails"}
+    named = {
+        "name": "names of your labels", "about": "what you wrote about them", "from": "sender", "subject": "subject",
+        "text": "start of its text", "no": "turned down", "picked": "picked",
+    }  # fmt: skip
+    for key in {*data["labels"][0], *data["emails"][0]} - {"n"}:
+        assert key in named and named[key] in text, key
+    assert hosting.terms_version(DEFAULT_LLM_MODEL) != hosting.terms_version(DEFAULT_LLM_MODEL, connected=True)
+
+
+async def test_slow_hosted_clicks_take_one_place_each_and_leave_the_owners(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    wb.app.state.llm = spy
+    bea, cal = await person(wb), await person(wb, "cal@example.com")
+    for p in (bea, cal):
+        await switch(p)
+    actions = [await add(p, "draft-reply") for p in (bea, cal)]
+    mine = await add(wb, "what-needs-me")
+    ids = await inbox_ids(bea)
+    spy.wait = asyncio.Event()
+    slow = [asyncio.create_task(start(bea, actions[0], ids[:1]))]
+    async with asyncio.timeout(20):
+        while len(spy.asked) < 1:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    again = await start(bea, actions[0], ids[1:2])  # her own second click waits for the first
+    assert again.status_code == 429 and "still answering" in again.json()["error"]["message"]
+    slow.append(asyncio.create_task(start(cal, actions[1], (await inbox_ids(cal))[:1])))
+    slow.append(asyncio.create_task(start(wb, mine, [LUNCH])))  # the owner isn't held up
+    async with asyncio.timeout(20):
+        while len(spy.asked) < 3:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    spy.wait.set()
+    assert [r.status_code for r in await asyncio.gather(*slow)] == [202, 202, 202]
+
+
+async def test_the_model_for_the_owner_is_not_offered_to_others_without_the_setting(make_wb: WbFactory) -> None:
+    env = {"SIGNUPS_OPEN": "1", "LLM_MODE": "huggingface", "WINNOWBOX_HF": json.dumps({"token": "hf_madeup"})}
+    for setting, offered in (({}, False), ({"HOSTED_AI": "1"}, True)):
+        wb = await make_wb(env=env | setting)
+        bea = await person(wb, f"p{int(offered)}@example.com")
+        view = (await bea.get("/api/ai/hosted")).json()
+        assert view["available"] is offered
+        r = await bea.send("PUT", "/api/ai/hosted", {"on": True, "version": view["version"]})
+        assert r.status_code == (200 if offered else 409)
+
+
+async def test_a_missing_token_count_is_charged_at_the_most_that_part_could_be(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    bea = await person(wb)
+    await switch(bea)
+    bea_id = await user_id(wb)
+    tokens_in = hosting.most_tokens_in("s", "u" * 1000, {})
+    for reported, charged in (((5000, 0), (5000, 4000)), ((0, 7), (tokens_in, 7)), ((0, 0), (tokens_in, 4000))):
+
+        async def answer(reported: tuple[int, int] = reported, **kw: Any) -> LlmReply:
+            return LlmReply("{}", *reported)
+
+        model = provider(wb, bea_id, spy)
+        model.inner = type("Partial", (Spy,), {"complete": lambda self, **kw: answer(**kw)})()
+        before = await spent(wb, bea_id)
+        await model.complete(**ASK, seconds=5)
+        assert await spent(wb, bea_id) - before == hosting.cost(PRICE, *charged), reported
+
+
+async def test_long_subjects_are_cut_and_too_much_text_is_said_plainly(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    wb.app.state.llm = spy
+    action = await add(wb, "what-needs-me")
+    original = runflow._input
+    patch(runflow, "_input", lambda v, t, x: replace(original(v, t, x), subject="漢" * 101_000))
+    assert (await start(wb, action, [LUNCH])).status_code == 202
+    assert len(json.loads(spy.asked[-1])["emails"][0]["subject"]) == skill_runs.MAX_SUBJECT_CHARS
+    patch(hosting, "MAX_INPUT_BYTES", 10)
+    r = await start(wb, action, ["t09"])
+    assert r.status_code == 422 and "too long" in r.json()["error"]["message"]
+    assert len(spy.asked) == 1 and len((await wb.get("/api/runs")).json()) == 1 and await holds(wb) == 0
+
+
+async def test_a_limit_of_nothing_means_not_available_and_no_alert(
+    make_wb: WbFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.ERROR, "winnowbox.errors.report")
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD_ALL="0")
+    bea = await person(wb)
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert view["available"] is False and view["unavailable_reason"]
+    r = await bea.send("PUT", "/api/ai/hosted", {"on": True, "version": view["version"]})
+    assert r.status_code == 409 and spy.asked == []
+    await alerts.hosted_limit(wb.app.state.pool, cap=0, total=0, day=NOON.date(), now=NOON, refused=True)
+    assert "hosted AI" not in caplog.text
+    assert (await wb.get("/api/ai/hosted")).json()["available"] is True  # the owner has no limit
+
+
+async def test_the_alert_is_for_the_day_the_money_was_reserved_on(
+    make_wb: WbFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.ERROR, "winnowbox.errors.report")
+    wb, spy = await setup(make_wb, HOSTED_AI_DAILY_USD_ALL=f"{MOST * 1.5 / 1e6:.6f}")
+    bea = await person(wb)
+    await switch(bea)
+    bea_id = await user_id(wb)
+    clock.set_now(datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC))
+    spy.wait, spy.fail = asyncio.Event(), LlmDown(maybe_spent=True)
+    late = asyncio.create_task(provider(wb, bea_id, spy).complete(**ASK, seconds=30))
+    async with asyncio.timeout(10):
+        while not spy.asked:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    clock.set_now(datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC))
+    spy.wait.set()
+    with pytest.raises(LlmDown):
+        await late
+    assert await sql(wb, "select period from owner_alerts where kind = 'hosted_ai_half'") == ["2026-12-31"]
+
+
+async def test_connecting_ones_own_gmail_asks_for_the_agreement_again(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb, CONNECTED_GMAIL_AI="all")
+    bea = await person(wb)
+    assert (await switch(bea))["needs_agreement"] is False
+    signed_in = lambda request: None if request.state.user.is_owner else object()  # noqa: E731
+    for module in (who, hosted_routes, ai_routes):
+        patch(module, "mailbox_of", signed_in)
+    view = (await bea.get("/api/ai/hosted")).json()
+    assert view["needs_agreement"] and view["reader"] == "nobody"
+    run = (await bea.post("/api/fresh-start/runs", FRESH)).json()
+    await bea.post(f"/api/fresh-start/runs/{run['id']}/step")
+    assert spy.asked == []
+    assert (await switch(bea))["reader"] == "hosted"
+
+
+async def test_what_is_left_for_everyone_shows_without_others_figures_and_old_tallies_go(make_wb: WbFactory) -> None:
+    wb, spy = await setup(make_wb)
+    bea, cal = await person(wb), await person(wb, "cal@example.com")
+    for p in (bea, cal):
+        await switch(p)
+    bea_id = await user_id(wb)
+    await provider(wb, bea_id, spy).complete(**ASK, seconds=5)
+    for total, shown in ((9_877_123, 100_000), (9_990_123, 0)):  # what is left, in steps of a two hundredth
+        await sql(wb, "update ai_spend_everyone set micro_usd = %s", total)
+        seen = (await cal.get("/api/ai/hosted")).json()
+        assert seen["actions_left"] == shown // seen["typical_action_micro_usd"] and seen["used_micro_usd"] == 0
+        assert seen["everyone_used_up"] is (shown == 0)
+    clock.set_now(datetime.now(UTC) + timedelta(days=200))
+    await provider(wb, await user_id(wb, "cal@example.com"), spy).complete(**ASK, seconds=5)
+    assert await sql(wb, "select count(*) from ai_spend where user_id = %s", bea_id) == [0]

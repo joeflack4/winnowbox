@@ -71,7 +71,8 @@ begin
   select s.micro_usd into v_mine from public.ai_spend s where s.user_id = me and s.day = p_day for update;
   -- Leftovers of requests that never finished: nobody knows what they cost, so their amount stays counted.
   delete from public.ai_spend_holds h where h.user_id = me and h.expires_at <= p_now;
-  delete from public.ai_spend s where s.user_id = me and s.day < p_day - 90;
+  delete from public.ai_spend s where s.day < p_day - 90;  -- everybody's
+  delete from public.ai_spend_holds h where h.day < p_day - 90;
   delete from public.ai_spend_everyone e where e.day < p_day - 90;
   if not v_owner then
     if v_mine + p_amount > p_cap then
@@ -122,18 +123,26 @@ begin
   return v_everyone;
 end $$;
 
--- Whether everyone's limit leaves no room. Says no figure.
-create function hosted_everyone_full(p_day date, p_cap bigint) returns boolean
+-- What is left of everyone's limit, for the page. Rounded down to a twentieth of the limit (below that, to a two
+-- hundredth), so that watching it says little about what others do.
+create function hosted_everyone_room(p_day date, p_cap bigint) returns bigint
 language sql stable security definer set search_path = pg_catalog, pg_temp as $$
-  select coalesce((select e.micro_usd >= p_cap from public.ai_spend_everyone e where e.day = p_day), p_cap <= 0);
+  select case
+    when r.room >= p_cap / 20 then r.room / greatest(p_cap / 20, 1) * greatest(p_cap / 20, 1)
+    else r.room / greatest(p_cap / 200, 1) * greatest(p_cap / 200, 1)
+  end
+  from (
+    select greatest(0, p_cap - coalesce((select e.micro_usd from public.ai_spend_everyone e where e.day = p_day), 0))
+      as room
+  ) r;
 $$;
 
 revoke all on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) from public;
 grant execute on function hosted_reserve(date, timestamptz, bigint, bigint, bigint, text, integer) to winnowbox_app;
 revoke all on function hosted_settle(uuid, bigint) from public;
 grant execute on function hosted_settle(uuid, bigint) to winnowbox_app;
-revoke all on function hosted_everyone_full(date, bigint) from public;
-grant execute on function hosted_everyone_full(date, bigint) to winnowbox_app;
+revoke all on function hosted_everyone_room(date, bigint) from public;
+grant execute on function hosted_everyone_room(date, bigint) to winnowbox_app;
 
 alter table owner_alerts drop constraint owner_alerts_kind_check;
 alter table owner_alerts add constraint owner_alerts_kind_check
