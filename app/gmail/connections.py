@@ -87,6 +87,7 @@ async def _forget_mail(conn: AsyncConnection[Any]) -> None:
     await conn.execute("delete from runs")
     await conn.execute("delete from fresh_start_runs")
     await conn.execute("delete from local_ai_jobs")
+    await conn.execute("delete from ai_agreements")  # agreeing about one mailbox says nothing about another
 
 
 class GmailConnections:

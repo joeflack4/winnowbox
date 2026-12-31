@@ -134,7 +134,10 @@ function Hosted({ view }: { view: AiHosted }) {
         description={`${view.statement} ${view.unlimited ? "" : `The limit is ${limit}. `}This replaces any other AI you chose. You can switch it off at any time.`}
         confirmLabel="Agree and switch on"
         tone="primary"
-        onConfirm={() => void change.mutateAsync({ on: true, version: view.version }).catch(() => undefined)}
+        onConfirm={() =>
+          // Refused because the text changed, say: load the current one.
+          void change.mutateAsync({ on: true, version: view.version }).catch(() => client.invalidateQueries({ queryKey: queryKeys.hostedAi }))
+        }
       />
     </div>
   );

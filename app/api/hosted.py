@@ -75,7 +75,10 @@ async def _view(request: Request) -> Response:
     typical = hosting.typical_action_cost(price)
     left = max(0, cap - used)
     if not user.is_owner:  # whichever runs out first
-        left = min(left, room)
+        left = min(left, max(0, cap_everyone - used))
+        # What others use counts once little is left: before that its coarse steps would only mislead.
+        if room < cap_everyone // 10:
+            left = min(left, room)
     view = s.AiHosted(
         available=model is not None,
         unavailable_reason=None if model else _NOT_YET,
